@@ -1,0 +1,140 @@
+# normalize.lume — each field to the form records are compared in, as
+# Verity's `match-rules` crate has it (crates/match-rules/src/normalize.rs).
+# `None` is a value too poor to match on.
+
+pub def first_name(s: Str) -> Str?:
+  t = s.trim.downcase
+  if t.empty?: None else: Some(t)
+
+# Hyphens become spaces: "O'Brien-Smith" and "O'Brien Smith" are one name.
+pub def last_name(s: Str) -> Str?:
+  t = s.trim.downcase.replace("-", " ").trim
+  if t.empty?: None else: Some(t)
+
+# Ids — a member id, an MBI — compare in upper case.
+pub def id_token(s: Str) -> Str?:
+  t = s.trim.upcase
+  if t.empty?: None else: Some(t)
+
+def leap?(y: Int) -> Bool = (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+
+def days_in(y: Int, m: Int) -> Int:
+  match m:
+    2 -> if leap?(y): 29 else: 28
+    4 | 6 | 9 | 11 -> 30
+    _ -> 31
+
+# A date of birth as YYYY-MM-DD. A value already in that shape is taken as
+# it is; MM/DD/YYYY is turned around, and must be a real day.
+pub def dob(s: Str) -> Str?:
+  t = s.trim
+  if t.empty?:
+    return None
+  if t.len == 10 and t[4] == Some("-"):
+    return Some(t)
+  match t.split("/").to_list:
+    [m, d, y] if m.len == 2 and d.len == 2 and y.len == 4 ->
+      match (m.to_int, d.to_int, y.to_int):
+        (Ok(mm), Ok(dd), Ok(yy)) if mm >= 1 and mm <= 12 and dd >= 1 and dd <= days_in(yy, mm) ->
+          Some("#{y}-#{m}-#{d}")
+        _ -> None
+    _ -> None
+
+# The first five digits, wherever they are; fewer is no ZIP at all.
+pub def zip(s: Str) -> Str?:
+  digits = s.chars.filter { |c| c.digit? }.map { |c| c.to_s }.join("")
+  if digits.len < 5: None else: Some(digits.slice(0, 5))
+
+ABBREV = {
+  "st": "street", "str": "street", "ave": "avenue", "av": "avenue",
+  "blvd": "boulevard", "rd": "road", "dr": "drive", "ln": "lane",
+  "ct": "court", "cir": "circle", "pl": "place", "pkwy": "parkway",
+  "hwy": "highway", "ter": "terrace", "trl": "trail", "way": "way",
+  "n": "north", "s": "south", "e": "east", "w": "west",
+  "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
+  "apt": "apartment", "ste": "suite", "unit": "unit", "bldg": "building",
+  "fl": "floor", "rm": "room",
+}
+
+# An address line: lower case, `#` read as "apartment", punctuation gone,
+# and USPS abbreviations spelled out, so "123 Main St. Apt 4" and "123 main
+# street apartment 4" are one address.
+pub def address(line1: Str, line2: Str) -> Str?:
+  lowered = "#{line1} #{line2}".downcase.replace("#", " apartment ")
+  plain = lowered.chars.map { |c| if c.alnum? or c == " ": c.to_s else: " " }.join("")
+  words = plain.split(" ").reject(_.empty?).map { |w| ABBREV[w].or(w) }.to_list
+  if words.empty?: None else: Some(words.join(" "))
+
+STATES = {
+  "ALABAMA": "AL", "ALASKA": "AK", "ARIZONA": "AZ", "ARKANSAS": "AR",
+  "CALIFORNIA": "CA", "COLORADO": "CO", "CONNECTICUT": "CT", "DELAWARE": "DE",
+  "DISTRICT OF COLUMBIA": "DC", "FLORIDA": "FL", "GEORGIA": "GA", "HAWAII": "HI",
+  "IDAHO": "ID", "ILLINOIS": "IL", "INDIANA": "IN", "IOWA": "IA",
+  "KANSAS": "KS", "KENTUCKY": "KY", "LOUISIANA": "LA", "MAINE": "ME",
+  "MARYLAND": "MD", "MASSACHUSETTS": "MA", "MICHIGAN": "MI", "MINNESOTA": "MN",
+  "MISSISSIPPI": "MS", "MISSOURI": "MO", "MONTANA": "MT", "NEBRASKA": "NE",
+  "NEVADA": "NV", "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ", "NEW MEXICO": "NM",
+  "NEW YORK": "NY", "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", "OHIO": "OH",
+  "OKLAHOMA": "OK", "OREGON": "OR", "PENNSYLVANIA": "PA", "RHODE ISLAND": "RI",
+  "SOUTH CAROLINA": "SC", "SOUTH DAKOTA": "SD", "TENNESSEE": "TN", "TEXAS": "TX",
+  "UTAH": "UT", "VERMONT": "VT", "VIRGINIA": "VA", "WASHINGTON": "WA",
+  "WEST VIRGINIA": "WV", "WISCONSIN": "WI", "WYOMING": "WY", "PUERTO RICO": "PR",
+  "VIRGIN ISLANDS": "VI", "GUAM": "GU", "AMERICAN SAMOA": "AS",
+}
+
+# A state as its two letters, from the letters or the name.
+def state_code(raw: Str) -> Str?:
+  t = raw.trim.upcase
+  if t.len == 2:
+    if STATES.values.any? { |code| code == t }: Some(t) else: None
+  else:
+    STATES[t]
+
+# A city and its state as one value, "BOSTON|MA": both or nothing.
+pub def city_state(city: Str, state: Str) -> Str?:
+  code = state_code(state)?
+  c = city.trim.upcase
+  if c.empty?: None else: Some("#{c}|#{code}")
+
+# Verity's own cases, from normalize.rs.
+
+test "first_name lowercases and trims":
+  assert first_name("  John ") == Some("john")
+  assert first_name("") == None
+
+test "last_name replaces hyphens with a space":
+  assert last_name("O'Brien-Smith") == Some("o'brien smith")
+  assert last_name("Smith") == Some("smith")
+
+test "dob accepts two formats":
+  assert dob("1980-01-15") == Some("1980-01-15")
+  assert dob("01/15/1980") == Some("1980-01-15")
+  assert dob("") == None
+  assert dob("not-a-date") == None
+  assert dob("02/30/1980") == None
+  assert dob("02/29/1980") == Some("1980-02-29")
+
+test "id_token uppercases":
+  assert id_token(" 1a2b3 ") == Some("1A2B3")
+  assert id_token("") == None
+
+test "address canonicalizes abbreviations":
+  assert address("123 Main St.", "Apt 4") == address("123 main street", "apartment 4")
+  assert address("123 Main St.", "Apt 4") == Some("123 main street apartment 4")
+
+test "address reads # as apartment":
+  assert address("123 Main St #4B", "") == address("123 main street apartment 4b", "")
+
+test "address spells out directions":
+  assert address("100 N Broadway", "") == address("100 north broadway", "")
+
+test "city_state combines":
+  assert city_state("Boston", "MA") == Some("BOSTON|MA")
+  assert city_state("Boston", "Massachusetts") == Some("BOSTON|MA")
+  assert city_state("Boston", "ZZ") == None
+
+test "zip takes the first five digits":
+  assert zip("02134") == Some("02134")
+  assert zip("02134-1234") == Some("02134")
+  assert zip("ABC02134XYZ") == Some("02134")
+  assert zip("123") == None

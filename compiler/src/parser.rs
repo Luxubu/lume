@@ -2034,6 +2034,12 @@ impl Parser {
             return Ok(Vec::new());
         }
         let mut params = Vec::new();
+        // `|(k, v)|`, as Rust's closures take a pair apart: a block names
+        // a tuple's parts as parameters of their own
+        if matches!(self.peek(), Tok::Sym(s) if *s == "(") {
+            return Err(self.err("expected a block parameter, found `(`")
+                .with_help("a block takes a tuple's parts as names of their own: `{ |k, v| ... }`"));
+        }
         loop {
             let (p, l, c) = self.ident("a block parameter")?;
             if p != "_" && params.contains(&p) {

@@ -1,0 +1,115 @@
+# rules.lume — Verity's match rules and how a pair is scored under one
+# (crates/match-rules/src/score.rs, and the rules in sql/reference_data.sql).
+#
+# These are the five SOW rules whose fields Verity's test data has; the
+# rest want an SSN, an MBI, a HICN or a carrier's ids. As Verity does,
+# a rule's `city` and `state` weights are one `city_state` field.
+
+import fuzzy
+import fuzzy.Matcher
+import person
+import person.Field
+import person.Person
+
+pub struct Part:
+  field: Field
+  matcher: Matcher
+  weight: Float
+
+pub struct Rule:
+  code: Str
+  auto_merge: Bool
+  min_score: Float
+  parts: [Part]
+
+def exact(f: Field, w: Float) -> Part = Part(field: f, matcher: Matcher.Exact, weight: w)
+
+pub RULES = [
+  Rule(code: "SOW_05_FIRST_LAST_DOB_ADDR", auto_merge: false, min_score: 0.95, parts: [
+    exact(Field.FirstName, 0.17), exact(Field.LastName, 0.17), exact(Field.BirthDate, 0.17),
+    exact(Field.AddressLine, 0.17), exact(Field.CityState, 0.16), exact(Field.Zip, 0.16),
+  ]),
+  Rule(code: "SOW_06_FIRST_DOB_FUZZY_ADDR_CITY", auto_merge: false, min_score: 0.95, parts: [
+    exact(Field.FirstName, 0.25), exact(Field.BirthDate, 0.25),
+    Part(field: Field.AddressLine, matcher: Matcher.Typical, weight: 0.25), exact(Field.CityState, 0.25),
+  ]),
+  Rule(code: "SOW_07_FIRST_DOB_FUZZY_ADDR_CITY_ZIP", auto_merge: false, min_score: 0.95, parts: [
+    exact(Field.FirstName, 0.20), exact(Field.BirthDate, 0.20),
+    Part(field: Field.AddressLine, matcher: Matcher.Typical, weight: 0.20), exact(Field.CityState, 0.20),
+    exact(Field.Zip, 0.20),
+  ]),
+  Rule(code: "SOW_14_FIRST_DOB_ADDR", auto_merge: false, min_score: 0.95, parts: [
+    exact(Field.FirstName, 0.20), exact(Field.BirthDate, 0.20), exact(Field.AddressLine, 0.20),
+    exact(Field.CityState, 0.20), exact(Field.Zip, 0.20),
+  ]),
+  Rule(code: "SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR", auto_merge: false, min_score: 0.80, parts: [
+    Part(field: Field.FirstName, matcher: Matcher.Loose, weight: 0.20), exact(Field.BirthDate, 0.20),
+    exact(Field.AddressLine, 0.20), exact(Field.CityState, 0.20), exact(Field.Zip, 0.20),
+  ]),
+]
+
+# How a pair did under one rule.
+pub struct Pass:
+  rule: Str
+  score: Float
+  matched: Bool      # the score reached the rule's minimum
+  auto_merge: Bool   # and the rule may merge without a steward
+
+# A pair under a rule: `None` when either record lacks one of its fields,
+# so it cannot be judged by that rule at all.
+pub def score(a: Person, b: Person, rule: Rule) -> Pass?:
+  var total = 0.0
+  for p in rule.parts:
+    av = a.field(p.field)?
+    bv = b.field(p.field)?
+    total += p.weight * fuzzy.similarity(av, bv, p.matcher)
+  matched = total >= rule.min_score
+  Some(Pass(rule: rule.code, score: total, matched: matched, auto_merge: matched and rule.auto_merge))
+
+# The verdict on a pair: the first rule, in SOW order, that it matches;
+# or else the best score any rule gave it; `None` if no rule could judge it.
+pub def best(a: Person, b: Person) -> Pass?:
+  var passes: [Pass] = []
+  for r in RULES:
+    match score(a, b, r):
+      Some(p) -> passes.push(p)
+      None -> ()
+  match passes.find { |p| p.matched }:
+    Some(p) -> Some(p)
+    None -> passes.max_by { |p| p.score }
+
+def john(zip: Str) -> Person = person.from_source("A", "John", "Smith", "1980-01-15", "12 Elm St", "Boston", "MA", zip)
+
+test "a field missing on either side gives no score":
+  b = person.from_source("B", "John", "Smith", "1980-01-15", "12 Elm St", "Boston", "MA", "")
+  assert score(john("02134"), b, RULES.at(0)) == None
+  assert score(john("02134"), b, RULES.at(1)) != None
+
+test "the same person matches every rule":
+  for r in RULES:
+    p = score(john("02134"), john("02134"), r).or_error("no score")!
+    assert p.matched
+    assert not p.auto_merge
+
+test "a typo in the street is fuzzy for rule 6 and not for rule 5":
+  b = person.from_source("B", "John", "Smith", "1980-01-15", "12 Elmm St", "Boston", "MA", "02134")
+  assert not score(john("02134"), b, RULES.at(0)).or_error("no score")!.matched
+  six = score(john("02134"), b, RULES.at(1)).or_error("no score")!
+  assert six.score > 0.95 and six.score < 1.0
+  assert best(john("02134"), b).map { |p| p.rule } == Some("SOW_06_FIRST_DOB_FUZZY_ADDR_CITY")
+
+test "a nickname is only for the loose review rule":
+  b = person.from_source("B", "Johnny", "Smith", "1980-01-15", "12 Elm St", "Boston", "MA", "02134")
+  assert best(john("02134"), b).map { |p| p.rule } == Some("SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR")
+
+# Rule 16's minimum, 0.80, is what its other four fields add up to: so
+# two records alike in all but the birth date still go to a steward.
+test "another birth date still meets rule 16":
+  b = person.from_source("B", "John", "Smith", "1981-01-15", "12 Elm St", "Boston", "MA", "02134")
+  p = best(john("02134"), b).or_error("no score")!
+  assert p.rule == "SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR" and p.matched
+  assert p.score.decimals(2) == "0.80"
+
+test "another birth date and city match nothing":
+  b = person.from_source("B", "John", "Smith", "1981-01-15", "12 Elm St", "Salem", "MA", "02134")
+  assert best(john("02134"), b).map { |p| p.matched } == Some(false)

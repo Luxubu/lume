@@ -1,0 +1,56 @@
+== tests
+test normalize: first_name lowercases and trims ... ok
+test normalize: last_name replaces hyphens with a space ... ok
+test normalize: dob accepts two formats ... ok
+test normalize: id_token uppercases ... ok
+test normalize: address canonicalizes abbreviations ... ok
+test normalize: address reads # as apartment ... ok
+test normalize: address spells out directions ... ok
+test normalize: city_state combines ... ok
+test normalize: zip takes the first five digits ... ok
+test person: block keys ... ok
+test person: a field a record lacks gives no key ... ok
+test fuzzy: metaphone groups name variants ... ok
+test fuzzy: conservative buckets add the first letter ... ok
+test fuzzy: levenshtein basics ... ok
+test fuzzy: typical passes a distance of 2 and no more ... ok
+test fuzzy: conservative is stricter ... ok
+test fuzzy: loose catches long variants ... ok
+test fuzzy: similarity ... ok
+test rules: a field missing on either side gives no score ... ok
+test rules: the same person matches every rule ... ok
+test rules: a typo in the street is fuzzy for rule 6 and not for rule 5 ... ok
+test rules: a nickname is only for the loose review rule ... ok
+test rules: another birth date still meets rule 16 ... ok
+test rules: another birth date and city match nothing ... ok
+
+24 tests: 24 passed, 0 failed
+exit: 0
+== demo
+loaded 2000 records from data/people.csv, under 4629 block keys
+2000 records; 1929 pairs share a block key, of 1999000 pairs in all
+    587  SOW_05_FIRST_LAST_DOB_ADDR (review)
+   1342  SOW_06_FIRST_DOB_FUZZY_ADDR_CITY (review)
+2000 records are 815 people
+GET /health
+  -> 200 ok
+Conor Ryan, as another source writes him
+  -> 200 {"block_keys":3,"candidates":4,"best":[{"id":"CLAIMS-937c7ae3edac1311","rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"CRM-a443724eda438763","rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"EHR-841eebf5fc1a003c","rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"PORTAL-e3449b2c06f209c9","rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false}]}
+Connor, with two n's
+  -> 200 {"block_keys":3,"candidates":4,"best":[{"id":"CLAIMS-937c7ae3edac1311","rule":"SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR","score":0.967,"matched":true,"auto_merge":false},{"id":"CRM-a443724eda438763","rule":"SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR","score":0.967,"matched":true,"auto_merge":false},{"id":"EHR-841eebf5fc1a003c","rule":"SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR","score":0.967,"matched":true,"auto_merge":false},{"id":"PORTAL-e3449b2c06f209c9","rule":"SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR","score":0.967,"matched":true,"auto_merge":false}]}
+a typo in his street
+  -> 200 {"block_keys":3,"candidates":4,"best":[{"id":"CLAIMS-937c7ae3edac1311","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":0.984,"matched":true,"auto_merge":false},{"id":"CRM-a443724eda438763","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":0.984,"matched":true,"auto_merge":false},{"id":"EHR-841eebf5fc1a003c","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":0.984,"matched":true,"auto_merge":false},{"id":"PORTAL-e3449b2c06f209c9","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":0.984,"matched":true,"auto_merge":false}]}
+Santa Nicolas, whose ZIP is three digits
+  -> 200 {"block_keys":2,"candidates":3,"best":[{"id":"CLAIMS-23110fcaf0413cde","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":1,"matched":true,"auto_merge":false},{"id":"CRM-abf8c2142c2e81a4","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":1,"matched":true,"auto_merge":false},{"id":"EHR-acddcafd7bf4c06f","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":1,"matched":true,"auto_merge":false}]}
+somebody new
+  -> 200 {"block_keys":2,"candidates":0,"best":[]}
+not JSON
+  -> 400 {"error":"the body is not JSON: expected `false` at position 1"}
+GET /people/EHR-841eebf5fc1a003c
+  -> 200 {"id":"EHR-841eebf5fc1a003c","first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"}
+GET /people/nobody
+  -> 404 {"error":"no record nobody"}
+exit: 0
+== usage
+usage: mdm load <file.csv>  |  mdm serve <address>  |  mdm demo
+exit: 2

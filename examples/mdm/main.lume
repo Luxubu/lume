@@ -1,0 +1,196 @@
+# mdm — a slice of Verity's record matching (github.com/Luxubu/verity, MIT),
+# in Lume, against PostgreSQL: records normalized, filed under block keys,
+# and scored pair by pair under Verity's match rules.
+#
+#   lume run -- load data/people.csv       loads records afresh, then reports
+#   lume run -- serve 127.0.0.1:8080       answers POST /match
+#   lume run -- demo                       loads, reports, serves its own client
+#
+# The database is LUME_PG_URL's; everything goes in its schema `mdm`.
+#
+#   POST /match          a record as JSON: the records it may be, best first
+#   GET  /people/<id>    one record as it was kept, normalized
+#   GET  /health         "ok"
+
+import http
+import json
+import json.Json
+import postgres
+import postgres.Db
+import person
+import person.Person
+import rules
+import rules.Pass
+import store
+
+# --- the whole load: who is who ---------------------------------------------
+
+# The record each one is joined to, followed to the end.
+def root(parent: {Str: Str}, id: Str) -> Str:
+  var at = id
+  while parent[at].or(at) != at:
+    at = parent[at].or(at)
+  at
+
+# Scores every pair that shares a block key, and joins the pairs that match
+# into one entity each, as a steward would accept them.
+def report(db: Db) -> () or Error:
+  var people: {Str: Person} = {}
+  for p in store.everyone(db)?:
+    people[p.id] = p
+  pairs = store.pairs(db)?
+  n = people.len
+  puts "#{n} records; #{pairs.len} pairs share a block key, of #{n * (n - 1) / 2} pairs in all"
+  var verdicts: {Str: Int} = {}
+  var parent: {Str: Str} = {}
+  for a, b in pairs:
+    verdict = match rules.best(people[a].or_error("no #{a}")?, people[b].or_error("no #{b}")?):
+      Some(p) if p.matched ->
+        (ra, rb) = (root(parent, a), root(parent, b))
+        parent[rb] = ra if ra != rb
+        "#{p.rule}#{if p.auto_merge: " (merge)" else: " (review)"}"
+      Some(_) -> "no rule met"
+      None -> "no rule could judge"
+    verdicts[verdict] = verdicts[verdict].or(0) + 1
+  for v, count in verdicts.to_list.sort_by { |v, _| v }:
+    puts "  #{count.to_s.pad(5)}  #{v}"
+  entities = people.keys.map { |id| root(parent, id) }.to_set.len
+  puts "#{n} records are #{entities} people"
+  ()
+
+# --- the service -------------------------------------------------------------
+
+def problem(status: Int, why: Str) -> http.Reply =
+  http.reply_json(status, json.obj([("error", why.to_json)]))
+
+# `None` as JSON's null.
+def maybe(v: Str?) -> Json = v.map { |s| s.to_json }.or(Json.Null)
+
+def person_json(p: Person) -> Json =
+  json.obj([
+    ("id", p.id.to_json),
+    ("first_name", maybe(p.first_name)), ("last_name", maybe(p.last_name)), ("dob", maybe(p.dob)),
+    ("address", maybe(p.address)), ("city_state", maybe(p.city_state)), ("zip", maybe(p.zip)),
+  ])
+
+def pass_json(id: Str, p: Pass) -> Json =
+  json.obj([
+    ("id", id.to_json), ("rule", p.rule.to_json), ("score", ((p.score * 1000.0).round / 1000.0).to_json),
+    ("matched", p.matched.to_json), ("auto_merge", p.auto_merge.to_json),
+  ])
+
+# A record as a client sends it: Verity's column names, each optional.
+def incoming(doc: Json) -> Person or Error:
+  Ok(person.from_source(
+    "incoming",
+    doc.opt_str("first_name")?.or(""), doc.opt_str("last_name")?.or(""), doc.opt_str("dob")?.or(""),
+    doc.opt_str("addr_line1")?.or(""), doc.opt_str("city")?.or(""), doc.opt_str("state")?.or(""),
+    doc.opt_str("zip")?.or(""),
+  ))
+
+# The records an incoming one may be: those that share a block key with it,
+# each with its verdict, the best first.
+def match_record(db: Db, doc: Json) -> Json or Error:
+  p = incoming(doc)?
+  keys = p.block_keys
+  found = store.candidates(db, keys)?
+  var scored: [(Str, Pass)] = []
+  for c in found:
+    match rules.best(p, c):
+      Some(v) -> scored.push((c.id, v))
+      None -> ()
+  best = scored.sort_by { |id, v| (if v.matched: 0 else: 1, -v.score, id) }.take(5)
+  Ok(json.obj([
+    ("block_keys", keys.len.to_json),
+    ("candidates", found.len.to_json),
+    ("best", best.map { |id, v| pass_json(id, v) }.to_list.to_json),
+  ]))
+
+def answer(db: Db, req: http.Incoming) -> http.Reply:
+  match (req.method, req.path.split("/").reject(_.empty?).to_list):
+    ("GET", ["health"]) -> http.reply(200, "ok")
+    ("POST", ["match"]) ->
+      match req.json:
+        Error(e) -> problem(400, e.message)
+        Ok(doc) ->
+          match match_record(db, doc):
+            Ok(j)    -> http.reply_json(200, j)
+            Error(e) -> problem(500, e.message)
+    ("GET", ["people", id]) ->
+      match store.find(db, id):
+        Ok(Some(p)) -> http.reply_json(200, person_json(p))
+        Ok(None)    -> problem(404, "no record #{id}")
+        Error(e)    -> problem(500, e.message)
+    _ -> problem(404, "not found")
+
+async def serve(server: http.Server, db: Db) -> () or Error:
+  var answering: [Task[() or Error]] = []
+  for req in server.incoming:
+    answering.push(spawn: req.respond(answer(db, req)))
+  for t in answering:
+    await t?
+  ()
+
+# --- the demo's client ---------------------------------------------------------
+
+def line(what: Str, r: http.Response or Error) -> Str:
+  match r:
+    Ok(resp) -> "#{what}\n  -> #{resp.status} #{resp.body}"
+    Error(e) -> "#{what}\n  -> #{e.message}"
+
+def record(first: Str, last: Str, dob: Str, addr: Str, city: Str, state: Str, zip: Str) -> Json =
+  json.obj([
+    ("first_name", first.to_json), ("last_name", last.to_json), ("dob", dob.to_json),
+    ("addr_line1", addr.to_json), ("city", city.to_json), ("state", state.to_json), ("zip", zip.to_json),
+  ])
+
+def demo_client(base: Str, server: http.Server) -> [Str]:
+  var seen: [Str] = []
+  seen.push(line("GET /health", http.get("#{base}/health")))
+  seen.push(line("Conor Ryan, as another source writes him",
+    http.post_json("#{base}/match", record("CONOR", "Ryan", "10/04/1954", "428 Bethel Manor", "Bins ville", "Massachusetts", "50373-0001"))))
+  seen.push(line("Connor, with two n's",
+    http.post_json("#{base}/match", record("Connor", "Ryan", "1954-10-04", "428 Bethel Manor", "Bins ville", "MA", "50373"))))
+  seen.push(line("a typo in his street",
+    http.post_json("#{base}/match", record("Conor", "Ryan", "1954-10-04", "428 Bethel Manr", "Bins ville", "MA", "50373"))))
+  seen.push(line("Santa Nicolas, whose ZIP is three digits",
+    http.post_json("#{base}/match", record("Santa", "Nicolas", "1983-02-18", "64378 Jay Alley", "Waters stad", "MT", "718"))))
+  seen.push(line("somebody new",
+    http.post_json("#{base}/match", record("Ada", "Lovelace", "1815-12-10", "12 St James's Square", "London", "", ""))))
+  seen.push(line("not JSON", http.post("#{base}/match", "first_name=Ada", "application/x-www-form-urlencoded")))
+  seen.push(line("GET /people/EHR-841eebf5fc1a003c", http.get("#{base}/people/EHR-841eebf5fc1a003c")))
+  seen.push(line("GET /people/nobody", http.get("#{base}/people/nobody")))
+  server.close
+  seen
+
+# --- the commands -----------------------------------------------------------------
+
+def load(db: Db, path: Str) -> () or Error:
+  people = store.read_csv(path)?
+  keys = store.load(db, people)?
+  puts "loaded #{people.len} records from #{path}, under #{keys} block keys"
+  ()
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.pool(url, 4)?
+  match Env.args:
+    ["load", path] ->
+      load(db, path)?
+      report(db)
+    ["serve", address] ->
+      server = http.listen(address)?
+      warn "mdm on http://#{server.address}"
+      await serve(server, db)
+    ["demo"] ->
+      load(db, "data/people.csv")?
+      report(db)?
+      server = http.listen("127.0.0.1:0")?
+      client = spawn: demo_client("http://#{server.address}", server)
+      await serve(server, db)?
+      for l in await client:
+        puts l
+      ()
+    _ ->
+      warn "usage: mdm load <file.csv>  |  mdm serve <address>  |  mdm demo"
+      Env.exit(2)

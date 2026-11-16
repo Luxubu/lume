@@ -5855,6 +5855,15 @@ impl Gen {
         if rt == Type::Unknown {
             return Ok(());
         }
+        // `s[i] == Some("-")`: a one-character literal is a `Char` inside
+        // `Some` too, as it is bare
+        if matches!(op, "==" | "!=") && matches!(lt, Type::Option(i) if **i == Type::Char) {
+            if let ExprKind::Some(inner) = &rhs.kind {
+                if char_literal(inner).is_some() {
+                    return Ok(());
+                }
+            }
+        }
         // `+=` is checked as `+`. The comparisons end in `=` too and are not
         // compound assignments: trimming them turned `==` into `=` and `!=`
         // into `!`, which matched nothing below, so equality was never checked.
@@ -12712,6 +12721,11 @@ impl Gen {
                         }
                     }
                 }
+                // `Some("-") == s[i]` is `s[i] == Some("-")`
+                if matches!(*op, "==" | "!=") && matches!(&lhs.kind, ExprKind::Some(inner) if char_literal(inner).is_some()) && matches!(self.ty_of(rhs).materialized(), Type::Option(i) if *i == Type::Char) {
+                    let turned = Expr::new(ExprKind::Binary { op, lhs: rhs.clone(), rhs: lhs.clone() }, e.line, e.col);
+                    return self.expr(&turned);
+                }
                 let lt = self.ty_of(lhs).materialized();
                 if lt != Type::Unknown {
                     self.check_operands(op, &lt, rhs, e.line, e.col)?;
@@ -12754,6 +12768,18 @@ impl Gen {
                     let c = if text.1 { c } else { format!("({}).to_string().as_str()", c) };
                     let (l, r) = if char_left { (c, text.0) } else { (text.0, c) };
                     return Ok(format!("({} {} {})", l, op, r));
+                }
+                // `s[i] == Some("-")`: the literal is a `char` inside `Some` too
+                if matches!(*op, "==" | "!=") && matches!(&lt, Type::Option(i) if **i == Type::Char) {
+                    if let ExprKind::Some(inner) = &rhs.kind {
+                        if let Some(ch) = char_literal(inner) {
+                            let mut l = self.expr_val(lhs)?;
+                            if self.is_borrowed_ident(lhs) {
+                                l = format!("(*{})", l);
+                            }
+                            return Ok(format!("({} {} Some('{}'))", l, op, rust_char(ch)));
+                        }
+                    }
                 }
                 // `a + b + c` on text: one `format!` with every piece
                 if *op == "+" && text_like(&lt) && text_like(&rt_) {

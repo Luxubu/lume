@@ -60,6 +60,14 @@ puts c          #=> a
 puts c == "a"   #=> true
 ```
 
+So it is inside `Some`, against a `Char?` such as `s[i]` gives:
+
+```lume
+date = "1980-01-15"
+puts date[4] == Some("-")    #=> true
+puts date[99] == Some("-")   #=> false
+```
+
 Going back is `.to_s`, but you rarely need it: a `Char` is accepted wherever a
 `Str` is wanted, including in `+` and in a typed binding.
 

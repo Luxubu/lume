@@ -1,0 +1,4 @@
+# A block taking a pair apart in parentheses, as a Rust closure does.
+def main:
+  pairs = [("b", 2), ("a", 1)]
+  puts pairs.sort_by { |(k, v)| k }

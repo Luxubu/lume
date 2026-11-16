@@ -1,0 +1,6 @@
+error: expected a block parameter, found `(`
+  --> examples/errors/block_tuple_param.lume:4:25
+  |
+4 |   puts pairs.sort_by { |(k, v)| k }
+  |                         ^
+  help: a block takes a tuple's parts as names of their own: `{ |k, v| ... }`

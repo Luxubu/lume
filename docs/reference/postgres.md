@@ -4,7 +4,8 @@
 > this repository, built on the Rust crate postgres. **A preview**, new in
 > 1.3: its shape may change in a 1.x release, each change listed in
 > `CHANGELOG.md` under **Preview:** ([what is settled](../stability.md#previews)).
-> `examples/postgres_demo/` tries every part of it against a real server.
+> `examples/postgres_demo/` tries every part of it against a real server, and
+> `examples/mdm/` uses it for a service that matches records.
 
 ## Using it
 
@@ -171,5 +172,8 @@ Each of these could come in a later release without changing what is here:
 
 - **The types above** that are read as text for now, and fractions of a
   second.
+- **Lists as parameters**, a `[Str]` as a `text[]` for `= ANY($1)`. Until
+  then a JSON array does it: `key IN (SELECT jsonb_array_elements_text($1))`,
+  with `postgres.data(keys.to_json)`.
 - **`LISTEN` and `NOTIFY`**, and reading a large answer as it arrives
   rather than whole.

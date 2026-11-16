@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`examples/mdm/`**: a slice of Verity's record matching, ported to Lume and
+  run against PostgreSQL. It normalizes fields, compares them fuzzily, files
+  records under block keys, scores pairs under Verity's rules, loads with
+  `COPY`, and answers `POST /match`. Verity's own tests are ported with it.
+  `FINDINGS.md` says what it found.
+- **`s[i] == Some("-")`**: a one-character literal is a `Char` inside `Some`
+  too, against a `Char?`, as it is bare against a `Char`.
+- **`{ |(k, v)| ... }`** is still refused, and now says to write
+  `{ |k, v| ... }`.
 - **Preview: `postgres` grows what a service needs.** `postgres.pool(url,
   size)`, connections that run statements at once; `db.transaction { |tx|
   ... }`, kept together or undone together; `db.copy(target, rows)`, rows

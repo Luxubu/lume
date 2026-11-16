@@ -63,6 +63,7 @@ Each one has a `FINDINGS.md` or a `README.md` saying what it exposed.
 | `http_demo/` | the `http` package against a local server: JSON, a 404, a POST echoed back, no connection |
 | `http_server/` | serving HTTP: a server and its own client in one program, on a port the system picks |
 | `postgres_demo/` | the `postgres` package against a real server: every parameter and column type it reads, `NULL`, JSON, and each way a statement fails |
+| `mdm/` | a slice of Verity's record matching against PostgreSQL: fields normalized, Levenshtein and double metaphone, block keys, rules scored pair by pair, `COPY` and a matching service; Verity's own tests ported; `FINDINGS.md` says what it found |
 | `notes/` | a notes service over HTTP: a JSON store on disk, a task per request, JSON and form bodies, its own tests and client; `FINDINGS.md` says what building it found |
 | `csvq/` | a CSV query tool in three packages — `csv`, `table` and the program — with a small query language, stdin, and each package's own tests |
 

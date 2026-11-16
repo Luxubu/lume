@@ -1,0 +1,100 @@
+# store.lume — records and their block keys, kept in PostgreSQL.
+
+import csv
+import json
+import postgres
+import postgres.Db
+import postgres.Row
+import person
+import person.Person
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS mdm CASCADE;
+  CREATE SCHEMA mdm;
+  CREATE TABLE mdm.person (
+    id         text PRIMARY KEY,
+    first_name text,
+    last_name  text,
+    dob        text,
+    address    text,
+    city_state text,
+    zip        text
+  );
+  CREATE TABLE mdm.block (
+    key       text NOT NULL,
+    person_id text NOT NULL REFERENCES mdm.person (id)
+  );
+  CREATE INDEX block_key ON mdm.block (key);
+  """
+
+# The records of a CSV file with Verity's columns, normalized.
+pub def read_csv(path: Str) -> [Person] or Error:
+  sheet = csv.parse(File.read(path)?)?
+  id = sheet.column("source_object_id")?
+  first = sheet.column("first_name")?
+  last = sheet.column("last_name")?
+  dob = sheet.column("dob")?
+  addr = sheet.column("addr_line1")?
+  city = sheet.column("city")?
+  state = sheet.column("state")?
+  zip = sheet.column("zip")?
+  Ok(sheet.rows.map { |r| person.from_source(r.at(id), r.at(first), r.at(last), r.at(dob), r.at(addr), r.at(city), r.at(state), r.at(zip)) }.to_list)
+
+# An optional text as a parameter: `None` is NULL.
+def opt(v: Str?) -> postgres.Value = postgres.maybe(v.map { |s| s.sql })
+
+# Starts afresh with these records: how many block keys went in.
+pub def load(db: Db, people: [Person]) -> Int or Error:
+  db.batch(SCHEMA)?
+  db.copy("mdm.person (id, first_name, last_name, dob, address, city_state, zip)", people.map { |p|
+    [p.id.sql, opt(p.first_name), opt(p.last_name), opt(p.dob),
+     opt(p.address), opt(p.city_state), opt(p.zip)]
+  })?
+  db.copy("mdm.block (key, person_id)", people.flat_map { |p| p.block_keys.map { |k| [k.sql, p.id.sql] }.to_list })
+
+def from_row(r: Row) -> Person or Error =
+  Ok(Person(
+    id: r.str("id")?,
+    first_name: r.opt_str("first_name")?,
+    last_name: r.opt_str("last_name")?,
+    dob: r.opt_str("dob")?,
+    address: r.opt_str("address")?,
+    city_state: r.opt_str("city_state")?,
+    zip: r.opt_str("zip")?,
+  ))
+
+def people(rows: [Row]) -> [Person] or Error:
+  var out: [Person] = []
+  for r in rows:
+    out.push(from_row(r)?)
+  Ok(out)
+
+COLUMNS = "p.id, p.first_name, p.last_name, p.dob, p.address, p.city_state, p.zip"
+
+# The records filed under any of these keys.
+pub def candidates(db: Db, keys: [Str]) -> [Person] or Error:
+  rows = db.query("""
+    SELECT DISTINCT #{COLUMNS} FROM mdm.block b JOIN mdm.person p ON p.id = b.person_id
+    WHERE b.key IN (SELECT jsonb_array_elements_text($1)) ORDER BY p.id
+    """, [postgres.data(keys.to_json)])?
+  people(rows)
+
+pub def find(db: Db, id: Str) -> Person? or Error:
+  match db.query_opt("SELECT #{COLUMNS} FROM mdm.person p WHERE p.id = $1", [id.sql])?:
+    Some(r) -> Ok(Some(from_row(r)?))
+    None -> Ok(None)
+
+pub def everyone(db: Db) -> [Person] or Error:
+  people(db.query("SELECT #{COLUMNS} FROM mdm.person p ORDER BY p.id", [])?)
+
+# Every pair of records that share a block key, each pair once.
+pub def pairs(db: Db) -> [(Str, Str)] or Error:
+  rows = db.query("""
+    SELECT DISTINCT a.person_id AS a, b.person_id AS b
+    FROM mdm.block a JOIN mdm.block b ON a.key = b.key AND a.person_id < b.person_id
+    ORDER BY 1, 2
+    """, [])?
+  var out: [(Str, Str)] = []
+  for r in rows:
+    out.push((r.str("a")?, r.str("b")?))
+  Ok(out)

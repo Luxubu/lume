@@ -1,0 +1,120 @@
+# fuzzy.lume — how two values of a field are compared, as Verity's
+# crates/match-rules/src/fuzzy.rs has it: a phonetic bucket first, then an
+# edit distance.
+#
+# | matcher        | bucket                          | distance              |
+# |----------------|---------------------------------|-----------------------|
+# | `Conservative` | double metaphone + first letter | ≤ 1, same first letter |
+# | `Typical`      | double metaphone                | ≤ 2                   |
+# | `Loose`        | double metaphone                | ≤ 4                   |
+
+import rust.rphonetic
+
+pub enum Matcher:
+  Exact
+  Conservative
+  Typical
+  Loose
+
+  def name -> Str:
+    match self:
+      Exact        -> "exact"
+      Conservative -> "fuzzy, conservative"
+      Typical      -> "fuzzy"
+      Loose        -> "fuzzy, loose"
+
+# The double metaphone code: "Jonathan" and "Johnathan" are both `JN0N`.
+pub def phonetic(s: Str) -> Str?:
+  code = rphonetic.DoubleMetaphone.new(None).double_metaphone(s.trim).primary
+  if code.empty?: None else: Some(code)
+
+# The bucket a fuzzy field is found by: two values in different buckets are
+# never compared.
+pub def bucket_key(value: Str, m: Matcher) -> Str?:
+  t = value.trim
+  if t.empty?:
+    return None
+  code = phonetic(t)?
+  match m:
+    Conservative -> Some("#{code}|#{t.slice(0, 1).downcase}")
+    _ -> Some(code)
+
+# The fewest single-character changes from `a` to `b`, by characters.
+pub def levenshtein(a: Str, b: Str) -> Int:
+  if a == b:
+    return 0
+  (xs, ys) = if a.len <= b.len: (a.chars.to_list, b.chars.to_list) else: (b.chars.to_list, a.chars.to_list)
+  if xs.empty?:
+    return ys.len
+  m = xs.len
+  var prev = (0..m).to_list
+  var curr = prev.map { |_| 0 }.to_list
+  for j, y in ys.enumerate:
+    curr[0] = j + 1
+    for i, x in xs.enumerate:
+      cost = if x == y: 0 else: 1
+      curr[i + 1] = (curr.at(i) + 1).min(prev.at(i + 1) + 1).min(prev.at(i) + cost)
+    done = curr
+    curr = prev
+    prev = done
+  prev.at(m)
+
+def first_lower(s: Str) -> Str = s.trim.slice(0, 1).downcase
+
+# Whether two values are close enough to count as the same.
+pub def passes(a: Str, b: Str, m: Matcher) -> Bool:
+  match m:
+    Exact        -> a == b
+    Typical      -> levenshtein(a, b) <= 2
+    Conservative -> levenshtein(a, b) <= 1 and first_lower(a) == first_lower(b)
+    Loose        -> levenshtein(a, b) <= 4
+
+# How alike, from 0 to 1: 0 for a pair that does not pass, 1 for an exact
+# match, and for a fuzzy one 1 - distance / the longer length.
+pub def similarity(a: Str, b: Str, m: Matcher) -> Float:
+  if not passes(a, b, m):
+    return 0.0
+  match m:
+    Exact -> 1.0
+    _ ->
+      longest = a.len.max(b.len)
+      if longest == 0: 1.0 else: (1.0 - levenshtein(a, b).to_float / longest.to_float).clamp(0.0, 1.0)
+
+# Verity's own cases, from fuzzy.rs.
+
+test "metaphone groups name variants":
+  assert bucket_key("Jonathan", Typical) == bucket_key("Johnathan", Typical)
+  assert bucket_key("Jonathan", Typical) != bucket_key("Catherine", Typical)
+
+test "conservative buckets add the first letter":
+  assert bucket_key("John", Conservative) != bucket_key("Sean", Conservative)
+
+test "levenshtein basics":
+  assert levenshtein("kitten", "sitting") == 3
+  assert levenshtein("john", "jon") == 1
+  assert levenshtein("jonathan", "johnathan") == 1
+  assert levenshtein("", "") == 0
+  assert levenshtein("abc", "") == 3
+  assert levenshtein("john", "john") == 0
+
+test "typical passes a distance of 2 and no more":
+  assert passes("john", "jon", Typical)
+  assert passes("jonathan", "johnathan", Typical)
+  assert not passes("carter", "differentlong", Typical)
+
+test "conservative is stricter":
+  assert passes("john", "jon", Conservative)
+  assert passes("kitten", "kotton", Typical)
+  assert not passes("kitten", "kotton", Conservative)
+  assert not passes("john", "ohn", Conservative)
+
+test "loose catches long variants":
+  assert passes("margaret", "margaretha", Loose)
+  assert passes("kitten", "sitting", Loose)
+  assert not passes("alex", "alexander", Loose)
+
+test "similarity":
+  assert similarity("alex", "alexander", Typical) == 0.0
+  assert similarity("john", "john", Exact) == 1.0
+  s = similarity("john", "jon", Typical)
+  assert s >= 0.5 and s < 1.0
