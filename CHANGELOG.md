@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Preview: `postgres` grows what a service needs.** `postgres.pool(url,
+  size)`, connections that run statements at once; `db.transaction { |tx|
+  ... }`, kept together or undone together; `db.copy(target, rows)`, rows
+  loaded with `COPY` from a list or a generator, in parts, all or none;
+  `uuid`, `numeric` (exact, as its digits), `timestamp`, `timestamptz` and
+  `date` (seconds since 1970) read and written; TLS as libpq has it, from
+  `sslmode` in the URL.
+- **A crate whose name has a dash** — `native-tls` — is `import
+  rust.native_tls`, as Rust names it, and `[rust]` may name it either way.
+- **Fixed**: a block a module's function takes was given the module's types
+  unqualified, so `tx` in `db.transaction { |tx| ... }` had no methods.
+
 - **Preview: the `postgres` package**, for PostgreSQL:
   `postgres.connect(url)`, then `execute`, `query`, `query_one`,
   `query_opt` and `batch` on the `Db` it gives, with `$1` parameters passed

@@ -22,11 +22,27 @@ one parameter short: `SELECT name FROM lume_demo.people WHERE age > $1 AND scor.
 text for a number: `SELECT name FROM lume_demo.people WHERE age > $1`: $1: text cannot go to a parameter of type `int4`
 too big for smallint: `UPDATE lume_demo.people SET small = $1`: $1: 70000 is too big for a parameter of type `int2`
 NULL for NOT NULL: `INSERT INTO lume_demo.people (name) VALUES ($1)`: null value in column "name" of relation "people" violates not-null constraint
-a uuid: `SELECT gen_random_uuid() AS id`: column `id` is a `uuid`, which this package does not read yet: write `id::text` in the query
+a time of day: `SELECT now()::time AS t`: column `t` is a `time`, which this package does not read yet: write `t::text` in the query
 Bo's age: Error("column `age` is NULL")
 a column not there: Error("no column `nmae`: the row has `name`, `age`")
 query_one: `SELECT name FROM lume_demo.people` gave 3 rows, not one
 from tasks: 20 rows, scores adding up to 210.0
-after close: `SELECT 1`: the connection is closed
+an order: 1
+another: 1
+7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90: 1234.50 (1234.5), twice 2469.00, placed 2026-11-13 09:30, due 2026-12-01
+0b9e3f40-1111-4a2b-8c3d-5e6f7a8b9c0d: 0.05 (0.05), twice 0.10, placed 2026-11-13 10:30, due no date
+a bad uuid: `INSERT INTO lume_demo.orders VALUES ($1, $2, $3, $4)`: $1: `not-a-uuid` is not a uuid
+a transfer: Ok(1)
+a transfer that fails: Error("`UPDATE lume_demo.people SET score = $1 WHERE name = $2`: $1: text cannot go to a parameter of type `float8`")
+scores after: ["Ada 10.5", "Bo 6.0"]
+copied 2 rows
+copied 12000 more
+bulk rows: 12000, scores adding up to 72006000
+Cy's name kept its tab and line: true
+a bad copy: `lume_demo.people (name, age)`: invalid input syntax for type integer: "forty"
+after the bad copy, Ed is there: false
+after close: `SELECT 1`: this Db is closed
+a pool of 4 ran 8 statements of a quarter second: numbers adding up to 36, together: true
+a pool of none: a pool needs at least one connection, not 0
 no server: cannot connect to postgresql://lume:***@127.0.0.1:9/lume
 exit: 0

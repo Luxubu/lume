@@ -7,3 +7,5 @@ json = { path = "../json" }
 
 [rust]
 postgres = "0.19"
+native-tls = "0.2"
+postgres-native-tls = "0.5"

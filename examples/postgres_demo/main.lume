@@ -61,9 +61,9 @@ async def main -> () or Error:
     match db.execute(sql, params):
       Ok(n)    -> puts "#{what}: #{n}?"
       Error(e) -> puts "#{what}: #{e.message}"
-  match db.query("SELECT gen_random_uuid() AS id", []):
-    Ok(_)    -> puts "a uuid was read?"
-    Error(e) -> puts "a uuid: #{e.message}"
+  match db.query("SELECT now()::time AS t", []):
+    Ok(_)    -> puts "a time of day was read?"
+    Error(e) -> puts "a time of day: #{e.message}"
   row = db.query_one("SELECT name, age FROM lume_demo.people WHERE name = $1", ["Bo".sql])?
   puts "Bo's age: #{row.int("age")}"
   puts "a column not there: #{row.str("nmae")}"
@@ -78,11 +78,68 @@ async def main -> () or Error:
   sum = db.query_one("SELECT count(*)::int AS n, sum(score) AS s FROM lume_demo.people WHERE name LIKE 'task %'", [])?
   puts "from tasks: #{sum.int("n")?} rows, scores adding up to #{sum.float("s")?}"
 
+  # uuid, numeric, timestamps and dates, each way
+  db.batch("CREATE TABLE lume_demo.orders (id uuid PRIMARY KEY, total numeric(10, 2), placed timestamptz, due date)")?
+  placed = Time.parse("2026-11-13 09:30:00", "%Y-%m-%d %H:%M:%S")?
+  due = Time.parse("2026-12-01", "%Y-%m-%d")?
+  put = "INSERT INTO lume_demo.orders VALUES ($1, $2, $3, $4)"
+  say("an order", db.execute(put, ["7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90".sql, postgres.decimal("1234.50"), postgres.time(placed), postgres.time(due)]))
+  say("another", db.execute(put, ["0b9e3f40-1111-4a2b-8c3d-5e6f7a8b9c0d".sql, 0.05.sql, postgres.time(placed + 3600), postgres.maybe(None)]))
+  for o in db.query("SELECT id, total, placed, due, total * 2 AS twice FROM lume_demo.orders ORDER BY placed", [])?:
+    when = Time.format(o.time("placed")?, "%Y-%m-%d %H:%M")
+    by = o.opt_time("due")?.map { |d| Time.format(d, "%Y-%m-%d") }.or("no date")
+    puts "#{o.str("id")?}: #{o.str("total")?} (#{o.float("total")?}), twice #{o.str("twice")?}, placed #{when}, due #{by}"
+  match db.execute(put, ["not-a-uuid".sql, 1.sql, postgres.time(placed), postgres.maybe(None)]):
+    Ok(_)    -> puts "a bad uuid went in?"
+    Error(e) -> puts "a bad uuid: #{e.message}"
+
+  # a transaction keeps all of its work, or none of it
+  kept: Int or Error = db.transaction do |tx|
+    tx.execute("UPDATE lume_demo.people SET score = score + 1 WHERE name = $1", ["Ada".sql])?
+    tx.execute("UPDATE lume_demo.people SET score = score - 1 WHERE name = $1", ["Bo".sql])
+  puts "a transfer: #{kept}"
+  undone: Int or Error = db.transaction do |tx|
+    tx.execute("UPDATE lume_demo.people SET score = 0 WHERE name = $1", ["Ada".sql])?
+    tx.execute("UPDATE lume_demo.people SET score = $1 WHERE name = $2", ["lots".sql, "Bo".sql])
+  puts "a transfer that fails: #{undone}"
+  scores = db.query("SELECT name, score FROM lume_demo.people WHERE name IN ('Ada', 'Bo') ORDER BY name", [])?
+  puts "scores after: #{scores.map { |r| "#{r.str("name")!} #{r.float("score")!}" }.to_list}"
+
+  # many rows at once, from a list or a generator
+  copied = db.copy("lume_demo.people (name, age, score)", [["Cy\tthe\nsecond".sql, postgres.maybe(None), 1.5.sql], ["Di".sql, 30.sql, 2.sql]])?
+  puts "copied #{copied} rows"
+  many = db.copy("lume_demo.people (name, score)", (1..12000).map { |i| ["bulk #{i}".sql, i.sql] })?
+  puts "copied #{many} more"
+  stats = db.query_one("SELECT count(*)::int AS n, sum(score)::bigint AS s FROM lume_demo.people WHERE name LIKE 'bulk %'", [])?
+  puts "bulk rows: #{stats.int("n")?}, scores adding up to #{stats.int("s")?}"
+  cy = db.query_one("SELECT name FROM lume_demo.people WHERE age IS NULL AND name LIKE 'Cy%'", [])?
+  puts "Cy's name kept its tab and line: #{cy.str("name")?.contains?("\t") and cy.str("name")?.contains?("\n")}"
+  match db.copy("lume_demo.people (name, age)", [["Ed".sql, 40.sql], ["Fay".sql, "forty".sql]]):
+    Ok(n)    -> puts "a bad copy went in: #{n}?"
+    Error(e) -> puts "a bad copy: #{e.message.split(", line").first.or("")}"
+  eds = db.query("SELECT name FROM lume_demo.people WHERE name = 'Ed'", [])?
+  puts "after the bad copy, Ed is there: #{not eds.empty?}"
+
   db.batch("DROP SCHEMA lume_demo CASCADE")?
   db.close
   match db.query("SELECT 1", []):
     Ok(_)    -> puts "closed?"
     Error(e) -> puts "after close: #{e.message}"
+  # a pool: statements on four connections at once
+  pool = postgres.pool(url, 4)?
+  t0 = Time.now_ms
+  sleepers = (1..8).map { |i| spawn: pool.query_one("SELECT $1::int AS n FROM pg_sleep(0.25)", [i.sql]) }.to_list
+  var total = 0
+  for t in sleepers:
+    got = await t?
+    total += got.int("n")?
+  took = Time.now_ms - t0
+  puts "a pool of 4 ran 8 statements of a quarter second: numbers adding up to #{total}, together: #{took < 1500}"
+  pool.close
+  match postgres.pool(url, 0):
+    Ok(_)    -> puts "a pool of none?"
+    Error(e) -> puts "a pool of none: #{e.message}"
+
   match postgres.connect("postgresql://lume:secret@127.0.0.1:9/lume"):
     Ok(_)    -> puts "connected to nothing?"
     # the rest of the message is the system's own words, which differ

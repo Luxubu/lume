@@ -378,7 +378,10 @@ fn crate_requirements(modules: &[loader::Module], packages: &[manifest::Manifest
                     .with_help(format!("write `import rust.{}` here, and `{} = \"{}\"` under `[rust]` in `{}`", krate, krate, v, man.path.shown()));
                 return Err(e.render(&file, &m.src));
             }
-            let (req, line) = match man.rust.iter().find(|(c, _, _)| *c == krate) {
+            // `native-tls`, as crates.io names it, is `native_tls` to Rust,
+            // and so to `import rust.`: Cargo is told the name it publishes
+            let (req, line) = match man.rust.iter().find(|(c, _, _)| *c == krate || c.replace('-', "_") == krate) {
+                Some((c, r, l)) if *c != krate && !r.trim_start().starts_with('{') => (format!("{{ package = \"{}\", version = \"{}\" }}", c, r), *l),
                 Some((_, r, l)) => (r.clone(), *l),
                 None => {
                     let e = error::LumeError::new(imp.line, imp.col, format!("crate `{}` is not in `[rust]` of `{}`", krate, man.path.shown()))

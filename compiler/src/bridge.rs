@@ -251,15 +251,23 @@ pub fn load_crate(proj: &Path, krate: &str, alias: &str, target_dir: &Path) -> R
                 eprintln!("reading the signatures of crate `{}`...", krate);
             }
         }
-        let out = Command::new("cargo")
-            .args(["rustdoc", "-q", "-p", krate, "--", "-Z", "unstable-options", "--output-format", "json"])
-            .env("RUSTC_BOOTSTRAP", "1")
-            .env("CARGO_TARGET_DIR", target_dir)
-            .current_dir(proj)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| format!("error: cannot run cargo: {}\n  help: install Rust from https://rustup.rs", e))?;
+        let rustdoc = |name: &str| {
+            Command::new("cargo")
+                .args(["rustdoc", "-q", "-p", name, "--", "-Z", "unstable-options", "--output-format", "json"])
+                .env("RUSTC_BOOTSTRAP", "1")
+                .env("CARGO_TARGET_DIR", target_dir)
+                .current_dir(proj)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("error: cannot run cargo: {}\n  help: install Rust from https://rustup.rs", e))
+        };
+        let mut out = rustdoc(krate)?;
+        // `native_tls` to Rust is `native-tls` to Cargo, which names it as
+        // crates.io does
+        if !out.status.success() && krate.contains('_') && String::from_utf8_lossy(&out.stderr).contains("did not match any packages") {
+            out = rustdoc(&krate.replace('_', "-"))?;
+        }
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             return Err(format!("error: could not read the signatures of crate `{}`\n\ncargo said:\n{}", krate, err));

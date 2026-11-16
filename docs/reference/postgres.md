@@ -28,7 +28,15 @@ def main -> () or Error:
 **`postgres.connect(url)` gives a `Db`**, or an `Error` that names the URL
 with its password shown as `***`. The URL is
 `postgresql://user:password@host:port/dbname`, or the `key=value` form
-`host=localhost user=app dbname=app`.
+`host=localhost user=app dbname=app`. **`postgres.pool(url, size)`** gives
+a `Db` of `size` connections: as many statements run at once, for a
+service that answers its requests in tasks.
+
+**TLS** is as PostgreSQL's own client, libpq, has it. With no `sslmode`
+in the URL, the connection is encrypted if the server offers it.
+`sslmode=require` insists on it, and does not check the server's
+certificate; `sslmode=verify-full` checks it, and the host's name in it;
+`sslmode=disable` never encrypts.
 
 ## Statements and queries
 
@@ -39,7 +47,9 @@ with its password shown as `***`. The URL is
 | `query_one(sql, params)` | `Row or Error` | the one row: an `Error` for none, or more |
 | `query_opt(sql, params)` | `Row? or Error` | the row or `None`: an `Error` for more than one |
 | `batch(sql)` | `() or Error` | statements with no parameters, any number of them: a schema, say |
-| `close` | `()` | ends the connection; using it after is an `Error` |
+| `transaction { \|tx\| ... }` | what the block gives | the block's statements, kept together or undone together |
+| `copy(target, rows)` | `Int or Error` | many rows at once, with `COPY`: how many went in |
+| `close` | `()` | ends every connection; using the `Db` after is an `Error` |
 
 **Parameters are `$1`, `$2` and so on in the SQL, and a list of values
 beside it.** A value goes to the server apart from the query's text, so what
@@ -52,6 +62,9 @@ and is never written into the SQL by hand.
 | `36.sql` | `Int` | `smallint`, `int`, `bigint` — an `Error` if it does not fit — or `real`, `double precision` |
 | `9.5.sql` | `Float` | `real`, `double precision` |
 | `true.sql` | `Bool` | `boolean` |
+| `"7f1c…".sql` | `Text` | `uuid` too: its text, with or without dashes |
+| `postgres.decimal("12.50")` | `Decimal` | `numeric`, exactly; an `Int` or a `Float` goes there too |
+| `postgres.time(seconds)` | `Time` | `timestamp`, `timestamptz` and `date`: seconds since 1970, as `Time.now` and `Time.parse` give them |
 | `postgres.data(doc)` | `Data` | `json`, `jsonb`: a `json.Json` document |
 | `postgres.maybe(v)` | the value, or `Null` | anything: an optional value, `None` as SQL's `NULL` |
 
@@ -73,6 +86,9 @@ an `Error`, for a column that is never `NULL`:
 | `str(name)`, `opt_str(name)` | `Str`, from `text`, `varchar`, `char` or `name` |
 | `bool(name)`, `opt_bool(name)` | `Bool` |
 | `json(name)`, `opt_json(name)` | `json.Json`, from `json` or `jsonb` |
+| `time(name)`, `opt_time(name)` | seconds since 1970, in UTC, from `timestamp`, `timestamptz` or `date` — `Time.format` shows them |
+| `str(name)` on a `uuid` | its text, `7f1c0e2a-58b4-…` |
+| `str(name)`, `float(name)` on a `numeric` | its exact digits, `"1234.50"`, or the nearest `Float`; `int` if it is whole |
 | `get(name)` | the `Value` as it came |
 | `columns`, `values` | the columns' names, and their values, in order |
 
@@ -80,10 +96,11 @@ A column not there, or of another kind, is an `Error` that says so:
 ``no column `nmae`: the row has `name`, `age` `` and ``column `age` is
 NULL``.
 
-**Other column types** — `uuid`, `timestamp`, `date`, `numeric` and the
-rest — are not read yet: the query says so, and how to read one as text
-meanwhile: ``column `id` is a `uuid`, which this package does not read yet:
-write `id::text` in the query``.
+**Other column types** — `time`, `interval`, arrays and the rest — are not
+read yet: the query says so, and how to read one as text meanwhile:
+``column `t` is a `time`, which this package does not read yet: write
+`t::text` in the query``. A time is kept to the second: a `timestamp`'s
+fractions of a second are dropped.
 
 ## When it fails
 
@@ -97,15 +114,44 @@ words:
 `SELECT name FROM people WHERE age > $1 AND score > $2`: it has 2 parameters, and 1 was given
 ```
 
-## Many tasks, one connection
+## Transactions
 
-**Copies of a `Db` share its one connection, and take turns with it**: a
-task given `db` waits while another task's statement runs, so twenty tasks
-inserting at once insert twenty rows. The connection lives on a thread of
-its own, and each call hands its statement to that thread and waits for the
-answer, as `http`'s `send` waits for its server. That works the same from
-plain code and from async code; to let other tasks go on meanwhile, run a
-call in a task of its own, `spawn: db.query(...)`.
+**`db.transaction { |tx| ... }` runs the block on one connection kept for
+it**: what it does is kept if the block gives a value, and undone if it
+gives an `Error`, or if the server will not keep it. `tx` is a `Db` like
+any other while the block runs. A block of more than one line is a `do`
+block; the binding says what the block gives:
+
+```lume-skip
+moved: Int or Error = db.transaction do |tx|
+  tx.execute("UPDATE accounts SET balance = balance - $1 WHERE id = $2", [10.sql, 1.sql])?
+  tx.execute("UPDATE accounts SET balance = balance + $1 WHERE id = $2", [10.sql, 2.sql])
+```
+
+## Many rows at once
+
+**`db.copy(target, rows)` loads rows with PostgreSQL's `COPY`**, many times
+quicker than an `INSERT` each. `target` is the table and the columns the
+values are for; `rows` is a list of rows, or a generator of them, each a
+list of values:
+
+```lume-skip
+n = db.copy("people (name, age)", people.map { |p| [p.name.sql, p.age.sql] })?
+```
+
+All of the rows go in, or none of them: a load of more than a few thousand
+goes in parts of 5,000, all in one transaction, so a generator of millions
+is never held whole.
+
+## Many tasks
+
+**Copies of a `Db` share its connections.** Each connection lives on a
+thread of its own, and a statement waits for one that is free: one, for
+`connect`, so tasks take turns; `size` of them, for `pool`, so that many
+run at once. A call waits for its answer, as `http`'s `send` waits for its
+server, the same from plain code and from async code; to let other tasks
+go on meanwhile, run a call in a task of its own,
+`spawn: db.query(...)`.
 
 ## Trying it on your machine
 
@@ -123,9 +169,7 @@ check, `examples/postgres_demo/check.sh`, uses that server, or the one
 
 Each of these could come in a later release without changing what is here:
 
-- **TLS**, for a server on another machine: until then, a tunnel.
-- **A pool** of connections, so tasks run statements at the same time.
-- **Transactions**: meanwhile, `batch` with `BEGIN` and `COMMIT` in it,
-  for statements that need no parameters.
-- **`COPY`**, for loading many rows at once.
-- **The types above** that are read as text for now.
+- **The types above** that are read as text for now, and fractions of a
+  second.
+- **`LISTEN` and `NOTIFY`**, and reading a large answer as it arrives
+  rather than whole.

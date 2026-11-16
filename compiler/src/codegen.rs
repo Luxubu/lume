@@ -1863,6 +1863,8 @@ fn qualify_type(t: &Type, id: &str, ex: &Exports) -> Type {
         Type::Task(t) => Type::Task(Box::new(qualify_type(t, id, ex))),
         Type::Future(t) => Type::Future(Box::new(qualify_type(t, id, ex))),
         Type::Shared(t, m) => Type::Shared(Box::new(qualify_type(t, id, ex)), *m),
+        // a block a module's function takes is given the module's types
+        Type::Fn(ps, r) => Type::Fn(ps.iter().map(|x| qualify_type(x, id, ex)).collect(), Box::new(qualify_type(r, id, ex))),
         other => other.clone(),
     }
 }
