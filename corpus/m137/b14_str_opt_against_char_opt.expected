@@ -1,0 +1,6 @@
+error: `==` cannot combine a `Char?` and a `Str?`
+  --> corpus/m137/b14_str_opt_against_char_opt.lume:16:16
+   |
+16 |   puts date[4] == dash
+   |                ^
+exit: 1

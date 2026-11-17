@@ -38,6 +38,12 @@ def corpus -> [Check] or Error:
     program = parts.len <= 3 or (parts.len == 4 and parts.at(3) == "main.lume") or (parts.len == 5 and parts.at(3) == "app" and parts.at(4) == "main.lume")
     next if not program
     name = if parts.len == 5: parts.take(3).join("/") elif parts.len == 4: Path.dir(f) else: f.slice(0, f.len - 5)
+    # one that uses `postgres` needs a server, and says it skipped where
+    # there is none
+    manifest = Path.join(Path.dir(f), "lume.toml")
+    if parts.len == 4 and File.exists?(manifest) and File.read(manifest)?.contains?("packages/postgres"):
+      out.push(suite.one(name, How.Skippable("skipped: no PostgreSQL to try (set LUME_PG_URL)"), "tests/pg_corpus.sh \"$LUME\" #{f}", expected_of(f)))
+      next
     out.push(suite.one(name, How.Corpus, f, expected_of(f)))
   Ok(out)
 
@@ -125,6 +131,7 @@ rm -rf tests/stops/.lume tests/stops/shop/.lume"""
   all.push(suite.one("notes", How.Skippable("skipped: no local connection allowed here"), "examples/notes/check.sh \"$LUME\"", "examples/notes/check.expected"))
   all.push(suite.one("http_server", How.Skippable("skipped: no local connection allowed here"), "examples/http_server/check.sh \"$LUME\"", "examples/http_server/check.expected"))
   # a review program that is a library: its tests are what it shows
+  all.push(script("corpus/m137/c06_money tests", "cd corpus/m137/c06_money && \"$LUME\" test 2>/dev/null; echo \"exit: $?\"; rm -rf .lume", "corpus/m137/c06_money/test.expected"))
   all.push(script("corpus/m131/c06_pantry tests", "cd corpus/m131/c06_pantry && \"$LUME\" test 2>/dev/null; echo \"exit: $?\"; rm -rf .lume", "corpus/m131/c06_pantry/test.expected"))
   all.push(script("corpus/m126/c06_tab tests", "cd corpus/m126/c06_tab && \"$LUME\" test; echo \"exit: $?\"; rm -rf .lume", "corpus/m126/c06_tab/test.expected"))
   all.push(script("corpus/m126/a05_tipjar tests", "cd corpus/m126/a05_tipjar && \"$LUME\" test; echo \"exit: $?\"; rm -rf .lume", "corpus/m126/a05_tipjar/test.expected"))

@@ -1,0 +1,100 @@
+# c03_import — an importer: a CSV of sales, written under
+# /tmp/lume-review-c/c03/ and read back, parsed by a module of its own
+# (quoted fields with commas and doubled quotes, `cs[i + 1] == Some("\"")`
+# on a `Char?`), each row checked, the good ones loaded with `db.copy` —
+# a `date` column from `postgres.time`, a `numeric(8, 2)` from
+# `postgres.decimal` — and a second load that the table's CHECK refuses,
+# all of it or none. Then reports by SQL aggregates: `sum`, `count`, `avg`,
+# `round`, `to_char`, `GROUP BY` and `HAVING` with a parameter, the money
+# read from `numeric` as its exact digits. Five modules: csv, sales,
+# table, report and this one.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# read 10 rows from sales.csv: 9 good, 1 refused
+#   line 8: `x` is not an integer
+# loaded 9 sales
+# a load with a sale of nothing: refused, and still 9 sales
+# by region:
+#   east     12 units   44.00
+#   north    14 units   81.50
+#   south    10 units   58.75
+# by product, the best first:
+#   tea      25 units   85.00
+#   coffee    6 units   70.50
+#   cocoa     5 units   28.75
+# by month:
+#   2026-10: 5 sales, 99.75
+#   2026-11: 4 sales, 84.50
+# came back at least twice:
+#   Bo Ltd: 3 orders, 68.00
+#   Ada's Cafe: 3 orders, 65.75
+#   Cy, Dee & Co: 2 orders, 33.00
+# customers: Ada's Cafe; Bo Ltd; Cy, Dee & Co; The "Best" Shop
+# 9 sales, 36 units, 184.25 in all; 4.00 a sale, 5.12 a unit
+
+import postgres
+import csv
+import sales
+import sales.Sale
+import table
+import report
+
+DIR = "/tmp/lume-review-c/c03"
+
+SALES = """
+  day,region,product,qty,price,customer
+  2026-10-03,north,tea,4,3.50,"Ada's Cafe"
+  2026-10-05,south,coffee,2,12.00,Bo Ltd
+  2026-10-09,north,coffee,1,12.00,"Cy, Dee & Co"
+  2026-10-17,east,tea,10,3.25,Bo Ltd
+  2026-10-28,south,cocoa,3,5.75,"Ada's Cafe"
+  2026-11-02,north,tea,6,3.50,"Cy, Dee & Co"
+  2026-11-04,east,coffee,x,12.00,Ed
+  2026-11-11,south,tea,5,3.50,"The ""Best"" Shop"
+  2026-11-19,east,cocoa,2,5.75,Bo Ltd
+  2026-11-30,north,coffee,3,11.50,"Ada's Cafe"
+  """
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.connect(url)?
+  Dir.make(DIR)?
+  path = Path.join(DIR, "sales.csv")
+  File.write(path, SALES + "\n")?
+
+  sheet = csv.parse(File.read(path)?)?
+  var good: [Sale] = []
+  var refused: [Str] = []
+  for line, fs in sheet.rows:
+    match sales.from_row(sheet.header, fs):
+      Ok(s) -> good.push(s)
+      Error(e) -> refused.push("line #{line}: #{e.message}")
+  puts "read #{sheet.rows.len} rows from #{Path.base(path)}: #{good.len} good, #{refused.len} refused"
+  for r in refused:
+    puts "  #{r}"
+
+  table.afresh(db)?
+  puts "loaded #{table.load(db, good)?} sales"
+  nothing = [postgres.time(Time.date(2026, 12, 1)?), "west".sql, "tea".sql, 0.sql, postgres.decimal("3.50"), "Fay".sql]
+  match table.load_values(db, [good.at(0).values, nothing]):
+    Ok(n) -> puts "a load with a sale of nothing went in: #{n}"
+    Error(_) -> puts "a load with a sale of nothing: refused, and still #{table.count(db)?} sales"
+
+  puts "by region:"
+  for l in report.by_region(db)?:
+    puts l
+  puts "by product, the best first:"
+  for l in report.by_product(db)?:
+    puts l
+  puts "by month:"
+  for l in report.by_month(db)?:
+    puts l
+  puts "came back at least twice:"
+  for l in report.regulars(db, 2)?:
+    puts l
+  puts "customers: #{report.customers(db)?.join("; ")}"
+  puts report.overall(db)?
+  db.close
+  ()

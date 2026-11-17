@@ -1,0 +1,6 @@
+error: `postgres.maybe` takes `v: postgres.Value?`, but this is a `Str?`
+  --> corpus/m137/a07_maybe_wants_a_value/main.lume:21:45
+   |
+21 |   db.execute(sql, [name.sql, postgres.maybe(nickname)])
+   |                                             ^
+exit: 1

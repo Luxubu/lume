@@ -1,0 +1,16 @@
+test amount: digits ... ok
+test amount: parse ... ok
+test amount: plus keeps to one currency ... ok
+test alloc: three ways ... ok
+test alloc: the larger remainder gets the cent ... ok
+test alloc: the parts add up ... ok
+test alloc: nothing to share among ... ok
+test sql: params ... ok
+test sql: a row read back ... ok
+test sql: what a row can get wrong ... ok
+test a total in one currency ... ok
+test a total across currencies is refused ... ok
+test a bill shared three ways ... ok
+
+13 tests: 13 passed, 0 failed
+exit: 0

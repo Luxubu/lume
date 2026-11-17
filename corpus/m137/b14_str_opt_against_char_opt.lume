@@ -1,0 +1,16 @@
+# b14: a `Str?` held in a name, against the `Char?` that `s[i]` gives. The
+# literal inside it is one character, but it was made a `Str?` by its
+# binding's type, and a `Str?` is not a `Char?`: only a literal written
+# where a `Char` is wanted becomes one.
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: `==` cannot combine a `Char?` and a `Str?`
+#   --> corpus/m137/b14_str_opt_against_char_opt.lume:16:16
+#    |
+# 16 |   puts date[4] == dash
+#    |                ^
+
+def main:
+  date = "1980-01-15"
+  dash: Str? = Some("-")
+  puts date[4] == dash

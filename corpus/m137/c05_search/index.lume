@@ -1,0 +1,63 @@
+# index.lume — places and the words of their addresses, schema r137_c05.
+# A search finds the places that share words with it, the most first.
+
+import json
+import postgres
+import postgres.Db
+import normalize
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r137_c05 CASCADE;
+  CREATE SCHEMA r137_c05;
+  CREATE TABLE r137_c05.places (
+    id      int PRIMARY KEY,
+    name    text NOT NULL,
+    address text NOT NULL,
+    norm    text NOT NULL
+  );
+  CREATE TABLE r137_c05.words (
+    place int NOT NULL REFERENCES r137_c05.places (id),
+    word  text NOT NULL,
+    PRIMARY KEY (place, word)
+  );
+  """
+
+pub struct Hit:
+  id: Int
+  name: Str
+  norm: Str
+  shared: Int
+
+# Starts afresh with these places, numbered from 1: how many words went in.
+pub def build(db: Db, places: [(Str, Str)]) -> Int or Error:
+  db.batch(SCHEMA)?
+  var rows: [[postgres.Value]] = []
+  var words: [[postgres.Value]] = []
+  for i, place in places.enumerate:
+    (name, address) = place
+    norm = normalize.address(address).or("")
+    rows.push([(i + 1).sql, name.sql, address.sql, norm.sql])
+    for w in normalize.words(address).uniq:
+      words.push([(i + 1).sql, w.sql])
+  _ = db.copy("r137_c05.places (id, name, address, norm)", rows)?
+  db.copy("r137_c05.words (place, word)", words)
+
+pub def vocabulary(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  for r in db.query("SELECT DISTINCT word FROM r137_c05.words", [])?:
+    out.push(r.str("word")?)
+  Ok(out.sort)
+
+# The places with any of these words, the most words shared first, then by id.
+pub def search(db: Db, wanted: [Str]) -> [Hit] or Error:
+  rows = db.query("""
+    SELECT p.id, p.name, p.norm, count(*)::int AS shared
+    FROM r137_c05.words w JOIN r137_c05.places p ON p.id = w.place
+    WHERE w.word IN (SELECT jsonb_array_elements_text($1))
+    GROUP BY p.id, p.name, p.norm
+    ORDER BY shared DESC, p.id
+    """, [postgres.data(wanted.to_json)])?
+  var out: [Hit] = []
+  for r in rows:
+    out.push(Hit(id: r.int("id")?, name: r.str("name")?, norm: r.str("norm")?, shared: r.int("shared")?))
+  Ok(out)

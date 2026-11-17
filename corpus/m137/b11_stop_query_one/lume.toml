@@ -1,0 +1,6 @@
+[package]
+name = "b11_stop_query_one"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

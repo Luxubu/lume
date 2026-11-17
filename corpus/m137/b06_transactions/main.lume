@@ -1,0 +1,79 @@
+# b06: db.transaction, kept and undone. A block that gives a value; one
+# that gives an Error of its own; one whose statement fails inside (a
+# duplicate key); one that catches its failed statement and gives a value
+# anyway, which the server will not keep; on a pool of two, the
+# transaction's rows seen inside it and not outside; and the `tx` handed out
+# of the block, which is closed once the block is done.
+# Needs LUME_PG_URL. Works only in schema r137_b06.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# kept: Ok(1)
+# gave up: Error("changed my mind")
+# failed inside: `INSERT INTO r137_b06.t VALUES ($1)`: duplicate key value violates unique constraint "t_pkey"
+# inside, the duplicate worked: false; the next: `INSERT INTO r137_b06.t VALUES ($1)`: current transaction is aborted, commands ignored until end of transaction block
+# swallowed: Ok(7)
+# ids: [1, 2]
+# inside and outside: Ok((3, 2))
+# ids: [1, 2, 8]
+# the tx after its block: `SELECT 1`: this Db is closed
+# the db after it all: [1, 2, 8]
+
+import postgres
+import postgres.Db
+
+def ids(db: Db) -> [Int] or Error:
+  var out: [Int] = []
+  for r in db.query("SELECT id FROM r137_b06.t ORDER BY id", [])?:
+    out.push(r.int("id")?)
+  Ok(out)
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b06 CASCADE;
+    CREATE SCHEMA r137_b06;
+    CREATE TABLE r137_b06.t (id int PRIMARY KEY);
+    """)?
+  add = "INSERT INTO r137_b06.t VALUES ($1)"
+  kept: Int or Error = db.transaction do |tx|
+    tx.execute(add, [1.sql])?
+    tx.execute(add, [2.sql])
+  puts "kept: #{kept}"
+  gave_up: Int or Error = db.transaction do |tx|
+    tx.execute(add, [3.sql])?
+    Error("changed my mind")
+  puts "gave up: #{gave_up}"
+  failed: Int or Error = db.transaction do |tx|
+    tx.execute(add, [4.sql])?
+    tx.execute(add, [1.sql])
+  match failed:
+    Ok(n) -> puts "failed inside: #{n}?"
+    Error(e) -> puts "failed inside: #{e.message}"
+  swallowed: Int or Error = db.transaction do |tx|
+    tx.execute(add, [5.sql])?
+    dup = tx.execute(add, [1.sql])
+    after = tx.execute(add, [6.sql])
+    later = after.error.map { |e| e.message }.or("none")
+    puts "inside, the duplicate worked: #{dup.ok?}; the next: #{later}"
+    Ok(7)
+  puts "swallowed: #{swallowed}"
+  puts "ids: #{ids(db)?}"
+
+  two = postgres.pool(url, 2)?
+  seen: (Int, Int) or Error = two.transaction do |tx|
+    tx.execute(add, [8.sql])?
+    inside = tx.query_one("SELECT count(*)::int AS n FROM r137_b06.t", [])?.int("n")?
+    outside = two.query_one("SELECT count(*)::int AS n FROM r137_b06.t", [])?.int("n")?
+    Ok((inside, outside))
+  puts "inside and outside: #{seen}"
+  puts "ids: #{ids(two)?}"
+  two.close
+
+  leaked: Db or Error = db.transaction { |tx| Ok(tx) }
+  match leaked:
+    Ok(t) -> puts "the tx after its block: #{t.query("SELECT 1", []).error.map { |e| e.message }.or("none")}"
+    Error(e) -> puts "the tx after its block: #{e.message}?"
+  puts "the db after it all: #{ids(db)?}"
+  db.close
+  ()

@@ -1,0 +1,6 @@
+error: `==` cannot combine a `Char?` and a `Str?`
+  --> corpus/m137/b12_char_longer_literal.lume:15:16
+   |
+15 |   puts date[4] == Some("--")
+   |                ^
+exit: 1

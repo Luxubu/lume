@@ -84,7 +84,7 @@ pub struct Row:
     match get(name)?:
       Null -> Ok(None)
       Int(n) -> Ok(Some(n))
-      Decimal(d) -> d.to_int.map { |n| Some(n) }.map_error { |_| Error("column `#{name}` is #{d}, not a whole number") }
+      Decimal(d) -> whole(d).to_int.map { |n| Some(n) }.map_error { |_| Error("column `#{name}` is #{d}, not a whole number") }
       v -> Error(wrong(name, "an integer", v))
 
   def opt_float(name: Str) -> Float? or Error:
@@ -214,9 +214,8 @@ pub struct Db:
   # Ends this transaction, keeping what it did or undoing it, and lets its
   # connection go back to the others.
   def finish(keep: Bool) -> () or Error:
-    done = batch(if keep: "COMMIT" else: "ROLLBACK")
-    _ = op("end", db_id, "", [], [])
-    done
+    _ = op("end", db_id, if keep: "COMMIT" else: "ROLLBACK", [], [])?
+    ()
 
   # Ends every connection; using the `Db` after is an `Error`.
   def close -> ():
@@ -255,15 +254,54 @@ pub def pool(url: Str, size: Int) -> Db or Error:
   (id, _, _) = op("connect", size, url, [], []).map_error { |e| Error("cannot connect to #{shown}: #{e.message}") }?
   Db(shown: shown, db_id: id)
 
-# A URL with its password, if it has one, written as `***`.
+# A URL with its password, if it has one, written as `***`: the
+# `user:password@` of a URL — up to its last `@`, since a password may hold
+# one — a `password=` in its query, and the `password=` of the
+# `key=value` form.
 def hide_password(url: Str) -> Str:
-  match (url.index_of("://"), url.index_of("@")):
-    (Some(s), Some(at)) ->
-      creds = url.slice(s + 3, at - s - 3)
-      match creds.index_of(":"):
-        Some(c) -> url.slice(0, s + 3 + c + 1) + "***" + url.slice(at, url.len)
-        None -> url
-    _ -> url
+  var out = url
+  match out.index_of("://"):
+    Some(s) ->
+      rest = out.slice(s + 3, out.len)
+      end = rest.index_of("/").or(rest.len)
+      authority = rest.slice(0, end)
+      match last_at(authority):
+        Some(at) ->
+          creds = authority.slice(0, at)
+          match creds.index_of(":"):
+            Some(c) -> out = out.slice(0, s + 3 + c + 1) + "***" + out.slice(s + 3 + at, out.len)
+            None -> ()
+        None -> ()
+    None -> ()
+  hide_after(out, "password=")
+
+# Where the last `@` is.
+def last_at(text: Str) -> Int?:
+  var found: Int? = None
+  for i, c in text.chars.enumerate:
+    found = Some(i) if c == "@"
+  found
+
+# Each value after `key`, to the next `&` or space, as `***`.
+def hide_after(text: Str, key: Str) -> Str:
+  match text.index_of(key):
+    None -> text
+    Some(k) ->
+      start = k + key.len
+      rest = text.slice(start, text.len)
+      var stop = rest.len
+      for i, c in rest.chars.enumerate:
+        if c == "&" or c == " ":
+          stop = i
+          break
+      tail = rest.slice(stop, rest.len)
+      text.slice(0, start) + "***" + hide_after(tail, key)
+
+# A numeric's digits without a fraction of zeros: `5.00` is `5`.
+def whole(digits: Str) -> Str:
+  match digits.index_of("."):
+    Some(dot) if digits.slice(dot + 1, digits.len).chars.all? { |c| c == "0" } -> digits.slice(0, dot)
+    _ -> digits
 
 # Every operation goes here, to the Rust below.
 #
@@ -388,8 +426,8 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
             Value::Null => Ok(IsNull::Yes),
             Value::Bool { b } => if *ty == Type::BOOL { b.to_sql(ty, out) } else { Err(fail("a boolean")) },
             Value::Int { n } => match *ty {
-              Type::INT2 => i16::try_from(*n).map_err(|_| -> BoxErr { format!("{} is too big for a parameter of type `int2`", n).into() })?.to_sql(ty, out),
-              Type::INT4 => i32::try_from(*n).map_err(|_| -> BoxErr { format!("{} is too big for a parameter of type `int4`", n).into() })?.to_sql(ty, out),
+              Type::INT2 => i16::try_from(*n).map_err(|_| -> BoxErr { format!("{} does not fit a parameter of type `int2`", n).into() })?.to_sql(ty, out),
+              Type::INT4 => i32::try_from(*n).map_err(|_| -> BoxErr { format!("{} does not fit a parameter of type `int4`", n).into() })?.to_sql(ty, out),
               Type::INT8 => n.to_sql(ty, out),
               Type::FLOAT4 => (*n as f32).to_sql(ty, out),
               Type::FLOAT8 => (*n as f64).to_sql(ty, out),
@@ -501,7 +539,8 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
             let st = c.prepare(sql).map_err(|e| pg_error(&e))?;
             if st.params().len() != params.len() {
               let given = if params.len() == 1 { String::from("1 was given") } else { format!("{} were given", params.len()) };
-              return Err(format!("it has {} parameters, and {}", st.params().len(), given));
+              let has = if st.params().len() == 1 { String::from("1 parameter") } else { format!("{} parameters", st.params().len()) };
+              return Err(format!("it has {}, and {}", has, given));
             }
             let ps: Vec<P> = params.iter().map(P).collect();
             let refs: Vec<&(dyn ToSql + Sync)> = ps.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
@@ -511,7 +550,7 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
             }
             for col in st.columns() {
               if !<R as FromSql>::accepts(col.type_()) {
-                return Err(format!("column `{}` is a `{}`, which this package does not read yet: write `{}::text` in the query", col.name(), col.type_().name(), col.name()));
+                return Err(format!("column `{}` is of type `{}`, which this package does not read yet: write `{}::text` in the query", col.name(), col.type_().name(), col.name()));
               }
             }
             let got = c.query(&st, &refs).map_err(|e| pg_error(&e))?;
@@ -530,6 +569,12 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
         }
       }
       // hands `job` to the queue held under `id`, and waits for its answer
+      // each transaction's queue, and how deep it is: 1 for one begun on
+      // the connections, 2 for one begun inside that, and so on
+      fn txs() -> &'static Mutex<std::collections::HashMap<i64, usize>> {
+        static TXS: std::sync::OnceLock<Mutex<std::collections::HashMap<i64, usize>>> = std::sync::OnceLock::new();
+        TXS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+      }
       fn hand(id: i64, job: impl FnOnce(&mut postgres::Client) -> Answer + Send + 'static) -> Answer {
         let q = lume_held().lock().unwrap().get(&id).and_then(|b| b.downcast_ref::<mpsc::Sender<Job>>()).cloned();
         let q = q.ok_or("this Db is closed")?;
@@ -590,13 +635,18 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
         "begin" => {
           // a job that keeps its connection: it opens a queue of its own,
           // and serves it until the transaction lets it go
+          // inside a transaction it is a savepoint, so that what a block
+          // in it keeps or undoes is its own part, and the outer one's
+          // COMMIT or ROLLBACK is still the one that counts
           let (give, given) = mpsc::channel::<Result<mpsc::Sender<Job>, String>>();
           let q = lume_held().lock().unwrap().get(&id).and_then(|b| b.downcast_ref::<mpsc::Sender<Job>>()).cloned();
+          let depth = txs().lock().unwrap().get(&id).copied().unwrap_or(0);
+          let start = if depth == 0 { String::from("BEGIN") } else { format!("SAVEPOINT lume_{}", depth) };
           match q {
             None => Err(String::from("this Db is closed")),
             Some(q) => {
               let sent = q.send(Box::new(move |c: &mut postgres::Client| {
-                match c.batch_execute("BEGIN") {
+                match c.batch_execute(&start) {
                   Err(e) => { let _ = give.send(Err(pg_error(&e))); }
                   Ok(()) => {
                     let (own, own_jobs) = mpsc::channel::<Job>();
@@ -608,7 +658,11 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
               match sent {
                 Err(_) => Err(String::from("this Db is closed")),
                 Ok(()) => match given.recv() {
-                  Ok(Ok(own)) => Ok((lume_hold(own), Vec::new(), Vec::new())),
+                  Ok(Ok(own)) => {
+                    let tx = lume_hold(own);
+                    txs().lock().unwrap().insert(tx, depth + 1);
+                    Ok((tx, Vec::new(), Vec::new()))
+                  }
                   Ok(Err(m)) => Err(m),
                   Err(_) => Err(String::from("its connection stopped")),
                 },
@@ -616,7 +670,28 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
             }
           }
         }
-        "end" | "close" => {
+        "end" => {
+          // a transaction kept only if the server will keep all of it: a
+          // statement that failed, even one its block went on past, has
+          // left it undoable, and then it is undone, and says so
+          let depth = txs().lock().unwrap().remove(&id).unwrap_or(1);
+          let (commit, undo) = if depth <= 1 {
+            (String::from("COMMIT"), String::from("ROLLBACK"))
+          } else {
+            (format!("RELEASE SAVEPOINT lume_{}", depth - 1), format!("ROLLBACK TO SAVEPOINT lume_{}", depth - 1))
+          };
+          let keep = sql == "COMMIT";
+          let done = hand(id, move |c| {
+            if keep && c.simple_query("SELECT 1").is_err() {
+              let _ = c.batch_execute(&undo);
+              return Err(String::from("a statement in it failed, so all of it was undone"));
+            }
+            c.batch_execute(if keep { &commit } else { &undo }).map(|_| (0, Vec::new(), Vec::new())).map_err(|e| pg_error(&e))
+          });
+          lume_held().lock().unwrap().remove(&id);
+          done
+        }
+        "close" => {
           // the queue's threads end when nothing can send them work
           lume_held().lock().unwrap().remove(&id);
           Ok((0, Vec::new(), Vec::new()))
@@ -660,3 +735,12 @@ test "a password is not shown":
   assert hide_password("postgresql://app:s3cret@db:5432/app") == "postgresql://app:***@db:5432/app"
   assert hide_password("postgresql://app@db/app") == "postgresql://app@db/app"
   assert hide_password("host=db user=app") == "host=db user=app"
+  assert hide_password("host=db user=app password=s3cret dbname=app") == "host=db user=app password=*** dbname=app"
+  assert hide_password("postgresql://app@db/app?password=s3cret&sslmode=require") == "postgresql://app@db/app?password=***&sslmode=require"
+  assert hide_password("postgresql://app:p@ss@db/app") == "postgresql://app:***@db/app"
+  assert hide_password("postgresql://db/app?x=a@b") == "postgresql://db/app?x=a@b"
+
+test "a whole numeric is an Int":
+  assert whole("5.00") == "5"
+  assert whole("5.50") == "5.50"
+  assert whole("12") == "12"

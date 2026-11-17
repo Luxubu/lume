@@ -1,0 +1,33 @@
+# table.lume — the sales table, schema r137_c03, and loading it with COPY.
+
+import postgres
+import postgres.Db
+import sales.Sale
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r137_c03 CASCADE;
+  CREATE SCHEMA r137_c03;
+  CREATE TABLE r137_c03.sales (
+    day      date NOT NULL,
+    region   text NOT NULL,
+    product  text NOT NULL,
+    qty      int NOT NULL CHECK (qty > 0),
+    price    numeric(8, 2) NOT NULL,
+    customer text NOT NULL
+  );
+  """
+
+TARGET = "r137_c03.sales (day, region, product, qty, price, customer)"
+
+pub def afresh(db: Db) -> () or Error = db.batch(SCHEMA)
+
+# All of them, or none: how many went in.
+pub def load(db: Db, rows: [Sale]) -> Int or Error =
+  db.copy(TARGET, rows.map { |s| s.values })
+
+# A load with one row the table refuses: it gives the Error, and loads none.
+pub def load_values(db: Db, rows: [[postgres.Value]]) -> Int or Error =
+  db.copy(TARGET, rows)
+
+pub def count(db: Db) -> Int or Error =
+  db.query_one("SELECT count(*) AS n FROM r137_c03.sales", [])?.int("n")

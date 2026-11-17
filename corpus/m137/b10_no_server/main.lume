@@ -1,0 +1,43 @@
+# b10: connecting where nothing listens, 127.0.0.1:9, and how the URL is
+# shown. postgres.md: the Error "names the URL with its password shown as
+# `***`". That holds for user:password@ in a URL; a URL with no password is
+# named as it is; but a password in the `key=value` form, or as
+# `?password=` in a URL, is shown as it was written. The system's own words
+# after the URL differ, so only the start of the message is checked. Then
+# a pool of none, passed up by `?`, ends the program with status 1.
+# Needs no database.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# a password: named as postgresql://lume:***@127.0.0.1:9/lume: true; `secret` in it: false
+# no password: named as postgresql://lume@127.0.0.1:9/lume: true; `secret` in it: false
+# no user: named as postgresql://:***@127.0.0.1:9/lume: true; `secret` in it: false
+# a pool of four: named as postgresql://lume:***@127.0.0.1:9/lume: true; `secret` in it: false
+# key=value: named as host=127.0.0.1 port=9 user=lume password=secret dbname=lume: true; `secret` in it: true
+# ?password=: named as postgresql://lume@127.0.0.1:9/lume?password=secret: true; `secret` in it: true
+# EXPECTED STDERR:
+# error: a pool needs at least one connection, not 0
+# EXPECTED EXIT: 1
+
+import postgres
+import postgres.Db
+
+def tell(what: Str, r: Db or Error, shown: Str):
+  match r:
+    Ok(db) ->
+      puts "#{what}: connected?"
+      db.close
+    Error(e) ->
+      named = e.message.starts_with?("cannot connect to " + shown + ": ")
+      leaked = e.message.contains?("secret")
+      puts "#{what}: named as #{shown}: #{named}; `secret` in it: #{leaked}"
+
+def main -> () or Error:
+  tell("a password", postgres.connect("postgresql://lume:secret@127.0.0.1:9/lume"), "postgresql://lume:***@127.0.0.1:9/lume")
+  tell("no password", postgres.connect("postgresql://lume@127.0.0.1:9/lume"), "postgresql://lume@127.0.0.1:9/lume")
+  tell("no user", postgres.connect("postgresql://:secret@127.0.0.1:9/lume"), "postgresql://:***@127.0.0.1:9/lume")
+  tell("a pool of four", postgres.pool("postgresql://lume:secret@127.0.0.1:9/lume", 4), "postgresql://lume:***@127.0.0.1:9/lume")
+  tell("key=value", postgres.connect("host=127.0.0.1 port=9 user=lume password=secret dbname=lume"), "host=127.0.0.1 port=9 user=lume password=secret dbname=lume")
+  tell("?password=", postgres.connect("postgresql://lume@127.0.0.1:9/lume?password=secret"), "postgresql://lume@127.0.0.1:9/lume?password=secret")
+  _ = postgres.pool("postgresql://lume:secret@127.0.0.1:9/lume", 0)?
+  puts "a pool of none?"
+  ()

@@ -1,0 +1,109 @@
+# b01: a parameter of the wrong kind, and the `$n` its error names. Each
+# value goes to a column of one type; the error names the first parameter
+# that does not fit, and the type the server asked for. Also an Int too big
+# for a smallint or an int (and too small, which still says "too big"),
+# an Int where a double or a numeric is wanted, and NULL.
+# Needs LUME_PG_URL. Works only in schema r137_b01.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# right kinds: 1
+# text for an int, second: `INSERT INTO r137_b01.t (name, n) VALUES ($1, $2)`: $2: text cannot go to a parameter of type `int4`
+# an int for text, first: `INSERT INTO r137_b01.t (name, n) VALUES ($1, $2)`: $1: an integer cannot go to a parameter of type `text`
+# both wrong: `INSERT INTO r137_b01.t (name, n) VALUES ($1, $2)`: $1: a boolean cannot go to a parameter of type `text`
+# a float for an int: `INSERT INTO r137_b01.t (n) VALUES ($1)`: $1: a number cannot go to a parameter of type `int4`
+# NULL for an int: 1
+# smallint top: 1
+# smallint top, and one more: `INSERT INTO r137_b01.t (small) VALUES ($1)`: $1: 32768 is too big for a parameter of type `int2`
+# smallint bottom: 1
+# smallint bottom, and one less: `INSERT INTO r137_b01.t (small) VALUES ($1)`: $1: -32769 is too big for a parameter of type `int2`
+# int top, and one more: `INSERT INTO r137_b01.t (n) VALUES ($1)`: $1: 2147483648 is too big for a parameter of type `int4`
+# the same in a bigint: 1
+# an int for a boolean: `INSERT INTO r137_b01.t (ok) VALUES ($1)`: $1: an integer cannot go to a parameter of type `bool`
+# an int for a double: 1
+# an int for numeric: 1
+# a float for numeric: 1
+# text that is no number for numeric: `INSERT INTO r137_b01.t (amount) VALUES ($1)`: $1: `abc` is not a number
+# a boolean for numeric: `INSERT INTO r137_b01.t (amount) VALUES ($1)`: $1: a boolean cannot go to a parameter of type `numeric`
+# text for a timestamptz: `INSERT INTO r137_b01.t (at) VALUES ($1)`: $1: text cannot go to a parameter of type `timestamptz`
+# an int for a timestamptz: `INSERT INTO r137_b01.t (at) VALUES ($1)`: $1: an integer cannot go to a parameter of type `timestamptz`
+# a time for text: `INSERT INTO r137_b01.t (name) VALUES ($1)`: $1: a time cannot go to a parameter of type `text`
+# a decimal for text: `INSERT INTO r137_b01.t (name) VALUES ($1)`: $1: a numeric cannot go to a parameter of type `text`
+# a text compared with an int: `SELECT name FROM r137_b01.t WHERE n = $1`: $1: text cannot go to a parameter of type `int4`
+# rows in: 8
+# amounts: ["7.00", "2.50"]
+# scores: [7.0]
+
+import postgres
+import postgres.Row
+
+def strs(rows: [Row], col: Str) -> [Str] or Error:
+  var out: [Str] = []
+  for r in rows:
+    out.push(r.str(col)?)
+  Ok(out)
+
+def floats(rows: [Row], col: Str) -> [Float] or Error:
+  var out: [Float] = []
+  for r in rows:
+    out.push(r.float(col)?)
+  Ok(out)
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b01 CASCADE;
+    CREATE SCHEMA r137_b01;
+    CREATE TABLE r137_b01.t (
+      id     serial PRIMARY KEY,
+      name   text,
+      n      int,
+      small  smallint,
+      big    bigint,
+      ok     boolean,
+      score  double precision,
+      amount numeric(10, 2),
+      at     timestamptz
+    );
+    """)?
+  two = "INSERT INTO r137_b01.t (name, n) VALUES ($1, $2)"
+  low = 0 - 32768
+  lower = 0 - 32769
+  for what, sql, params in [
+    ("right kinds", two, ["Ada".sql, 36.sql]),
+    ("text for an int, second", two, ["Bo".sql, "36".sql]),
+    ("an int for text, first", two, [36.sql, 36.sql]),
+    ("both wrong", two, [true.sql, "x".sql]),
+    ("a float for an int", "INSERT INTO r137_b01.t (n) VALUES ($1)", [2.5.sql]),
+    ("NULL for an int", "INSERT INTO r137_b01.t (n) VALUES ($1)", [postgres.maybe(None)]),
+    ("smallint top", "INSERT INTO r137_b01.t (small) VALUES ($1)", [32767.sql]),
+    ("smallint top, and one more", "INSERT INTO r137_b01.t (small) VALUES ($1)", [32768.sql]),
+    ("smallint bottom", "INSERT INTO r137_b01.t (small) VALUES ($1)", [low.sql]),
+    ("smallint bottom, and one less", "INSERT INTO r137_b01.t (small) VALUES ($1)", [lower.sql]),
+    ("int top, and one more", "INSERT INTO r137_b01.t (n) VALUES ($1)", [2147483648.sql]),
+    ("the same in a bigint", "INSERT INTO r137_b01.t (big) VALUES ($1)", [2147483648.sql]),
+    ("an int for a boolean", "INSERT INTO r137_b01.t (ok) VALUES ($1)", [1.sql]),
+    ("an int for a double", "INSERT INTO r137_b01.t (score) VALUES ($1)", [7.sql]),
+    ("an int for numeric", "INSERT INTO r137_b01.t (amount) VALUES ($1)", [7.sql]),
+    ("a float for numeric", "INSERT INTO r137_b01.t (amount) VALUES ($1)", [2.5.sql]),
+    ("text that is no number for numeric", "INSERT INTO r137_b01.t (amount) VALUES ($1)", ["abc".sql]),
+    ("a boolean for numeric", "INSERT INTO r137_b01.t (amount) VALUES ($1)", [true.sql]),
+    ("text for a timestamptz", "INSERT INTO r137_b01.t (at) VALUES ($1)", ["2026-01-01".sql]),
+    ("an int for a timestamptz", "INSERT INTO r137_b01.t (at) VALUES ($1)", [0.sql]),
+    ("a time for text", "INSERT INTO r137_b01.t (name) VALUES ($1)", [postgres.time(0)]),
+    ("a decimal for text", "INSERT INTO r137_b01.t (name) VALUES ($1)", [postgres.decimal("1")]),
+  ]:
+    match db.execute(sql, params):
+      Ok(n)    -> puts "#{what}: #{n}"
+      Error(e) -> puts "#{what}: #{e.message}"
+  match db.query("SELECT name FROM r137_b01.t WHERE n = $1", ["36".sql]):
+    Ok(rows) -> puts "a text compared with an int: #{rows.len} rows?"
+    Error(e) -> puts "a text compared with an int: #{e.message}"
+  c = db.query_one("SELECT count(*)::int AS c FROM r137_b01.t", [])?
+  puts "rows in: #{c.int("c")?}"
+  amounts = strs(db.query("SELECT amount FROM r137_b01.t WHERE amount IS NOT NULL ORDER BY id", [])?, "amount")?
+  puts "amounts: #{amounts}"
+  scores = floats(db.query("SELECT score FROM r137_b01.t WHERE score IS NOT NULL ORDER BY id", [])?, "score")?
+  puts "scores: #{scores}"
+  db.close
+  ()

@@ -1,0 +1,39 @@
+# normalize.lume — an address line to the form it is searched in, ported
+# from examples/mdm/normalize.lume (Verity's normalize.rs): lower case, `#`
+# read as "apartment", punctuation gone, USPS abbreviations spelled out.
+
+ABBREV = {
+  "st": "street", "str": "street", "ave": "avenue", "av": "avenue",
+  "blvd": "boulevard", "rd": "road", "dr": "drive", "ln": "lane",
+  "ct": "court", "cir": "circle", "pl": "place", "pkwy": "parkway",
+  "hwy": "highway", "ter": "terrace", "trl": "trail", "way": "way",
+  "n": "north", "s": "south", "e": "east", "w": "west",
+  "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest",
+  "apt": "apartment", "ste": "suite", "unit": "unit", "bldg": "building",
+  "fl": "floor", "rm": "room",
+}
+
+# The words of a line, each in its long form.
+pub def words(line: Str) -> [Str]:
+  lowered = line.downcase.replace("#", " apartment ")
+  plain = lowered.chars.map { |c| if c.alnum? or c == " ": c.to_s else: " " }.join("")
+  plain.split(" ").reject(_.empty?).map { |w| ABBREV[w].or(w) }.to_list
+
+# The line itself, normalized; `None` when nothing is left of it.
+pub def address(line: Str) -> Str?:
+  ws = words(line)
+  if ws.empty?: None else: Some(ws.join(" "))
+
+# mdm's own cases, for one line.
+
+test "address canonicalizes abbreviations":
+  assert address("123 Main St. Apt 4") == Some("123 main street apartment 4")
+
+test "address reads # as apartment":
+  assert address("123 Main St #4B") == address("123 main street apartment 4b")
+
+test "address spells out directions":
+  assert address("100 N Broadway") == Some("100 north broadway")
+
+test "nothing left is no address":
+  assert address(" ,. ") == None

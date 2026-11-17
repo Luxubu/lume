@@ -1,0 +1,75 @@
+# b04: numeric read by str, float and int. postgres.md says `int` reads a
+# numeric "if it is whole"; the package asks Str.to_int of its digits, so
+# a numeric(10, 2) holding 7 (digits "7.00") is refused, while a plain
+# numeric holding 5 is read. Also what goes in: digits, an Int, a Float,
+# text, ".5", "5.", "-0", a number too long for an Int, and digits that are
+# not digits.
+# Needs LUME_PG_URL. Works only in schema r137_b04.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# a comma: `INSERT INTO r137_b04.m VALUES ($1, $2, $3)`: $2: `1,5` is not a number
+# an exponent: `INSERT INTO r137_b04.m VALUES ($1, $2, $3)`: $2: `1e3` is not a number
+# nothing: `INSERT INTO r137_b04.m VALUES ($1, $2, $3)`: $2: `` is not a number
+# too big for numeric(10, 2): `INSERT INTO r137_b04.m VALUES ($1, $2, $3)`: numeric field overflow
+# 1 price: str 1234.50, float 1234.5, int Error("column `price` is 1234.50, not a whole number")
+# 1 plain: str 5, float 5.0, int Ok(5)
+# 2 price: str 7.00, float 7.0, int Error("column `price` is 7.00, not a whole number")
+# 2 plain: str -0.5, float -0.5, int Error("column `plain` is -0.5, not a whole number")
+# 3 price: str 3.14, float 3.14, int Error("column `price` is 3.14, not a whole number")
+# 3 plain: str 12345678901234567890, int Error("column `plain` is 12345678901234567890, not a whole number")
+# 4 price: str 0.10, float 0.1, int Error("column `price` is 0.10, not a whole number")
+# 4 plain: str 0.5, float 0.5, int Error("column `plain` is 0.5, not a whole number")
+# 5 price: str 5.00, float 5.0, int Error("column `price` is 5.00, not a whole number")
+# 5 plain: str 10000, float 10000.0, int Ok(10000)
+# 6 price: str 0.00, float 0.0, int Error("column `price` is 0.00, not a whole number")
+# 6 plain: str 0, float 0.0, int Ok(0)
+# a decimal for an int: `SELECT price FROM r137_b04.m WHERE id = $1`: $1: a numeric cannot go to a parameter of type `int4`
+# rows: 6
+
+import postgres
+import postgres.Db
+import postgres.Value
+
+def read(db: Db, id: Int, col: Str) -> Str or Error:
+  r = db.query_one("SELECT #{col} FROM r137_b04.m WHERE id = $1", [id.sql])?
+  Ok("#{id} #{col}: str #{r.str(col)?}, float #{r.float(col)?}, int #{r.int(col)}")
+
+def put(db: Db, what: Str, id: Int, price: Value, plain: Value):
+  match db.execute("INSERT INTO r137_b04.m VALUES ($1, $2, $3)", [id.sql, price, plain]):
+    Ok(_) -> ()
+    Error(e) -> puts "#{what}: #{e.message}"
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b04 CASCADE;
+    CREATE SCHEMA r137_b04;
+    CREATE TABLE r137_b04.m (id int PRIMARY KEY, price numeric(10, 2), plain numeric);
+    """)?
+  put(db, "1", 1, postgres.decimal("1234.5"), postgres.decimal("5"))
+  put(db, "2", 2, 7.sql, postgres.decimal("-0.5"))
+  put(db, "3", 3, "3.14159".sql, postgres.decimal("12345678901234567890"))
+  put(db, "4", 4, 0.1.sql, postgres.decimal(".5"))
+  put(db, "5", 5, postgres.decimal("5."), postgres.decimal("10000"))
+  put(db, "6", 6, postgres.decimal("0"), postgres.decimal("-0"))
+  put(db, "a comma", 7, postgres.decimal("1,5"), postgres.maybe(None))
+  put(db, "an exponent", 8, postgres.decimal("1e3"), postgres.maybe(None))
+  put(db, "nothing", 9, postgres.decimal(""), postgres.maybe(None))
+  put(db, "too big for numeric(10, 2)", 10, postgres.decimal("123456789.5"), postgres.maybe(None))
+  for id in [1, 2]:
+    puts read(db, id, "price")?
+    puts read(db, id, "plain")?
+  puts read(db, 3, "price")?
+  big = db.query_one("SELECT plain FROM r137_b04.m WHERE id = $1", [3.sql])?
+  puts "3 plain: str #{big.str("plain")?}, int #{big.int("plain")}"
+  for id in [4, 5, 6]:
+    puts read(db, id, "price")?
+    puts read(db, id, "plain")?
+  match db.query("SELECT price FROM r137_b04.m WHERE id = $1", [postgres.decimal("1")]):
+    Ok(_) -> puts "a decimal for an int: read?"
+    Error(e) -> puts "a decimal for an int: #{e.message}"
+  c = db.query_one("SELECT count(*)::int AS c FROM r137_b04.m", [])?
+  puts "rows: #{c.int("c")?}"
+  db.close
+  ()

@@ -1,0 +1,74 @@
+# c02_ledger — a ledger whose transfers must balance: opening balances
+# loaded with `copy`, each transfer a `db.transaction { |tx| ... }` that
+# reads with `FOR UPDATE`, debits, credits and writes two entries. One
+# transfer is refused for want of money before anything is done; one is
+# refused after its debit, for an account that is not there, and the debit
+# is undone with it; the table's own CHECK refuses an UPDATE made outside
+# a transfer. Then the balances, the journal, and a query that every
+# transfer adds up to nothing. Four modules: money, book, transfer, this.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# opened 3 accounts, 150.00 in all
+# rent share: ana -> bo 25.00: txn 1
+# lunch: bo -> cy 10.50: txn 2
+# too much: cy -> ana 100.00: refused, cy has 10.50, not 100.00
+# to nobody: ana -> zed 5.00: refused, no account zed
+# coffee: bo -> ana 4.25: txn 3
+# half a cent: ana -> bo 0.005: refused, `0.005` is not an amount
+# the table refuses too: `UPDATE r137_c02.accounts SET balance_cents = balance_cent...`: new row for relation "accounts" violates check constraint "accounts_balance_cents_check"
+# ana Ana     79.25
+# bo  Bo      60.25
+# cy  Cy      10.50
+# 150.00 in all, as at the start
+# txn 1 rent share: ana -25.00
+# txn 1 rent share: bo 25.00
+# txn 2 lunch: bo -10.50
+# txn 2 lunch: cy 10.50
+# txn 3 coffee: bo -4.25
+# txn 3 coffee: ana 4.25
+# transfers that do not balance: 0
+
+import postgres
+import book
+import money
+import transfer
+
+OPENING = [("ana", "Ana", "100.00"), ("bo", "Bo", "50.00"), ("cy", "Cy", "0")]
+
+MOVES = [
+  ("ana", "bo", "25.00", "rent share"),
+  ("bo", "cy", "10.50", "lunch"),
+  ("cy", "ana", "100.00", "too much"),
+  ("ana", "zed", "5.00", "to nobody"),
+  ("bo", "ana", "4.25", "coffee"),
+  ("ana", "bo", "0.005", "half a cent"),
+]
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.connect(url)?
+  opened = book.open(db, OPENING)?
+  start = book.total(db)?
+  puts "opened #{opened} accounts, #{money.show(start)} in all"
+
+  for from, to, amount, memo in MOVES:
+    said = match transfer.transfer(db, from, to, amount, memo):
+      Ok(n) -> "txn #{n}"
+      Error(e) -> "refused, #{e.message}"
+    puts "#{memo}: #{from} -> #{to} #{amount}: #{said}"
+
+  match db.execute("UPDATE r137_c02.accounts SET balance_cents = balance_cents - $1 WHERE id = $2", [100000.sql, "bo".sql]):
+    Ok(n) -> puts "the table let #{n} row go below zero"
+    Error(e) -> puts "the table refuses too: #{e.message}"
+
+  for line in book.balances(db)?:
+    puts line
+  closing = book.total(db)?
+  puts "#{money.show(closing)} in all#{if closing == start: ", as at the start" else: ", not as at the start"}"
+  for line in book.journal(db)?:
+    puts line
+  puts "transfers that do not balance: #{book.unbalanced(db)?}"
+  db.close
+  ()

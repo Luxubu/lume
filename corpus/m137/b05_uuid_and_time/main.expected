@@ -1,0 +1,21 @@
+with dashes: 1
+without dashes, in capitals: 1
+dashes anywhere: 1
+one digit short: `INSERT INTO r137_b05.u VALUES ($1, $2)`: $1: `7f1c0e2a58b4-4b8e-9d55-0a3c2e6f1b9` is not a uuid
+in braces: `INSERT INTO r137_b05.u VALUES ($1, $2)`: $1: `{7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b91}` is not a uuid
+1: 7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90
+2: 0b9e3f40-1111-4a2b-8c3d-5e6f7a8b9c0d
+3: 7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b92
+found without dashes: 1
+a uuid read as an int: Error("column `id` is text, not an integer")
+-1: at -1, plain -1, day -86400
+0: at 0, plain 0, day 0
+86399: at 86399, plain 86399, day 0
+1000000000: at 1000000000, plain 1000000000, day 999993600
+literals: 1794562200 1794562200 1794562200 1796083200
+fractions: 1 -1
+shown: 2026-11-13 09:30, 2026-12-01
+an interval: `SELECT interval '1 day' AS i`: column `i` is of type `interval`, which this package does not read yet: write `i::text` in the query
+as text: 1 day
+an array: `SELECT ARRAY[1, 2] AS xs`: column `xs` is of type `_int4`, which this package does not read yet: write `xs::text` in the query
+exit: 0

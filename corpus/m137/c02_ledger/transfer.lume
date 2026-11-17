@@ -1,0 +1,36 @@
+# transfer.lume — moving money from one account to another, as one
+# transaction: both balances change and both entries are written, or
+# nothing is.
+
+import postgres
+import postgres.Db
+import money
+
+def balance_of(tx: Db, id: Str) -> Int? or Error:
+  match tx.query_opt("SELECT balance_cents FROM r137_c02.accounts WHERE id = $1 FOR UPDATE", [id.sql])?:
+    Some(r) -> Ok(Some(r.int("balance_cents")?))
+    None -> Ok(None)
+
+# The work inside the transaction. The credit comes after the debit, so an
+# account that is not there is found only once the debit is made, and the
+# debit is undone with the rest. The txn's row comes last, so a refused
+# transfer takes no number from its sequence.
+def move(tx: Db, from: Str, to: Str, cents: Int, memo: Str) -> Int or Error:
+  have = balance_of(tx, from)?.or_error("no account #{from}")?
+  if have < cents:
+    return Error("#{from} has #{money.show(have)}, not #{money.show(cents)}")
+  tx.execute("UPDATE r137_c02.accounts SET balance_cents = balance_cents - $1 WHERE id = $2", [cents.sql, from.sql])?
+  credited = tx.execute("UPDATE r137_c02.accounts SET balance_cents = balance_cents + $1 WHERE id = $2", [cents.sql, to.sql])?
+  if credited != 1:
+    return Error("no account #{to}")
+  txn = tx.query_one("INSERT INTO r137_c02.txns (memo) VALUES ($1) RETURNING id", [memo.sql])?.int("id")?
+  tx.execute("INSERT INTO r137_c02.entries (txn, account, amount_cents) VALUES ($1, $2, $3), ($1, $4, $5)",
+    [txn.sql, from.sql, (0 - cents).sql, to.sql, cents.sql])?
+  Ok(txn)
+
+# Moves `amount` ("25.00") and gives the transfer's number, or the reason
+# it was refused, in which case nothing changed.
+pub def transfer(db: Db, from: Str, to: Str, amount: Str, memo: Str) -> Int or Error:
+  cents = money.parse(amount)?
+  moved: Int or Error = db.transaction { |tx| move(tx, from, to, cents, memo) }
+  moved

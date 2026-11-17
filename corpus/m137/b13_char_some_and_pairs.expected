@@ -1,0 +1,25 @@
+true
+true
+false
+false
+false
+true
+false
+true
+true
+true
+true
+true
+true
+true
+a date
+["ann=3", "bo=1", "cy=2"]
+[("ann", 3), ("cy", 2)]
+[("bo", 1), ("cy", 2), ("ann", 3)]
+Some(("bo", 1))
+2
+true
+ann has 3
+bo has 1
+cy has 2
+exit: 0

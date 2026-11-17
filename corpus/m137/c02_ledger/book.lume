@@ -1,0 +1,63 @@
+# book.lume — the ledger's tables in PostgreSQL, schema r137_c02: accounts
+# with their balances, each transfer a row of `txns`, and its two entries,
+# which add up to nothing.
+
+import postgres
+import postgres.Db
+import money
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r137_c02 CASCADE;
+  CREATE SCHEMA r137_c02;
+  CREATE TABLE r137_c02.accounts (
+    id            text PRIMARY KEY,
+    owner         text NOT NULL,
+    balance_cents bigint NOT NULL CHECK (balance_cents >= 0)
+  );
+  CREATE TABLE r137_c02.txns (
+    id   serial PRIMARY KEY,
+    memo text NOT NULL
+  );
+  CREATE TABLE r137_c02.entries (
+    txn          int NOT NULL REFERENCES r137_c02.txns (id),
+    account      text NOT NULL REFERENCES r137_c02.accounts (id),
+    amount_cents bigint NOT NULL
+  );
+  """
+
+# Starts afresh, with these accounts and what each holds: how many went in.
+pub def open(db: Db, accounts: [(Str, Str, Str)]) -> Int or Error:
+  db.batch(SCHEMA)?
+  var rows: [[postgres.Value]] = []
+  for id, owner, amount in accounts:
+    rows.push([id.sql, owner.sql, money.parse(amount)?.sql])
+  db.copy("r137_c02.accounts (id, owner, balance_cents)", rows)
+
+pub def balances(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  for r in db.query("SELECT id, owner, balance_cents FROM r137_c02.accounts ORDER BY id", [])?:
+    out.push("#{r.str("id")?.pad_right(4)}#{r.str("owner")?.pad_right(6)}#{money.show(r.int("balance_cents")?).pad(7)}")
+  Ok(out)
+
+pub def total(db: Db) -> Int or Error =
+  db.query_one("SELECT sum(balance_cents)::bigint AS total FROM r137_c02.accounts", [])?.int("total")
+
+pub def journal(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  rows = db.query("""
+    SELECT t.id, t.memo, e.account, e.amount_cents
+    FROM r137_c02.txns t JOIN r137_c02.entries e ON e.txn = t.id
+    ORDER BY t.id, e.amount_cents
+    """, [])?
+  for r in rows:
+    out.push("txn #{r.int("id")?} #{r.str("memo")?}: #{r.str("account")?} #{money.show(r.int("amount_cents")?)}")
+  Ok(out)
+
+# How many transfers do not add up to nothing: none, if every one balanced.
+pub def unbalanced(db: Db) -> Int or Error:
+  r = db.query_one("""
+    SELECT count(*) AS n FROM (
+      SELECT txn FROM r137_c02.entries GROUP BY txn HAVING sum(amount_cents) <> 0
+    ) AS off
+    """, [])?
+  r.int("n")

@@ -1,0 +1,24 @@
+added milk: 1
+added call Bo: 1
+added taxes: 1
+added Bo's "list"; DROP TABLE r137_a01.notes: 1
+1. milk | two litres | *** | done false
+2. call Bo | (no body) | ***** | done false
+3. taxes | before May | unrated | done false
+4. Bo's "list"; DROP TABLE r137_a01.notes | (no body) | unrated | done false
+done now: 2
+milk's body cleared: 1
+columns: ["title", "body", "done"]
+values: [Text(s: "milk"), Null, Bool(b: true)]
+milk's body: None
+milk's body, plainly: Error("column `body` is NULL")
+milk's title as a number: Error("column `title` is text, not an integer")
+a column not there: Error("no column `titel`: the row has `title`, `body`, `done`")
+dance: None
+taxes is note 3
+done notes, at most one: `SELECT id FROM r137_a01.notes WHERE done = $1` gave 2 rows, not one or none
+deleted: 2
+left: 2
+3. taxes | before May | unrated | done false
+4. Bo's "list"; DROP TABLE r137_a01.notes | (no body) | unrated | done false
+exit: 0

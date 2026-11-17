@@ -1,0 +1,28 @@
+# money.lume — amounts as whole cents, never as a Float: "10.50" is 1050.
+
+# Text as cents: "25", "25.00" and "0.05"; anything else is an Error.
+pub def parse(text: Str) -> Int or Error:
+  match text.trim.split("."):
+    [whole] if whole.digit? -> whole.to_int? * 100
+    [whole, cents] if whole.digit? and cents.len == 2 and cents.digit? -> whole.to_int? * 100 + cents.to_int?
+    _ -> Error("`#{text}` is not an amount")
+
+# Cents as text, with two places: 1050 is "10.50", -425 is "-4.25".
+pub def show(cents: Int) -> Str:
+  sign = if cents < 0: "-" else: ""
+  a = cents.abs
+  frac = a % 100
+  zero = if frac < 10: "0" else: ""
+  "#{sign}#{a / 100}.#{zero}#{frac}"
+
+test "parse":
+  assert parse("25").or(0) == 2500
+  assert parse("10.50").or(0) == 1050
+  assert parse("0.05").or(0) == 5
+  assert parse("1.5").error?
+
+test "show":
+  assert show(1050) == "10.50"
+  assert show(5) == "0.05"
+  assert show(0 - 425) == "-4.25"
+  assert show(0) == "0.00"

@@ -1,0 +1,88 @@
+# a05 — reading and sending a uuid (in capitals with dashes, and without
+# dashes: it comes back lower case, dashed), a numeric (from a
+# `postgres.decimal`, an `Int` and a `Float`; read with `str`, `float` and
+# `int`), a timestamp, a timestamptz and a date (as seconds since 1970,
+# shown with `Time.format`, fractions of a second dropped), and the types
+# the package does not read yet.
+#
+# The docs say `int` on a numeric works "if it is whole"; the package reads
+# a numeric(10, 2)'s `5.00` as its digits and asks `to_int` of them, so the
+# guess below is that `5.00` is refused while an unscaled `3` is read.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# added 1
+# added 1
+# a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11: 5.00 (5.0) x 2.5 = 12.500, issued 2000-01-01 00:00:00, due none
+# 3f2504e0-4f89-11d3-9a0c-0305e82c3301: 19.99 (19.99) x 3 = 59.97, issued 2026-01-31 23:59:59, due 2026-02-28
+# found by its id in small letters: 19.99
+# qty 3 as an Int: Ok(3)
+# amount 5.00 as an Int: Error("column `amount` is 5.00, not a whole number")
+# amount as an Int: Error("column `amount` is 19.99, not a whole number")
+# fractions dropped: 2026-03-01 12:00:00
+# from +02 to UTC: 2026-03-01 10:00:00
+# seconds since 1970: 86400
+# a bad uuid: `SELECT amount FROM r137_a05.invoices WHERE id = $1`: $1: `xyz` is not a uuid
+# a time of day: `SELECT '10:30'::time AS t`: column `t` is a `time`, which this package does not read yet: write `t::text` in the query
+# an interval: `SELECT interval '1 day' AS i`: column `i` is a `interval`, which this package does not read yet: write `i::text` in the query
+# an interval as text: 1 day
+
+import postgres
+import postgres.Db
+
+def show(r: postgres.Row) -> Str or Error:
+  issued = Time.format(r.time("issued")?, "%Y-%m-%d %H:%M:%S")
+  due = r.opt_time("due")?.map { |d| Time.format(d, "%Y-%m-%d") }.or("none")
+  Ok("#{r.str("id")?}: #{r.str("amount")?} (#{r.float("amount")?}) x #{r.str("qty")?} = #{r.str("line")?}, issued #{issued}, due #{due}")
+
+def fails(db: Db, what: Str, sql: Str, params: [postgres.Value]):
+  match db.query(sql, params):
+    Ok(_) -> puts "#{what}: no error?"
+    Error(e) -> puts "#{what}: #{e.message}"
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_a05 CASCADE;
+    CREATE SCHEMA r137_a05;
+    CREATE TABLE r137_a05.invoices (
+      id     uuid PRIMARY KEY,
+      amount numeric(10, 2) NOT NULL,
+      qty    numeric NOT NULL,
+      issued timestamp NOT NULL,
+      due    date
+    );
+    """)?
+  put = "INSERT INTO r137_a05.invoices VALUES ($1, $2, $3, $4, $5)"
+  issued = Time.parse("2026-01-31 23:59:59", "%Y-%m-%d %H:%M:%S")?
+  due = Time.date(2026, 2, 28)?
+  first = db.execute(put, ["3F2504E0-4F89-11D3-9A0C-0305E82C3301".sql, postgres.decimal("19.99"), postgres.decimal("3"), postgres.time(issued), postgres.time(due)])?
+  puts "added #{first}"
+  start = Time.date(2000, 1, 1)?
+  second = db.execute(put, ["a0eebc999c0b4ef8bb6d6bb9bd380a11".sql, 5.sql, 2.5.sql, postgres.time(start), postgres.maybe(None)])?
+  puts "added #{second}"
+
+  for r in db.query("SELECT id, amount, qty, issued, due, amount * qty AS line FROM r137_a05.invoices ORDER BY issued", [])?:
+    puts show(r)?
+  found = db.query_one("SELECT amount FROM r137_a05.invoices WHERE id = $1", ["3f2504e0-4f89-11d3-9a0c-0305e82c3301".sql])?
+  puts "found by its id in small letters: #{found.str("amount")?}"
+  one = db.query_one("SELECT qty, amount FROM r137_a05.invoices WHERE qty = $1", [3.sql])?
+  puts "qty 3 as an Int: #{one.int("qty")}"
+  other = db.query_one("SELECT amount FROM r137_a05.invoices WHERE qty = $1", [2.5.sql])?
+  puts "amount 5.00 as an Int: #{other.int("amount")}"
+  puts "amount as an Int: #{one.int("amount")}"
+
+  t = db.query_one("SELECT '2026-03-01 12:00:00.75'::timestamp AS a, '2026-03-01 12:00:00+02'::timestamptz AS b, '1970-01-02'::date AS c", [])?
+  puts "fractions dropped: #{Time.format(t.time("a")?, "%Y-%m-%d %H:%M:%S")}"
+  puts "from +02 to UTC: #{Time.format(t.time("b")?, "%Y-%m-%d %H:%M:%S")}"
+  puts "seconds since 1970: #{t.time("c")?}"
+
+  fails(db, "a bad uuid", "SELECT amount FROM r137_a05.invoices WHERE id = $1", ["xyz".sql])
+  fails(db, "a time of day", "SELECT '10:30'::time AS t", [])
+  fails(db, "an interval", "SELECT interval '1 day' AS i", [])
+  i = db.query_one("SELECT (interval '1 day')::text AS i", [])?
+  puts "an interval as text: #{i.str("i")?}"
+  db.close
+  ()

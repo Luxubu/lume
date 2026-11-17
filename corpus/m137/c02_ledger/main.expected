@@ -1,0 +1,20 @@
+opened 3 accounts, 150.00 in all
+rent share: ana -> bo 25.00: txn 1
+lunch: bo -> cy 10.50: txn 2
+too much: cy -> ana 100.00: refused, cy has 10.50, not 100.00
+to nobody: ana -> zed 5.00: refused, no account zed
+coffee: bo -> ana 4.25: txn 3
+half a cent: ana -> bo 0.005: refused, `0.005` is not an amount
+the table refuses too: `UPDATE r137_c02.accounts SET balance_cents = balance_cent...`: new row for relation "accounts" violates check constraint "accounts_balance_cents_check"
+ana Ana     79.25
+bo  Bo      60.25
+cy  Cy      10.50
+150.00 in all, as at the start
+txn 1 rent share: ana -25.00
+txn 1 rent share: bo 25.00
+txn 2 lunch: bo -10.50
+txn 2 lunch: cy 10.50
+txn 3 coffee: bo -4.25
+txn 3 coffee: ana 4.25
+transfers that do not balance: 0
+exit: 0

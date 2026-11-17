@@ -1,0 +1,76 @@
+# api.lume — the service: each request to its reply, by route.
+#
+#   GET    /rooms                 the rooms, one a line
+#   POST   /bookings              a form of room, guest and night (YYYY-MM-DD)
+#   GET    /bookings?room=<id>    a room's bookings, by night
+#   DELETE /bookings/<n>          cancels booking n
+
+import http
+import postgres.Db
+import store
+
+enum Route:
+  Rooms
+  Book
+  Listing
+  Cancel(id: Int)
+  Nowhere
+
+def route(method: Str, path: Str) -> Route:
+  match (method, path.split("/").reject(_.empty?).to_list):
+    ("GET", ["rooms"]) -> Rooms
+    ("POST", ["bookings"]) -> Book
+    ("GET", ["bookings"]) -> Listing
+    ("DELETE", ["bookings", n]) -> n.to_int.map { |i| Cancel(i) }.or(Nowhere)
+    _ -> Nowhere
+
+def failed(e: Error) -> http.Reply = http.reply(500, e.message)
+
+def all_rooms(db: Db) -> http.Reply:
+  match store.rooms(db):
+    Ok(rs) -> http.reply(200, rs.map { |r| "#{r.id}: #{r.name} (#{r.beds} beds)" }.join("\n"))
+    Error(e) -> failed(e)
+
+def book(db: Db, req: http.Incoming) -> http.Reply:
+  match req.form:
+    Error(e) -> http.reply(400, e.message)
+    Ok(fields) ->
+      wanted = http.value(fields, "room").or("")
+      guest = http.value(fields, "guest").or("")
+      night_text = http.value(fields, "night").or("")
+      match Time.parse(night_text, "%Y-%m-%d"):
+        Error(e) -> http.reply(400, e.message)
+        Ok(night) ->
+          match store.room(db, wanted):
+            Error(e) -> failed(e)
+            Ok(None) -> http.reply(404, "no room #{wanted}")
+            Ok(Some(room)) ->
+              match store.book(db, room.id, guest, night):
+                Error(e) -> failed(e)
+                Ok(None) -> http.reply(409, "#{room.name} is taken on #{night_text}")
+                Ok(Some(b)) -> http.reply(201, "booked ##{b.id}: #{room.name} for #{guest} on #{night_text}")
+
+def listing(db: Db, req: http.Incoming) -> http.Reply:
+  wanted = req.params.map { |ps| http.value(ps, "room").or("") }.or("")
+  match store.bookings(db, wanted):
+    Ok(bs) if bs.empty? -> http.reply(200, "no bookings for #{wanted}")
+    Ok(bs) -> http.reply(200, bs.map { |b| b.shown }.join("\n"))
+    Error(e) -> failed(e)
+
+def cancel(db: Db, id: Int) -> http.Reply:
+  match store.cancel(db, id):
+    Ok(gone) -> if gone: http.reply(200, "cancelled ##{id}") else: http.reply(404, "no booking #{id}")
+    Error(e) -> failed(e)
+
+pub def answer(db: Db, req: http.Incoming) -> http.Reply:
+  match route(req.method, req.path):
+    Rooms -> all_rooms(db)
+    Book -> book(db, req)
+    Listing -> listing(db, req)
+    Cancel(id) -> cancel(db, id)
+    Nowhere -> http.reply(404, "not found")
+
+test "routes":
+  assert route("GET", "/rooms") == Rooms
+  assert route("DELETE", "/bookings/12") == Cancel(12)
+  assert route("DELETE", "/bookings/twelve") == Nowhere

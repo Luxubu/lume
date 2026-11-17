@@ -1,0 +1,61 @@
+# report.lume — what was loaded, added up by PostgreSQL. Money comes back
+# as `numeric`, and is read as its exact digits with `str`.
+
+import postgres
+import postgres.Db
+
+pub def by_region(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  rows = db.query("""
+    SELECT region, sum(qty)::int AS units, sum(qty * price) AS revenue
+    FROM r137_c03.sales GROUP BY region ORDER BY region
+    """, [])?
+  for r in rows:
+    out.push("  #{r.str("region")?.pad_right(8)}#{r.int("units")?.pad(3)} units #{r.str("revenue")?.pad(7)}")
+  Ok(out)
+
+pub def by_product(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  rows = db.query("""
+    SELECT product, sum(qty)::int AS units, sum(qty * price) AS revenue
+    FROM r137_c03.sales GROUP BY product ORDER BY revenue DESC, product
+    """, [])?
+  for r in rows:
+    out.push("  #{r.str("product")?.pad_right(8)}#{r.int("units")?.pad(3)} units #{r.str("revenue")?.pad(7)}")
+  Ok(out)
+
+pub def by_month(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  rows = db.query("""
+    SELECT to_char(day, 'YYYY-MM') AS month, count(*) AS sales, sum(qty * price) AS revenue
+    FROM r137_c03.sales GROUP BY 1 ORDER BY 1
+    """, [])?
+  for r in rows:
+    out.push("  #{r.str("month")?}: #{r.int("sales")?} sales, #{r.str("revenue")?}")
+  Ok(out)
+
+# Customers who came back, the best first.
+pub def regulars(db: Db, at_least: Int) -> [Str] or Error:
+  var out: [Str] = []
+  rows = db.query("""
+    SELECT customer, count(*) AS orders, sum(qty * price) AS spent
+    FROM r137_c03.sales GROUP BY customer HAVING count(*) >= $1
+    ORDER BY spent DESC, customer
+    """, [at_least.sql])?
+  for r in rows:
+    out.push("  #{r.str("customer")?}: #{r.int("orders")?} orders, #{r.str("spent")?}")
+  Ok(out)
+
+pub def overall(db: Db) -> Str or Error:
+  r = db.query_one("""
+    SELECT count(*) AS sales, sum(qty)::int AS units, sum(qty * price) AS revenue,
+           round(avg(qty), 2) AS mean_qty, round(sum(qty * price) / sum(qty), 2) AS per_unit
+    FROM r137_c03.sales
+    """, [])?
+  Ok("#{r.int("sales")?} sales, #{r.int("units")?} units, #{r.str("revenue")?} in all; #{r.str("mean_qty")?} a sale, #{r.str("per_unit")?} a unit")
+
+pub def customers(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  for r in db.query("SELECT DISTINCT customer FROM r137_c03.sales ORDER BY customer", [])?:
+    out.push(r.str("customer")?)
+  Ok(out)

@@ -1,0 +1,6 @@
+[package]
+name = "c02_ledger"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

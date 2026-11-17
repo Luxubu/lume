@@ -1,0 +1,7 @@
+[package]
+name = "c05_search"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }
+json = { path = "../../../packages/json" }

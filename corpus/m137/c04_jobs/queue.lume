@@ -1,0 +1,71 @@
+# queue.lume — jobs kept in a table, schema r137_c04. A worker claims the
+# next queued job with `FOR UPDATE SKIP LOCKED`, so two never take the same
+# one, and marks it done or failed.
+
+import postgres
+import postgres.Db
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r137_c04 CASCADE;
+  CREATE SCHEMA r137_c04;
+  CREATE TABLE r137_c04.jobs (
+    id     serial PRIMARY KEY,
+    kind   text NOT NULL,
+    n      int NOT NULL,
+    state  text NOT NULL DEFAULT 'queued',
+    worker int,
+    result bigint,
+    error  text
+  );
+  """
+
+pub struct Job:
+  id: Int
+  kind: Str
+  n: Int
+
+# Starts afresh with these jobs, numbered in order from 1: how many.
+pub def fill(db: Db, jobs: [(Str, Int)]) -> Int or Error:
+  db.batch(SCHEMA)?
+  db.copy("r137_c04.jobs (kind, n)", jobs.map { |kind, n| [kind.sql, n.sql] })
+
+# The next job no one has, now this worker's; `None` once none is queued.
+pub def claim(db: Db, worker: Int) -> Job? or Error:
+  got = db.query_opt("""
+    UPDATE r137_c04.jobs SET state = 'running', worker = $1
+    WHERE id = (
+      SELECT id FROM r137_c04.jobs WHERE state = 'queued'
+      ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+    )
+    RETURNING id, kind, n
+    """, [worker.sql])?
+  match got:
+    Some(r) -> Ok(Some(Job(id: r.int("id")?, kind: r.str("kind")?, n: r.int("n")?)))
+    None -> Ok(None)
+
+pub def done(db: Db, id: Int, result: Int) -> () or Error:
+  _ = db.execute("UPDATE r137_c04.jobs SET state = 'done', result = $2 WHERE id = $1", [id.sql, result.sql])?
+  ()
+
+pub def failed(db: Db, id: Int, why: Str) -> () or Error:
+  _ = db.execute("UPDATE r137_c04.jobs SET state = 'failed', error = $2 WHERE id = $1", [id.sql, why.sql])?
+  ()
+
+# How many jobs are in each state, by state.
+pub def states(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  for r in db.query("SELECT state, count(*) AS n FROM r137_c04.jobs GROUP BY state ORDER BY state", [])?:
+    out.push("#{r.str("state")?}: #{r.int("n")?}")
+  Ok(out)
+
+pub def results(db: Db) -> [Str] or Error:
+  var out: [Str] = []
+  for r in db.query("SELECT id, kind, n, result, error FROM r137_c04.jobs ORDER BY id", [])?:
+    outcome = match r.opt_int("result")?:
+      Some(v) -> "#{v}"
+      None -> "failed: #{r.opt_str("error")?.or("?")}"
+    out.push("  #{r.int("id")?.pad(2)} #{r.str("kind")?} #{r.int("n")?} = #{outcome}")
+  Ok(out)
+
+pub def total(db: Db) -> Int or Error =
+  db.query_one("SELECT coalesce(sum(result), 0)::bigint AS t FROM r137_c04.jobs", [])?.int("t")

@@ -1,0 +1,32 @@
+# work.lume — what a job does, by its kind: plain Lume, no database.
+
+def fib(n: Int) -> Int:
+  var a = 0
+  var b = 1
+  for _ in 1..n:
+    c = a + b
+    a = b
+    b = c
+  a
+
+def root(n: Int) -> Int or Error:
+  return Error("cannot take the root of #{n}") if n < 0
+  r = n.to_float.sqrt.round.to_int
+  return Error("#{n} is not a square") if r * r != n
+  r
+
+# The job's result, or why it could not be done.
+pub def run(kind: Str, n: Int) -> Int or Error:
+  match kind:
+    "square" -> n * n
+    "fib" -> fib(n)
+    "root" -> root(n)
+    "sum" -> n * (n + 1) / 2
+    _ -> Error("no kind of job `#{kind}`")
+
+test "kinds":
+  assert run("fib", 10).or(0) == 55
+  assert run("root", 49).or(0) == 7
+  assert run("root", 50).error?
+  assert run("sum", 100).or(0) == 5050
+  assert run("nope", 1).error?

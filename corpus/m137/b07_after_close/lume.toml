@@ -1,0 +1,6 @@
+[package]
+name = "b07_after_close"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

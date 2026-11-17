@@ -9,7 +9,7 @@
 ## The keywords
 
 **These 36 words are keywords. None of them can name a variable, a
-parameter or a function.**
+parameter, a field or a function.**
 
 | | |
 |---|---|

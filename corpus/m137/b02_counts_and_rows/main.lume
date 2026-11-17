@@ -1,0 +1,90 @@
+# b02: how many rows, and how many parameters. execute's count for an
+# UPDATE, a DELETE of nothing, and a SELECT; too few and too many
+# parameters (and "1 parameters", as the package words it); query_one with
+# none, one and two rows; query_opt with none, one and two; the statement
+# cut short at 60 characters, and a statement over several lines named by
+# its first; a batch whose middle statement fails, so none of it is kept.
+# Needs LUME_PG_URL. Works only in schema r137_b02.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# update every row: 3
+# delete nothing: 0
+# execute a select: 3
+# one short: `SELECT name FROM r137_b02.p WHERE id = $1`: it has 1 parameters, and 0 were given
+# one over: `SELECT name FROM r137_b02.p WHERE id = $1`: it has 1 parameters, and 2 were given
+# none wanted: `SELECT name FROM r137_b02.p`: it has 0 parameters, and 1 was given
+# sixty characters: `SELECT name FROM r137_b02.p WHERE id = $1 AND name <> 'abcd'`: it has 1 parameters, and 0 were given
+# sixty-one characters: `SELECT name FROM r137_b02.p WHERE id = $1 AND name <> 'ab...`: it has 1 parameters, and 0 were given
+# seventy characters: `SELECT name FROM r137_b02.p WHERE id > $1 AND name <> $2 ...`: it has 2 parameters, and 1 was given
+# over lines: `SELECT name`: it has 1 parameters, and 0 were given
+# query_one of none: `SELECT name FROM r137_b02.p WHERE id > $1` gave 0 rows, not one
+# query_one of one: Cy
+# query_one of two: `SELECT name FROM r137_b02.p WHERE id > $1` gave 2 rows, not one
+# query_opt of none: none
+# query_opt of one: Cy
+# query_opt of two: `SELECT name FROM r137_b02.p WHERE id > $1` gave 2 rows, not one or none
+# query_opt, one short: `SELECT name FROM r137_b02.p WHERE id > $1`: it has 1 parameters, and 0 were given
+# a batch that fails in the middle: `INSERT INTO r137_b02.p VALUES (4, 'Di'); INSERT INTO r137...`: duplicate key value violates unique constraint "p_pkey"
+# rows after it: 3
+
+import postgres
+import postgres.Db
+
+def count(db: Db) -> Int or Error:
+  db.query_one("SELECT count(*)::int AS c FROM r137_b02.p", [])?.int("c")
+
+def one(what: Str, r: Int or Error):
+  match r:
+    Ok(n)    -> puts "#{what}: #{n}"
+    Error(e) -> puts "#{what}: #{e.message}"
+
+def name_of(what: Str, db: Db, sql: Str, params: [postgres.Value]):
+  match db.query_one(sql, params):
+    Ok(row) -> puts "#{what}: #{row.str("name").or("?")}"
+    Error(e) -> puts "#{what}: #{e.message}"
+
+def maybe_name(what: Str, db: Db, sql: Str, params: [postgres.Value]):
+  match db.query_opt(sql, params):
+    Ok(Some(row)) -> puts "#{what}: #{row.str("name").or("?")}"
+    Ok(None) -> puts "#{what}: none"
+    Error(e) -> puts "#{what}: #{e.message}"
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b02 CASCADE;
+    CREATE SCHEMA r137_b02;
+    CREATE TABLE r137_b02.p (id int PRIMARY KEY, name text NOT NULL);
+    INSERT INTO r137_b02.p VALUES (1, 'Ada'), (2, 'Bo'), (3, 'Cy');
+    """)?
+  one("update every row", db.execute("UPDATE r137_b02.p SET name = name", []))
+  one("delete nothing", db.execute("DELETE FROM r137_b02.p WHERE id = $1", [99.sql]))
+  one("execute a select", db.execute("SELECT id FROM r137_b02.p", []))
+  by_id = "SELECT name FROM r137_b02.p WHERE id = $1"
+  one("one short", db.execute(by_id, []))
+  one("one over", db.execute(by_id, [1.sql, 2.sql]))
+  one("none wanted", db.execute("SELECT name FROM r137_b02.p", [1.sql]))
+  one("sixty characters", db.execute("SELECT name FROM r137_b02.p WHERE id = $1 AND name <> 'abcd'", []))
+  one("sixty-one characters", db.execute("SELECT name FROM r137_b02.p WHERE id = $1 AND name <> 'abcde'", []))
+  one("seventy characters", db.execute("SELECT name FROM r137_b02.p WHERE id > $1 AND name <> $2 ORDER BY name", [1.sql]))
+  lines = """
+    SELECT name
+    FROM r137_b02.p
+    WHERE id = $1
+    """
+  one("over lines", db.execute(lines, []))
+  above = "SELECT name FROM r137_b02.p WHERE id > $1"
+  name_of("query_one of none", db, above, [5.sql])
+  name_of("query_one of one", db, above, [2.sql])
+  name_of("query_one of two", db, above, [1.sql])
+  maybe_name("query_opt of none", db, above, [5.sql])
+  maybe_name("query_opt of one", db, above, [2.sql])
+  maybe_name("query_opt of two", db, above, [1.sql])
+  maybe_name("query_opt, one short", db, above, [])
+  match db.batch("INSERT INTO r137_b02.p VALUES (4, 'Di'); INSERT INTO r137_b02.p VALUES (1, 'again'); INSERT INTO r137_b02.p VALUES (5, 'Ed')"):
+    Ok(_) -> puts "a batch that fails in the middle: kept?"
+    Error(e) -> puts "a batch that fails in the middle: #{e.message}"
+  puts "rows after it: #{count(db)?}"
+  db.close
+  ()

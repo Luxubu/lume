@@ -1,0 +1,16 @@
+added 1
+added 1
+a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11: 5.00 (5.0) x 2.5 = 12.500, issued 2000-01-01 00:00:00, due none
+3f2504e0-4f89-11d3-9a0c-0305e82c3301: 19.99 (19.99) x 3 = 59.97, issued 2026-01-31 23:59:59, due 2026-02-28
+found by its id in small letters: 19.99
+qty 3 as an Int: Ok(3)
+amount 5.00 as an Int: Ok(5)
+amount as an Int: Error("column `amount` is 19.99, not a whole number")
+fractions dropped: 2026-03-01 12:00:00
+from +02 to UTC: 2026-03-01 10:00:00
+seconds since 1970: 86400
+a bad uuid: `SELECT amount FROM r137_a05.invoices WHERE id = $1`: $1: `xyz` is not a uuid
+a time of day: `SELECT '10:30'::time AS t`: column `t` is of type `time`, which this package does not read yet: write `t::text` in the query
+an interval: `SELECT interval '1 day' AS i`: column `i` is of type `interval`, which this package does not read yet: write `i::text` in the query
+an interval as text: 1 day
+exit: 0

@@ -1,0 +1,12 @@
+warning: `!` stops the program if the value is missing or an error
+  --> corpus/m137/b11_stop_query_one/main.lume:32:71
+   |
+32 |   row = db.query_one("SELECT n FROM r137_b11.t WHERE n = $1", [1.sql])!
+   |                                                                       ^
+  help: fine in tests and quick scripts; elsewhere use `match`, `?` or `.or(default)`
+looking for row 1
+error: `SELECT n FROM r137_b11.t WHERE n = $1` gave 0 rows, not one
+  --> corpus/m137/b11_stop_query_one/main.lume:32
+   |
+32 |   row = db.query_one("SELECT n FROM r137_b11.t WHERE n = $1", [1.sql])!
+exit: 101

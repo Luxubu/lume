@@ -1,0 +1,12 @@
+before: 1
+execute: `INSERT INTO r137_b07.t VALUES ($1)`: this Db is closed
+query: `SELECT n FROM r137_b07.t`: this Db is closed
+query_one: `SELECT count(*)::int AS c FROM r137_b07.t`: this Db is closed
+query_opt: `SELECT n FROM r137_b07.t WHERE n = $1`: this Db is closed
+batch: `DELETE FROM r137_b07.t`: this Db is closed
+its copy: `SELECT n FROM r137_b07.t`: this Db is closed
+transaction: `BEGIN`: this Db is closed
+copy: `BEGIN`: this Db is closed
+closed twice: no stop
+a new connection: 1
+exit: 0

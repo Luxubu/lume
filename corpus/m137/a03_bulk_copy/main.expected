@@ -1,0 +1,13 @@
+loaded 7000 readings
+rows 7000, with a value 6300, adding up to 44100000
+sensor 0: 2333
+sensor 1: 2334
+sensor 2: 2333
+reading 10: None
+reading 11: Some(22)
+loaded 2 odd ones
+odd text came back whole: true
+odd value: None
+a bad load: `r137_a03.readings (id, sensor, value)`: duplicate key value violates unique constraint "readings_pkey"
+after the bad load: 7002 rows, 7003 is there: false
+exit: 0

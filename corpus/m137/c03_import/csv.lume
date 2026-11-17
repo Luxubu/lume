@@ -1,0 +1,58 @@
+# csv.lume — comma-separated lines. A field in double quotes may hold
+# commas, and "" inside one is a single quote. A quoted field does not
+# span lines here.
+
+# The fields of one line.
+pub def fields(line: Str) -> [Str] or Error:
+  cs = line.chars.to_list
+  var out: [Str] = []
+  var field = ""
+  var quoted = false
+  var i = 0
+  while i < cs.len:
+    c = cs.at(i)
+    if quoted:
+      if c == "\"" and cs[i + 1] == Some("\""):
+        field = field + c
+        i += 1
+      elif c == "\"":
+        quoted = false
+      else:
+        field = field + c
+    elif c == "\"":
+      quoted = true
+    elif c == ",":
+      out.push(field)
+      field = ""
+    else:
+      field = field + c
+    i += 1
+  if quoted:
+    return Error("a quoted field is not closed")
+  out.push(field)
+  Ok(out)
+
+pub struct Sheet:
+  header: [Str]
+  # each row with the line it is on, counting the header as line 1
+  rows: [(Int, [Str])]
+
+# A whole file: its first line names the columns. Blank lines are passed over.
+pub def parse(text: Str) -> Sheet or Error:
+  var header: [Str] = []
+  var rows: [(Int, [Str])] = []
+  for i, line in text.lines.enumerate:
+    if line.trim.empty?:
+      next
+    fs = fields(line).map_error { |e| Error("line #{i + 1}: #{e.message}") }?
+    if header.empty?:
+      header = fs
+    else:
+      rows.push((i + 1, fs))
+  Ok(Sheet(header: header, rows: rows))
+
+test "quotes":
+  assert fields("a,\"b, c\",d").or([]) == ["a", "b, c", "d"]
+  assert fields("\"say \"\"hi\"\"\"").or([]) == ["say \"hi\""]
+  assert fields(",").or([]) == ["", ""]
+  assert fields("\"open").error?

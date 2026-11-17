@@ -1,0 +1,34 @@
+# b11: `!` on a query_one that finds no row. The compiler warns about the
+# `!` before anything runs; the program prints its first line, then stops
+# on the line of the `!` with the package's own words, and status 101.
+# Needs LUME_PG_URL. Works only in schema r137_b11.
+# Meant to STOP.
+# EXPECTED OUTPUT:
+# looking for row 1
+# EXPECTED STDERR:
+# warning: `!` stops the program if the value is missing or an error
+#   --> main.lume:32:71
+#    |
+# 32 |   row = db.query_one("SELECT n FROM r137_b11.t WHERE n = $1", [1.sql])!
+#    |                                                                       ^
+#   help: fine in tests and quick scripts; elsewhere use `match`, `?` or `.or(default)`
+# error: `SELECT n FROM r137_b11.t WHERE n = $1` gave 0 rows, not one
+#   --> main.lume:32
+#    |
+# 32 |   row = db.query_one("SELECT n FROM r137_b11.t WHERE n = $1", [1.sql])!
+# EXPECTED EXIT: 101
+
+import postgres
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b11 CASCADE;
+    CREATE SCHEMA r137_b11;
+    CREATE TABLE r137_b11.t (n int);
+    """)?
+  puts "looking for row 1"
+  row = db.query_one("SELECT n FROM r137_b11.t WHERE n = $1", [1.sql])!
+  puts "found #{row.int("n")?}"
+  ()

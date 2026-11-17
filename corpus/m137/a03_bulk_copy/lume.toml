@@ -1,0 +1,6 @@
+[package]
+name = "a03_bulk_copy"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

@@ -1,0 +1,85 @@
+# store.lume — rooms and the nights booked in them, kept in PostgreSQL in
+# the schema r137_c01, which is made afresh each run.
+
+import postgres
+import postgres.Db
+import postgres.Row
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r137_c01 CASCADE;
+  CREATE SCHEMA r137_c01;
+  CREATE TABLE r137_c01.rooms (
+    id   text PRIMARY KEY,
+    name text NOT NULL,
+    beds int NOT NULL
+  );
+  CREATE TABLE r137_c01.bookings (
+    id    serial PRIMARY KEY,
+    room  text NOT NULL REFERENCES r137_c01.rooms (id),
+    guest text NOT NULL,
+    night date NOT NULL,
+    UNIQUE (room, night)
+  );
+  INSERT INTO r137_c01.rooms (id, name, beds) VALUES ('attic', 'Attic', 2), ('garden', 'Garden room', 3);
+  """
+
+pub struct Room:
+  id: Str
+  name: Str
+  beds: Int
+
+pub struct Booking:
+  id: Int
+  room: Str
+  guest: Str
+  # midnight of the night, in seconds since 1970
+  night: Int
+
+  def shown -> Str = "##{id} #{Time.format(night, "%Y-%m-%d")} #{guest}"
+
+# Connects, and starts the schema afresh.
+pub def open(url: Str) -> Db or Error:
+  db = postgres.connect(url)?
+  db.batch(SCHEMA)?
+  Ok(db)
+
+def room_of(r: Row) -> Room or Error =
+  Ok(Room(id: r.str("id")?, name: r.str("name")?, beds: r.int("beds")?))
+
+pub def rooms(db: Db) -> [Room] or Error:
+  var out: [Room] = []
+  for r in db.query("SELECT id, name, beds FROM r137_c01.rooms ORDER BY id", [])?:
+    out.push(room_of(r)?)
+  Ok(out)
+
+pub def room(db: Db, id: Str) -> Room? or Error:
+  match db.query_opt("SELECT id, name, beds FROM r137_c01.rooms WHERE id = $1", [id.sql])?:
+    Some(r) -> Ok(Some(room_of(r)?))
+    None -> Ok(None)
+
+# A night for a guest: the booking, or `None` when the room is taken that
+# night already. The table's UNIQUE (room, night) decides, not a read first.
+pub def book(db: Db, room: Str, guest: Str, night: Int) -> Booking? or Error:
+  got = db.query_opt("""
+    INSERT INTO r137_c01.bookings (room, guest, night) VALUES ($1, $2, $3)
+    ON CONFLICT (room, night) DO NOTHING
+    RETURNING id
+    """, [room.sql, guest.sql, postgres.time(night)])?
+  match got:
+    Some(r) -> Ok(Some(Booking(id: r.int("id")?, room: room, guest: guest, night: night)))
+    None -> Ok(None)
+
+pub def bookings(db: Db, room: Str) -> [Booking] or Error:
+  var out: [Booking] = []
+  for r in db.query("SELECT id, room, guest, night FROM r137_c01.bookings WHERE room = $1 ORDER BY night", [room.sql])?:
+    out.push(Booking(id: r.int("id")?, room: r.str("room")?, guest: r.str("guest")?, night: r.time("night")?))
+  Ok(out)
+
+# Whether there was such a booking to cancel.
+pub def cancel(db: Db, id: Int) -> Bool or Error:
+  n = db.execute("DELETE FROM r137_c01.bookings WHERE id = $1", [id.sql])?
+  Ok(n == 1)
+
+pub def summary(db: Db) -> Str or Error:
+  r = db.query_one("SELECT count(*) AS nights, count(DISTINCT guest) AS guests FROM r137_c01.bookings", [])?
+  Ok("#{r.int("nights")?} nights booked, by #{r.int("guests")?} guests")

@@ -1,0 +1,9 @@
+rows changed by 30 tasks: 30
+rows: 30, adding up to 930
+ten reads: 110
+a task that fails: `INSERT INTO r137_b09.hits VALUES ($1, $2)`: null value in column "task" of relation "hits" violates not-null constraint
+one connection, ten tasks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+a pool of none: a pool needs at least one connection, not 0
+a pool of fewer: a pool needs at least one connection, not -2
+a task on a closed pool: `SELECT 1`: this Db is closed
+exit: 0

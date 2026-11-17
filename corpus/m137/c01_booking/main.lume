@@ -1,0 +1,57 @@
+# c01_booking — a booking service over HTTP with PostgreSQL behind it, and
+# its own client in a task: rooms and nights in two tables, a night taken
+# twice refused by the table's UNIQUE with `ON CONFLICT DO NOTHING
+# RETURNING id` read through `query_opt`, a `date` column written with
+# `postgres.time` and read back with `row.time`, a form decoded, a query
+# string, a DELETE answered twice, and a summary by `count(DISTINCT ...)`.
+# Four modules: store (SQL), api (routes), client, and this one.
+# The server answers one request at a time, so the order is fixed.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# server: GET /rooms
+# server: POST /bookings
+# server: POST /bookings
+# server: POST /bookings
+# server: POST /bookings
+# server: POST /bookings
+# server: POST /bookings
+# server: GET /bookings?room=attic
+# server: DELETE /bookings/2
+# server: DELETE /bookings/2
+# server: GET /bookings?room=attic
+# client: the rooms -> 200 attic: Attic (2 beds) | garden: Garden room (3 beds)
+# client: Ada, the attic, 1 Dec -> 201 booked #1: Attic for Ada on 2026-12-01
+# client: Bo, the attic, 2 Dec -> 201 booked #2: Attic for Bo on 2026-12-02
+# client: O'Hara, the garden, 1 Dec -> 201 booked #3: Garden room for O'Hara on 2026-12-01
+# client: Cy, the attic, 1 Dec -> 409 Attic is taken on 2026-12-01
+# client: Di, the cellar -> 404 no room cellar
+# client: Ed, a date with slashes -> 400 `2026/12/05` does not match `%Y-%m-%d`: expected `-` at position 4
+# client: the attic's nights -> 200 #1 2026-12-01 Ada | #2 2026-12-02 Bo
+# client: cancel 2 -> 200 cancelled #2
+# client: cancel 2 again -> 404 no booking 2
+# client: the attic's nights -> 200 #1 2026-12-01 Ada
+# 2 nights booked, by 2 guests
+
+import http
+import store
+import api
+import client
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = store.open(url)?
+  server = http.listen("127.0.0.1:0")?
+  base = "http://#{server.address}"
+  visitor = spawn: client.visit(base)
+  for req in server.requests.take(11):
+    asked = if req.query.empty?: req.path else: "#{req.path}?#{req.query}"
+    puts "server: #{req.method} #{asked}"
+    req.respond(api.answer(db, req))?
+  for line in await visitor?:
+    puts "client: #{line}"
+  server.close
+  puts store.summary(db)?
+  db.close
+  ()

@@ -1,0 +1,77 @@
+# c04_jobs — a job queue in a table, worked by four tasks over
+# `postgres.pool(url, 4)`: the jobs loaded with `copy`, each worker a
+# `spawn:` with no `await` in it (so on the blocking pool), claiming jobs
+# with `UPDATE ... WHERE id = (SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1)
+# RETURNING ...` through `query_opt`, until none is left. Which worker took
+# which job depends on timing, so only what does not is printed: how many
+# were taken in all, the states counted by SQL, each job's result by id,
+# and their sum. Three modules: queue (SQL), work (the jobs), and this.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# queued 12 jobs for 4 workers
+# the workers took 12 jobs between them
+# left in the queue: None
+# done: 9
+# failed: 3
+#    1 square 3 = 9
+#    2 fib 10 = 55
+#    3 square 12 = 144
+#    4 root 49 = 7
+#    5 fib 20 = 6765
+#    6 root -4 = failed: cannot take the root of -4
+#    7 square 0 = 0
+#    8 sum 100 = 5050
+#    9 root 50 = failed: 50 is not a square
+#   10 fib 1 = 1
+#   11 sum 10 = 55
+#   12 nope 5 = failed: no kind of job `nope`
+# the results add up to 12086
+
+import postgres
+import postgres.Db
+import queue
+import work
+
+WORKERS = 4
+
+JOBS = [
+  ("square", 3), ("fib", 10), ("square", 12), ("root", 49),
+  ("fib", 20), ("root", -4), ("square", 0), ("sum", 100),
+  ("root", 50), ("fib", 1), ("sum", 10), ("nope", 5),
+]
+
+# One worker: claims jobs until none is queued, and gives how many it did.
+def worker(db: Db, me: Int) -> Int or Error:
+  var did = 0
+  var more = true
+  while more:
+    match queue.claim(db, me)?:
+      Some(job) ->
+        match work.run(job.kind, job.n):
+          Ok(v) -> queue.done(db, job.id, v)?
+          Error(e) -> queue.failed(db, job.id, e.message)?
+        did += 1
+      None ->
+        more = false
+  Ok(did)
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  pool = postgres.pool(url, WORKERS)?
+  queued = queue.fill(pool, JOBS)?
+  puts "queued #{queued} jobs for #{WORKERS} workers"
+  tasks = (1..WORKERS).map { |w| spawn: worker(pool, w) }.to_list
+  var taken = 0
+  for t in tasks:
+    taken += await t?
+  puts "the workers took #{taken} jobs between them"
+  puts "left in the queue: #{queue.claim(pool, 0)?.map { |j| j.id }}"
+  for line in queue.states(pool)?:
+    puts line
+  for line in queue.results(pool)?:
+    puts line
+  puts "the results add up to #{queue.total(pool)?}"
+  pool.close
+  ()

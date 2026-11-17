@@ -1,0 +1,27 @@
+right kinds: 1
+text for an int, second: `INSERT INTO r137_b01.t (name, n) VALUES ($1, $2)`: $2: text cannot go to a parameter of type `int4`
+an int for text, first: `INSERT INTO r137_b01.t (name, n) VALUES ($1, $2)`: $1: an integer cannot go to a parameter of type `text`
+both wrong: `INSERT INTO r137_b01.t (name, n) VALUES ($1, $2)`: $1: a boolean cannot go to a parameter of type `text`
+a float for an int: `INSERT INTO r137_b01.t (n) VALUES ($1)`: $1: a number cannot go to a parameter of type `int4`
+NULL for an int: 1
+smallint top: 1
+smallint top, and one more: `INSERT INTO r137_b01.t (small) VALUES ($1)`: $1: 32768 does not fit a parameter of type `int2`
+smallint bottom: 1
+smallint bottom, and one less: `INSERT INTO r137_b01.t (small) VALUES ($1)`: $1: -32769 does not fit a parameter of type `int2`
+int top, and one more: `INSERT INTO r137_b01.t (n) VALUES ($1)`: $1: 2147483648 does not fit a parameter of type `int4`
+the same in a bigint: 1
+an int for a boolean: `INSERT INTO r137_b01.t (ok) VALUES ($1)`: $1: an integer cannot go to a parameter of type `bool`
+an int for a double: 1
+an int for numeric: 1
+a float for numeric: 1
+text that is no number for numeric: `INSERT INTO r137_b01.t (amount) VALUES ($1)`: $1: `abc` is not a number
+a boolean for numeric: `INSERT INTO r137_b01.t (amount) VALUES ($1)`: $1: a boolean cannot go to a parameter of type `numeric`
+text for a timestamptz: `INSERT INTO r137_b01.t (at) VALUES ($1)`: $1: text cannot go to a parameter of type `timestamptz`
+an int for a timestamptz: `INSERT INTO r137_b01.t (at) VALUES ($1)`: $1: an integer cannot go to a parameter of type `timestamptz`
+a time for text: `INSERT INTO r137_b01.t (name) VALUES ($1)`: $1: a time cannot go to a parameter of type `text`
+a decimal for text: `INSERT INTO r137_b01.t (name) VALUES ($1)`: $1: a numeric cannot go to a parameter of type `text`
+a text compared with an int: `SELECT name FROM r137_b01.t WHERE n = $1`: $1: text cannot go to a parameter of type `int4`
+rows in: 8
+amounts: ["7.00", "2.50"]
+scores: [7.0]
+exit: 0

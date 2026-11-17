@@ -1,0 +1,67 @@
+# b09: a pool shared by tasks. Thirty tasks insert at once on a pool of
+# three, ten read; a task whose statement fails hands its Error home at
+# its await; one connection shared by ten tasks, which take turns; a pool
+# of none and of fewer than none; a task on a pool already closed. Only
+# what does not depend on timing is printed: sums and counts, in the order
+# the tasks were made.
+# Needs LUME_PG_URL. Works only in schema r137_b09.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# rows changed by 30 tasks: 30
+# rows: 30, adding up to 930
+# ten reads: 110
+# a task that fails: `INSERT INTO r137_b09.hits VALUES ($1, $2)`: null value in column "task" of relation "hits" violates not-null constraint
+# one connection, ten tasks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+# a pool of none: a pool needs at least one connection, not 0
+# a pool of fewer: a pool needs at least one connection, not -2
+# a task on a closed pool: `SELECT 1`: this Db is closed
+
+import postgres
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  pool = postgres.pool(url, 3)?
+  pool.batch("""
+    DROP SCHEMA IF EXISTS r137_b09 CASCADE;
+    CREATE SCHEMA r137_b09;
+    CREATE TABLE r137_b09.hits (task int NOT NULL, n int NOT NULL);
+    """)?
+  writes = (1..30).map { |i| spawn: pool.execute("INSERT INTO r137_b09.hits VALUES ($1, $2)", [i.sql, (i * 2).sql]) }.to_list
+  var changed = 0
+  for t in writes:
+    changed += await t?
+  puts "rows changed by 30 tasks: #{changed}"
+  s = pool.query_one("SELECT count(*)::int AS c, sum(n)::int AS s FROM r137_b09.hits", [])?
+  puts "rows: #{s.int("c")?}, adding up to #{s.int("s")?}"
+  reads = (1..10).map { |i| spawn: pool.query_one("SELECT n FROM r137_b09.hits WHERE task = $1", [i.sql]) }.to_list
+  var total = 0
+  for t in reads:
+    row = await t?
+    total += row.int("n")?
+  puts "ten reads: #{total}"
+  bad = spawn: pool.execute("INSERT INTO r137_b09.hits VALUES ($1, $2)", [postgres.maybe(None), 1.sql])
+  match await bad:
+    Ok(n) -> puts "a task that fails: #{n}?"
+    Error(e) -> puts "a task that fails: #{e.message}"
+
+  one = postgres.connect(url)?
+  turns = (1..10).map { |i| spawn: one.query_one("SELECT task FROM r137_b09.hits WHERE task = $1", [i.sql]) }.to_list
+  var got: [Int] = []
+  for t in turns:
+    row = await t?
+    got.push(row.int("task")?)
+  puts "one connection, ten tasks: #{got}"
+  one.close
+
+  match postgres.pool(url, 0):
+    Ok(_) -> puts "a pool of none?"
+    Error(e) -> puts "a pool of none: #{e.message}"
+  match postgres.pool(url, 0 - 2):
+    Ok(_) -> puts "a pool of fewer?"
+    Error(e) -> puts "a pool of fewer: #{e.message}"
+  pool.close
+  late = spawn: pool.query("SELECT 1", [])
+  match await late:
+    Ok(_) -> puts "a task on a closed pool: rows?"
+    Error(e) -> puts "a task on a closed pool: #{e.message}"
+  ()

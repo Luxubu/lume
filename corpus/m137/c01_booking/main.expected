@@ -1,0 +1,24 @@
+server: GET /rooms
+server: POST /bookings
+server: POST /bookings
+server: POST /bookings
+server: POST /bookings
+server: POST /bookings
+server: POST /bookings
+server: GET /bookings?room=attic
+server: DELETE /bookings/2
+server: DELETE /bookings/2
+server: GET /bookings?room=attic
+client: the rooms -> 200 attic: Attic (2 beds) | garden: Garden room (3 beds)
+client: Ada, the attic, 1 Dec -> 201 booked #1: Attic for Ada on 2026-12-01
+client: Bo, the attic, 2 Dec -> 201 booked #2: Attic for Bo on 2026-12-02
+client: O'Hara, the garden, 1 Dec -> 201 booked #3: Garden room for O'Hara on 2026-12-01
+client: Cy, the attic, 1 Dec -> 409 Attic is taken on 2026-12-01
+client: Di, the cellar -> 404 no room cellar
+client: Ed, a date with slashes -> 400 `2026/12/05` does not match `%Y-%m-%d`: expected `-` at position 4
+client: the attic's nights -> 200 #1 2026-12-01 Ada | #2 2026-12-02 Bo
+client: cancel 2 -> 200 cancelled #2
+client: cancel 2 again -> 404 no booking 2
+client: the attic's nights -> 200 #1 2026-12-01 Ada
+2 nights booked, by 2 guests
+exit: 0

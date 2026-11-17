@@ -1,0 +1,62 @@
+# b13: a one-character literal inside `Some`, against a `Char?`, on either
+# side of `==` and `!=`: `s[i]` in and past the string, a `Char?` held in
+# a name, characters beyond ASCII, an escape that is one character, the
+# `Char?` of `chars.first` and of `to_char`, and in an `if` with `and`.
+# Then blocks with two names over a list of pairs, which take each pair
+# apart: map, filter, sort_by, find, count, any? and a `for` with two
+# names.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# true
+# true
+# false
+# false
+# false
+# true
+# false
+# true
+# true
+# true
+# true
+# true
+# true
+# true
+# a date
+# ["ann=3", "bo=1", "cy=2"]
+# [("ann", 3), ("cy", 2)]
+# [("bo", 1), ("cy", 2), ("ann", 3)]
+# Some(("bo", 1))
+# 2
+# true
+# ann has 3
+# bo has 1
+# cy has 2
+
+def main:
+  date = "1980-01-15"
+  puts date[4] == Some("-")
+  puts Some("-") == date[4]
+  puts date[4] != Some("-")
+  puts Some("-") != date[4]
+  puts date[0] == Some("-")
+  puts Some("-") != date[99]
+  puts date[99] == Some("-")
+  c = date[7]
+  puts c == Some("-")
+  puts Some("-") == c
+  puts "héllo"[1] == Some("é")
+  puts "🙂ab"[0] == Some("🙂")
+  puts "a\tb"[1] == Some("\t")
+  puts "abc".chars.first == Some("a")
+  puts Some("a") == 97.to_char
+  if date[4] == Some("-") and Some("-") == date[7]:
+    puts "a date"
+  pairs = [("ann", 3), ("bo", 1), ("cy", 2)]
+  puts pairs.map { |name, n| "#{name}=#{n}" }.to_list
+  puts pairs.filter { |_, n| n > 1 }.to_list
+  puts pairs.sort_by { |_, n| n }
+  puts pairs.find { |name, _| name == "bo" }
+  puts pairs.count { |_, n| n >= 2 }
+  puts pairs.any? { |name, n| name.len == n }
+  for name, n in pairs:
+    puts "#{name} has #{n}"

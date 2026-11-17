@@ -1,0 +1,44 @@
+# fuzzy.lume — Levenshtein distance, ported from examples/mdm/fuzzy.lume,
+# and the nearest word of a vocabulary to a word that is not in it.
+
+# The fewest single-character changes from `a` to `b`, by characters.
+pub def levenshtein(a: Str, b: Str) -> Int:
+  if a == b:
+    return 0
+  (xs, ys) = if a.len <= b.len: (a.chars.to_list, b.chars.to_list) else: (b.chars.to_list, a.chars.to_list)
+  if xs.empty?:
+    return ys.len
+  m = xs.len
+  var prev = (0..m).to_list
+  var curr = prev.map { |_| 0 }.to_list
+  for j, y in ys.enumerate:
+    curr[0] = j + 1
+    for i, x in xs.enumerate:
+      cost = if x == y: 0 else: 1
+      curr[i + 1] = (curr.at(i) + 1).min(prev.at(i + 1) + 1).min(prev.at(i) + cost)
+    done = curr
+    curr = prev
+    prev = done
+  prev.at(m)
+
+# The word itself when the vocabulary has it; otherwise the closest word
+# within `most` changes, the first of them in the vocabulary's order on a
+# tie; `None` when there is none. A word shorter than four characters is
+# taken only as it is: "st" is not a typo of "at".
+pub def nearest(word: Str, vocabulary: [Str], most: Int) -> Str?:
+  if vocabulary.contains?(word):
+    return Some(word)
+  if word.len < 4:
+    return None
+  best = vocabulary.min_by { |v| levenshtein(word, v) }?
+  if levenshtein(word, best) <= most: Some(best) else: None
+
+test "levenshtein basics":
+  assert levenshtein("kitten", "sitting") == 3
+  assert levenshtein("brodway", "broadway") == 1
+  assert levenshtein("", "abc") == 3
+
+test "nearest":
+  assert nearest("elm", ["elm", "oak"], 2) == Some("elm")
+  assert nearest("brodway", ["avenue", "broadway"], 2) == Some("broadway")
+  assert nearest("pizza", ["avenue", "broadway"], 2) == None

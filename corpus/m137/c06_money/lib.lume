@@ -1,0 +1,57 @@
+# c06_money — a library package: money as whole cents in one currency
+# (amount), shared out by weights so the parts add up exactly (alloc), and
+# to and from PostgreSQL as an exact `numeric` (sql), tried on `Value`s and
+# `Row`s made by hand, with no server. Each module has its own `test`
+# blocks, and so does this file; `lume test` runs the modules' tests first,
+# in the order this file imports them, each named with its module.
+#
+# Run with `lume test corpus/m137/c06_money/lib.lume`
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# test amount: digits ... ok
+# test amount: parse ... ok
+# test amount: plus keeps to one currency ... ok
+# test alloc: three ways ... ok
+# test alloc: the larger remainder gets the cent ... ok
+# test alloc: the parts add up ... ok
+# test alloc: nothing to share among ... ok
+# test sql: params ... ok
+# test sql: a row read back ... ok
+# test sql: what a row can get wrong ... ok
+# test a total in one currency ... ok
+# test a total across currencies is refused ... ok
+# test a bill shared three ways ... ok
+#
+# 13 tests: 13 passed, 0 failed
+
+pub import amount
+pub import alloc
+pub import sql
+import amount.Money
+
+# The total of some amounts, all in `currency`.
+pub def total(xs: [Money], currency: Str) -> Money or Error:
+  var running = Money(cents: 0, currency: currency)
+  for x in xs:
+    running = running.plus(x)?
+  Ok(running)
+
+# A bill shared among people by weight, each part as text.
+pub def shares(bill: Str, weights: [Int]) -> [Str] or Error:
+  parts = alloc.allocate(amount.parse(bill)?, weights)?
+  Ok(parts.map { |p| p.shown }.to_list)
+
+test "a total in one currency":
+  xs = [Money(cents: 250, currency: "EUR"), Money(cents: 1999, currency: "EUR")]
+  assert total(xs, "EUR")!.shown == "22.49 EUR"
+  assert total([], "EUR")!.shown == "0.00 EUR"
+
+test "a total across currencies is refused":
+  xs = [Money(cents: 250, currency: "EUR"), Money(cents: 100, currency: "USD")]
+  assert total(xs, "EUR").error.map { |e| e.message } == Some("cannot add USD to EUR")
+
+test "a bill shared three ways":
+  assert shares("100.00 eur", [1, 1, 1])! == ["33.34 EUR", "33.33 EUR", "33.33 EUR"]
+  assert shares("100 EUR", []).error?

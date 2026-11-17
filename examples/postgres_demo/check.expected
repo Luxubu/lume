@@ -2,8 +2,9 @@
 test a value is made from a Lume value ... ok
 test a row is read by column name, NULL apart ... ok
 test a password is not shown ... ok
+test a whole numeric is an Int ... ok
 
-3 tests: 3 passed, 0 failed
+4 tests: 4 passed, 0 failed
 exit: 0
 == against the server
 added Ada: 1
@@ -20,9 +21,9 @@ a typo: `SELEC name FROM lume_demo.people`: syntax error at or near "SELEC"
 no such table: `SELECT * FROM lume_demo.nobody`: relation "lume_demo.nobody" does not exist
 one parameter short: `SELECT name FROM lume_demo.people WHERE age > $1 AND scor...`: it has 2 parameters, and 1 was given
 text for a number: `SELECT name FROM lume_demo.people WHERE age > $1`: $1: text cannot go to a parameter of type `int4`
-too big for smallint: `UPDATE lume_demo.people SET small = $1`: $1: 70000 is too big for a parameter of type `int2`
+too big for smallint: `UPDATE lume_demo.people SET small = $1`: $1: 70000 does not fit a parameter of type `int2`
 NULL for NOT NULL: `INSERT INTO lume_demo.people (name) VALUES ($1)`: null value in column "name" of relation "people" violates not-null constraint
-a time of day: `SELECT now()::time AS t`: column `t` is a `time`, which this package does not read yet: write `t::text` in the query
+a time of day: `SELECT now()::time AS t`: column `t` is of type `time`, which this package does not read yet: write `t::text` in the query
 Bo's age: Error("column `age` is NULL")
 a column not there: Error("no column `nmae`: the row has `name`, `age`")
 query_one: `SELECT name FROM lume_demo.people` gave 3 rows, not one

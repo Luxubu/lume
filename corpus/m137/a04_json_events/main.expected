@@ -1,0 +1,18 @@
+added signup: 1
+added click: 1
+added note: 1
+1 signup: jsonb {"plan":"pro","user":"ada","seats":3}, json {"user":"ada","plan":"pro","seats":3}
+2 click: jsonb {"tags":["a","b"],"user":"bo"}, json {"user":"bo","tags":["a","b"]}
+3 note: jsonb none, json none
+on pro: ada, 3 seats
+bo's events: ["click"]
+second tag: b
+user: "bo"
+merged: 1
+signup now: {"plan":"pro","user":"ada","seats":5,"trial":false}
+note's payload: Error("column `payload` is NULL")
+kind as JSON: Error("column `kind` is text, not JSON")
+kinds: ["signup","click","note"]
+kinds among ["click", "note", "nothing"]: 2
+JSON for text: `INSERT INTO r137_a04.events (kind) VALUES ($1)`: $1: JSON cannot go to a parameter of type `text`
+exit: 0

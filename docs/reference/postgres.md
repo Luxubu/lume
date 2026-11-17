@@ -27,7 +27,8 @@ def main -> () or Error:
 ```
 
 **`postgres.connect(url)` gives a `Db`**, or an `Error` that names the URL
-with its password shown as `***`. The URL is
+with its password shown as `***`: the `user:password@` of a URL, a
+`password=` in its query, or the `password=` of the `key=value` form. The URL is
 `postgresql://user:password@host:port/dbname`, or the `key=value` form
 `host=localhost user=app dbname=app`. **`postgres.pool(url, size)`** gives
 a `Db` of `size` connections: as many statements run at once, for a
@@ -60,7 +61,7 @@ and is never written into the SQL by hand.
 | parameter | is | for a parameter of type |
 |---|---|---|
 | `"Ada".sql` | `Text` | `text`, `varchar`, `char`, `name` |
-| `36.sql` | `Int` | `smallint`, `int`, `bigint` — an `Error` if it does not fit — or `real`, `double precision` |
+| `36.sql` | `Int` | `smallint`, `int`, `bigint` — an `Error` if it does not fit, ``$1: 70000 does not fit a parameter of type `int2` `` — or `real`, `double precision` |
 | `9.5.sql` | `Float` | `real`, `double precision` |
 | `true.sql` | `Bool` | `boolean` |
 | `"7f1c…".sql` | `Text` | `uuid` too: its text, with or without dashes |
@@ -89,7 +90,7 @@ an `Error`, for a column that is never `NULL`:
 | `json(name)`, `opt_json(name)` | `json.Json`, from `json` or `jsonb` |
 | `time(name)`, `opt_time(name)` | seconds since 1970, in UTC, from `timestamp`, `timestamptz` or `date` — `Time.format` shows them |
 | `str(name)` on a `uuid` | its text, `7f1c0e2a-58b4-…` |
-| `str(name)`, `float(name)` on a `numeric` | its exact digits, `"1234.50"`, or the nearest `Float`; `int` if it is whole |
+| `str(name)`, `float(name)` on a `numeric` | its exact digits, `"1234.50"`, or the nearest `Float`; `int` if it is whole, `"5.00"` among them |
 | `get(name)` | the `Value` as it came |
 | `columns`, `values` | the columns' names, and their values, in order |
 
@@ -99,8 +100,8 @@ NULL``.
 
 **Other column types** — `time`, `interval`, arrays and the rest — are not
 read yet: the query says so, and how to read one as text meanwhile:
-``column `t` is a `time`, which this package does not read yet: write
-`t::text` in the query``. A time is kept to the second: a `timestamp`'s
+``column `t` is of type `time`, which this package does not read yet:
+write `t::text` in the query``. A time is kept to the second: a `timestamp`'s
 fractions of a second are dropped.
 
 ## When it fails
@@ -129,6 +130,22 @@ moved: Int or Error = db.transaction do |tx|
   tx.execute("UPDATE accounts SET balance = balance + $1 WHERE id = $2", [10.sql, 2.sql])
 ```
 
+Or the work is a function of its own, given `tx`, where `return Error(...)`
+ends it: `db.transaction { |tx| transfer(tx, 1, 2, 10) }`.
+
+**A statement that fails undoes the whole transaction**, as PostgreSQL has
+it, even if the block goes on past its `Error`: the server will keep
+nothing more of it. So the block's value is not given back; the
+transaction is undone, and gives
+`` `COMMIT`: a statement in it failed, so all of it was undone ``.
+
+**Inside a transaction, use `tx`.** `transaction` and `copy` on `tx` are
+parts of it, each kept or undone on its own — an `Error` in one undoes only
+what it did — and kept for good only when the outer transaction is. The
+`Db` the transaction came from is for other work: on `connect`'s one
+connection, which the transaction holds, a statement on it waits until
+the transaction ends, and so, from inside the block, for ever.
+
 ## Many rows at once
 
 **`db.copy(target, rows)` loads rows with PostgreSQL's `COPY`**, many times
@@ -143,6 +160,11 @@ n = db.copy("people (name, age)", people.map { |p| [p.name.sql, p.age.sql] })?
 All of the rows go in, or none of them: a load of more than a few thousand
 goes in parts of 5,000, all in one transaction, so a generator of millions
 is never held whole.
+
+The values go as `COPY`'s text, and the server reads each by its column's
+type, so `copy` takes what PostgreSQL's own text does: `"12".sql` goes into
+an `int` column, and a uuid in braces is a uuid, where as a parameter each
+is an `Error`.
 
 ## Many tasks
 

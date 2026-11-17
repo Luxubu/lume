@@ -1,0 +1,139 @@
+# a06 — a small JSON service over HTTP backed by PostgreSQL, as
+# examples/mdm/ is: `postgres.pool(url, 2)`, a task per request from
+# `server.incoming`, and its own client in a task making one request at a
+# time, so what it prints never depends on timing. It adds books (one
+# without a year: NULL, shown as JSON's null), lists them, finds one,
+# deletes one, and turns a body that is not JSON, a missing field and an
+# error from the database into a 400, a 400 and a 500.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# POST Dune -> 201 {"id":1,"title":"Dune","year":1965}
+# POST a draft with no year -> 201 {"id":2,"title":"Untitled draft","year":null}
+# POST a form -> 400 {"error":"the body is not JSON: expected `true` at position 1"}
+# POST no title -> 400 {"error":"`title` is missing"}
+# POST a year too big for int -> 500 {"error":"`INSERT INTO r137_a06.books (title, year) VALUES ($1, $2) ...`: $2: 99999999999 is too big for a parameter of type `int4`"}
+# GET /books -> 200 [{"id":1,"title":"Dune","year":1965},{"id":2,"title":"Untitled draft","year":null}]
+# GET /books/1 -> 200 {"id":1,"title":"Dune","year":1965}
+# GET /books/9 -> 404 {"error":"no book 9"}
+# GET /books/abc -> 404 {"error":"not found"}
+# DELETE /books/2 -> 200 deleted 1
+# DELETE /books/2 again -> 404 {"error":"no book 2"}
+# GET /books at the end -> 200 [{"id":1,"title":"Dune","year":1965}]
+
+import http
+import json
+import json.Json
+import postgres
+import postgres.Db
+import postgres.Row
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r137_a06 CASCADE;
+  CREATE SCHEMA r137_a06;
+  CREATE TABLE r137_a06.books (
+    id    serial PRIMARY KEY,
+    title text NOT NULL,
+    year  int
+  );
+  """
+
+def problem(status: Int, why: Str) -> http.Reply =
+  http.reply_json(status, json.obj([("error", why.to_json)]))
+
+def book_json(r: Row) -> Json or Error:
+  year = r.opt_int("year")?.map { |y| y.to_json }.or(Json.Null)
+  Ok(json.obj([("id", r.int("id")?.to_json), ("title", r.str("title")?.to_json), ("year", year)]))
+
+def add_book(db: Db, title: Str, doc: Json) -> Json or Error:
+  year = doc.opt_int("year")?
+  row = db.query_one("INSERT INTO r137_a06.books (title, year) VALUES ($1, $2) RETURNING id, title, year", [title.sql, postgres.maybe(year.map { |y| y.sql })])?
+  book_json(row)
+
+def all_books(db: Db) -> Json or Error:
+  var out: [Json] = []
+  for r in db.query("SELECT id, title, year FROM r137_a06.books ORDER BY id", [])?:
+    out.push(book_json(r)?)
+  Ok(out.to_json)
+
+def find(db: Db, id: Int) -> Json? or Error:
+  match db.query_opt("SELECT id, title, year FROM r137_a06.books WHERE id = $1", [id.sql])?:
+    Some(r) -> Ok(Some(book_json(r)?))
+    None -> Ok(None)
+
+def answer(db: Db, req: http.Incoming) -> http.Reply:
+  match (req.method, req.path.split("/").reject(_.empty?).to_list):
+    ("POST", ["books"]) ->
+      match req.json:
+        Error(e) -> problem(400, e.message)
+        Ok(doc) ->
+          match doc.need_str("title"):
+            Error(e) -> problem(400, e.message)
+            Ok(title) ->
+              match add_book(db, title, doc):
+                Ok(j) -> http.reply_json(201, j)
+                Error(e) -> problem(500, e.message)
+    ("GET", ["books"]) ->
+      match all_books(db):
+        Ok(j) -> http.reply_json(200, j)
+        Error(e) -> problem(500, e.message)
+    ("GET", ["books", id]) ->
+      match id.to_int:
+        Error(_) -> problem(404, "not found")
+        Ok(n) ->
+          match find(db, n):
+            Ok(Some(j)) -> http.reply_json(200, j)
+            Ok(None) -> problem(404, "no book #{n}")
+            Error(e) -> problem(500, e.message)
+    ("DELETE", ["books", id]) ->
+      match id.to_int:
+        Error(_) -> problem(404, "not found")
+        Ok(n) ->
+          match db.execute("DELETE FROM r137_a06.books WHERE id = $1", [n.sql]):
+            Ok(k) -> if k == 0: problem(404, "no book #{n}") else: http.reply(200, "deleted #{k}")
+            Error(e) -> problem(500, e.message)
+    _ -> problem(404, "not found")
+
+async def serve(server: http.Server, db: Db) -> () or Error:
+  var answering: [Task[() or Error]] = []
+  for req in server.incoming:
+    answering.push(spawn: req.respond(answer(db, req)))
+  for t in answering:
+    await t?
+  ()
+
+def line(what: Str, r: http.Response or Error) -> Str:
+  match r:
+    Ok(resp) -> "#{what} -> #{resp.status} #{resp.body}"
+    Error(e) -> "#{what} -> #{e.message}"
+
+def client(base: Str, server: http.Server) -> [Str]:
+  books = "#{base}/books"
+  var seen: [Str] = []
+  seen.push(line("POST Dune", http.post_json(books, json.obj([("title", "Dune".to_json), ("year", 1965.to_json)]))))
+  seen.push(line("POST a draft with no year", http.post_json(books, json.obj([("title", "Untitled draft".to_json)]))))
+  seen.push(line("POST a form", http.post(books, "title=Dune", "application/x-www-form-urlencoded")))
+  seen.push(line("POST no title", http.post_json(books, json.obj([("year", 2001.to_json)]))))
+  seen.push(line("POST a year too big for int", http.post_json(books, json.obj([("title", "Far future".to_json), ("year", 99999999999.to_json)]))))
+  seen.push(line("GET /books", http.get(books)))
+  seen.push(line("GET /books/1", http.get("#{books}/1")))
+  seen.push(line("GET /books/9", http.get("#{books}/9")))
+  seen.push(line("GET /books/abc", http.get("#{books}/abc")))
+  seen.push(line("DELETE /books/2", http.delete("#{books}/2")))
+  seen.push(line("DELETE /books/2 again", http.delete("#{books}/2")))
+  seen.push(line("GET /books at the end", http.get(books)))
+  server.close
+  seen
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.pool(url, 2)?
+  db.batch(SCHEMA)?
+  server = http.listen("127.0.0.1:0")?
+  c = spawn: client("http://#{server.address}", server)
+  await serve(server, db)?
+  for l in await c:
+    puts l
+  db.close
+  ()

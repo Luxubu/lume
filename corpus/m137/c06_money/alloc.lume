@@ -1,0 +1,39 @@
+# alloc.lume — an amount shared out by weights, in whole cents that add up
+# to it exactly: each part rounded down first, then the cents left over go
+# one each to the parts that lost the most by rounding, the earlier part
+# first on a tie.
+
+import amount.Money
+
+pub def allocate(total: Money, weights: [Int]) -> [Money] or Error:
+  return Error("nothing to share among") if weights.empty?
+  return Error("a weight below zero") if weights.any? { |w| w < 0 }
+  return Error("a share of less than nothing") if total.cents < 0
+  whole = weights.sum
+  return Error("the weights add up to nothing") if whole == 0
+  var parts = weights.map { |w| total.cents * w / whole }.to_list
+  left = total.cents - parts.sum
+  # positions by what rounding down lost, the most first
+  order = weights.enumerate.sort_by { |i, w| (0 - total.cents * w % whole, i) }.map { |i, _| i }.to_list
+  for k in 0...left:
+    j = order.at(k)
+    parts[j] = parts.at(j) + 1
+  Ok(parts.map { |c| Money(cents: c, currency: total.currency) }.to_list)
+
+def cents(ms: [Money]) -> [Int] = ms.map { |m| m.cents }.to_list
+
+test "three ways":
+  assert cents(allocate(Money(cents: 10000, currency: "EUR"), [1, 1, 1])!) == [3334, 3333, 3333]
+
+test "the larger remainder gets the cent":
+  assert cents(allocate(Money(cents: 1000, currency: "EUR"), [1, 2])!) == [333, 667]
+
+test "the parts add up":
+  parts = allocate(Money(cents: 101, currency: "USD"), [5, 3, 2, 0])!
+  assert cents(parts) == [51, 30, 20, 0]
+  assert cents(parts).sum == 101
+  assert parts.all? { |p| p.currency == "USD" }
+
+test "nothing to share among":
+  assert allocate(Money(cents: 5, currency: "USD"), []).error.map { |e| e.message } == Some("nothing to share among")
+  assert allocate(Money(cents: 5, currency: "USD"), [0, 0]).error?

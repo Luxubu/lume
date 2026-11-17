@@ -1,0 +1,11 @@
+kept: Ok(1)
+gave up: Error("changed my mind")
+failed inside: `INSERT INTO r137_b06.t VALUES ($1)`: duplicate key value violates unique constraint "t_pkey"
+inside, the duplicate worked: false; the next: `INSERT INTO r137_b06.t VALUES ($1)`: current transaction is aborted, commands ignored until end of transaction block
+swallowed: Error("`COMMIT`: a statement in it failed, so all of it was undone")
+ids: [1, 2]
+inside and outside: Ok((3, 2))
+ids: [1, 2, 8]
+the tx after its block: `SELECT 1`: this Db is closed
+the db after it all: [1, 2, 8]
+exit: 0

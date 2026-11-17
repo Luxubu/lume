@@ -1,0 +1,38 @@
+# sales.lume — one sale, read from a row of the sheet and checked, and as
+# the values `copy` loads.
+
+import postgres
+
+pub struct Sale:
+  day: Int
+  region: Str
+  product: Str
+  qty: Int
+  # the price of one, exactly, as its digits: "12.50"
+  price: Str
+  customer: Str
+
+  def values -> [postgres.Value] = [
+    postgres.time(day), region.sql, product.sql, qty.sql, postgres.decimal(price), customer.sql,
+  ]
+
+def field(header: [Str], fs: [Str], name: Str) -> Str or Error:
+  i = header.index_of(name).or_error("no column `#{name}`")?
+  fs[i].or_error("no #{name}")
+
+def price_of(text: Str) -> Str or Error:
+  match text.split("."):
+    [whole, cents] if whole.digit? and cents.len == 2 and cents.digit? -> text
+    _ -> Error("`#{text}` is not a price")
+
+# A row as a sale, or what is wrong with it.
+pub def from_row(header: [Str], fs: [Str]) -> Sale or Error:
+  return Error("#{fs.len} fields, not #{header.len}") if fs.len != header.len
+  Sale(
+    day: Time.parse(field(header, fs, "day")?, "%Y-%m-%d")?,
+    region: field(header, fs, "region")?,
+    product: field(header, fs, "product")?,
+    qty: field(header, fs, "qty")?.to_int?,
+    price: price_of(field(header, fs, "price")?)?,
+    customer: field(header, fs, "customer")?,
+  )

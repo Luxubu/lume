@@ -1,0 +1,67 @@
+# a03 — a bulk load with `db.copy`: 7,000 readings from a generator (so in
+# two parts, of 5,000 and 2,000), every tenth one NULL; a short list with a
+# tab, a line break and a backslash in its text, read back whole; and a load
+# that breaks a primary key, of which nothing goes in.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# loaded 7000 readings
+# rows 7000, with a value 6300, adding up to 44100000
+# sensor 0: 2333
+# sensor 1: 2334
+# sensor 2: 2333
+# reading 10: None
+# reading 11: Some(22)
+# loaded 2 odd ones
+# odd text came back whole: true
+# odd value: None
+# a bad load: `r137_a03.readings (id, sensor, value)`: duplicate key value violates unique constraint "readings_pkey"
+# after the bad load: 7002 rows, 7003 is there: false
+
+import postgres
+import postgres.Value
+
+def readings(n: Int) -> Iterator[[Value]]:
+  for i in 1..n:
+    value = if i % 10 == 0: postgres.maybe(None) else: (i * 2).sql
+    yield [i.sql, "sensor #{i % 3}".sql, value]
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_a03 CASCADE;
+    CREATE SCHEMA r137_a03;
+    CREATE TABLE r137_a03.readings (
+      id     int PRIMARY KEY,
+      sensor text NOT NULL,
+      value  int
+    );
+    """)?
+  target = "r137_a03.readings (id, sensor, value)"
+  n = db.copy(target, readings(7000))?
+  puts "loaded #{n} readings"
+
+  stats = db.query_one("SELECT count(*)::int AS n, count(value)::int AS v, sum(value)::bigint AS s FROM r137_a03.readings", [])?
+  puts "rows #{stats.int("n")?}, with a value #{stats.int("v")?}, adding up to #{stats.int("s")?}"
+  for r in db.query("SELECT sensor, count(*) AS n FROM r137_a03.readings GROUP BY sensor ORDER BY sensor", [])?:
+    puts "#{r.str("sensor")?}: #{r.int("n")?}"
+  for id in [10, 11]:
+    r = db.query_one("SELECT value FROM r137_a03.readings WHERE id = $1", [id.sql])?
+    puts "reading #{id}: #{r.opt_int("value")?}"
+
+  odd = "tab\there\nline two \\ and a backslash"
+  m = db.copy(target, [[9001.sql, odd.sql, postgres.maybe(None)], [9002.sql, "plain".sql, 1.sql]])?
+  puts "loaded #{m} odd ones"
+  back = db.query_one("SELECT sensor, value FROM r137_a03.readings WHERE id = $1", [9001.sql])?
+  puts "odd text came back whole: #{back.str("sensor")? == odd}"
+  puts "odd value: #{back.opt_int("value")?}"
+
+  match db.copy(target, [[7003.sql, "late".sql, 1.sql], [5.sql, "again".sql, 1.sql]]):
+    Ok(k) -> puts "a bad load went in: #{k}?"
+    Error(e) -> puts "a bad load: #{e.message}"
+  after = db.query_one("SELECT count(*)::int AS n, bool_or(id = 7003) AS late FROM r137_a03.readings", [])?
+  puts "after the bad load: #{after.int("n")?} rows, 7003 is there: #{after.bool("late")?}"
+  db.close
+  ()

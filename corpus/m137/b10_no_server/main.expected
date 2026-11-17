@@ -1,0 +1,8 @@
+a password: named as postgresql://lume:***@127.0.0.1:9/lume: true; `secret` in it: false
+no password: named as postgresql://lume@127.0.0.1:9/lume: true; `secret` in it: false
+no user: named as postgresql://:***@127.0.0.1:9/lume: true; `secret` in it: false
+a pool of four: named as postgresql://lume:***@127.0.0.1:9/lume: true; `secret` in it: false
+key=value: named as host=127.0.0.1 port=9 user=lume password=secret dbname=lume: false; `secret` in it: false
+?password=: named as postgresql://lume@127.0.0.1:9/lume?password=secret: false; `secret` in it: false
+error: a pool needs at least one connection, not 0
+exit: 1

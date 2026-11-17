@@ -1,0 +1,6 @@
+[package]
+name = "a07_maybe_wants_a_value"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

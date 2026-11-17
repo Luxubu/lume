@@ -1,0 +1,56 @@
+# amount.lume — an amount of money in one currency, as whole cents.
+
+pub struct Money:
+  cents: Int
+  currency: Str
+
+  def plus(other: Money) -> Money or Error:
+    return Error("cannot add #{other.currency} to #{currency}") if other.currency != currency
+    Money(cents: cents + other.cents, currency: currency)
+
+  def times(n: Int) -> Money = Money(cents: cents * n, currency: currency)
+
+  # "12.50 EUR", "-0.05 USD"
+  def shown -> Str = "#{digits(cents)} #{currency}"
+
+# Cents as an amount with two places: 1250 is "12.50", -5 is "-0.05".
+pub def digits(cents: Int) -> Str:
+  sign = if cents < 0: "-" else: ""
+  a = cents.abs
+  frac = a % 100
+  zero = if frac < 10: "0" else: ""
+  "#{sign}#{a / 100}.#{zero}#{frac}"
+
+# "12", "12.50" or "-0.05" as cents.
+pub def cents_of(text: Str) -> Int or Error:
+  negative = text.starts_with?("-")
+  unsigned = if negative: text.slice(1, text.len) else: text
+  whole = match unsigned.split("."):
+    [w] if w.digit? -> w.to_int? * 100
+    [w, c] if w.digit? and c.digit? and c.len == 2 -> w.to_int? * 100 + c.to_int?
+    _ -> return Error("`#{text}` is not an amount")
+  if negative: 0 - whole else: whole
+
+# "12.50 eur" as 1250 EUR: an amount, a space, and a currency of three letters.
+pub def parse(text: Str) -> Money or Error:
+  match text.trim.split:
+    [figure, code] if code.len == 3 and code.alpha? -> Money(cents: cents_of(figure)?, currency: code.upcase)
+    _ -> Error("`#{text}` is not an amount and a currency")
+
+test "digits":
+  assert digits(1250) == "12.50"
+  assert digits(7) == "0.07"
+  assert digits(0 - 5) == "-0.05"
+  assert digits(0) == "0.00"
+
+test "parse":
+  assert parse("12.50 eur")! == Money(cents: 1250, currency: "EUR")
+  assert parse(" -0.05 USD ")!.cents == 0 - 5
+  assert parse("12 GBP")!.shown == "12.00 GBP"
+  assert parse("12.5 EUR").error?
+  assert parse("12.50").error.map { |e| e.message } == Some("`12.50` is not an amount and a currency")
+
+test "plus keeps to one currency":
+  a = Money(cents: 250, currency: "EUR")
+  assert a.plus(a.times(3))!.shown == "10.00 EUR"
+  assert a.plus(Money(cents: 1, currency: "USD")).error.map { |e| e.message } == Some("cannot add USD to EUR")

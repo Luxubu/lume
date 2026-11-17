@@ -1,0 +1,15 @@
+copied 7 texts
+lengths: [Some(8), Some(10), Some(10), Some(2), Some(7), Some(0), None]
+all came back as they went: true
+from a generator: 7, squares adding up to 140
+from an empty list: 0
+text for an int: 1
+a bad row in the middle: `r137_b08.nums (n, sq)`: invalid input syntax for type integer: "lots"
+a short row: `r137_b08.nums (n, sq)`: missing data for column "sq"
+a bad row at 5,500: `r137_b08.nums (n, sq)`: invalid input syntax for type integer: "x"
+rows now: 8, adding up to 284
+6,000 good ones: 6000
+rows now: 6008
+a uuid in braces: 1, read back 7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90
+a time: at 1794562200, day 1794528000
+exit: 0

@@ -1,0 +1,15 @@
+start: Ada 100, Bo 50
+Ada pays Bo 30: 1
+now: Ada 70, Bo 80
+Ada pays Bo 100: `UPDATE r137_a02.accounts SET balance = balance - $1 WHERE...`: new row for relation "accounts" violates check constraint "accounts_balance_check"
+now: Ada 70, Bo 80
+Bo pays account 9: no account 9
+now: Ada 70, Bo 80
+Cy opens with 25, and all hold: 175
+now: Ada 70, Bo 80, Cy 25
+Di and a second Ada: `INSERT INTO r137_a02.accounts VALUES ($1, $2, $3)`: duplicate key value violates unique constraint "accounts_pkey"
+now: Ada 70, Bo 80, Cy 25
+read in a transaction: Ok("Ada 70, Bo 80, Cy 25")
+Cy closed: 1
+now: Ada 70, Bo 80
+exit: 0

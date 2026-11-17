@@ -1,0 +1,6 @@
+[package]
+name = "b01_param_kinds"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

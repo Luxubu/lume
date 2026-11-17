@@ -1,0 +1,8 @@
+[package]
+name = "a06_books_service"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }
+json = { path = "../../../packages/json" }
+http = { path = "../../../packages/http" }

@@ -1,0 +1,6 @@
+error: `shared` is a keyword and cannot be used as a field name
+  --> corpus/m137/c05_search/index.lume:29:3
+   |
+29 |   shared: Int
+   |   ^
+exit: 1

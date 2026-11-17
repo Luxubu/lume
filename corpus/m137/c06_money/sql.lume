@@ -1,0 +1,38 @@
+# sql.lume — Money to and from PostgreSQL: the amount as an exact
+# `numeric`, never a Float, and the currency as text. Tried here without a
+# server, on `Value`s and `Row`s made by hand.
+
+import postgres
+import postgres.Row
+import postgres.Value
+import amount
+import amount.Money
+
+# The two parameters for an amount and its currency: `[$1, $2]`.
+pub def params(m: Money) -> [Value] = [postgres.decimal(amount.digits(m.cents)), m.currency.sql]
+
+# A Money from a row: the amount from a `numeric` column, read as its
+# digits, and the currency from a text one.
+pub def from_row(r: Row, figure: Str, code: Str) -> Money or Error:
+  digits = r.str(figure)?
+  currency = r.str(code)?
+  Money(cents: amount.cents_of(digits)?, currency: currency)
+
+def message(r: Money or Error) -> Str? = r.error.map { |e| e.message }
+
+test "params":
+  assert params(Money(cents: 1250, currency: "EUR")) == [Value.Decimal("12.50"), Value.Text("EUR")]
+  assert params(Money(cents: 0 - 5, currency: "USD")).at(0) == postgres.decimal("-0.05")
+
+test "a row read back":
+  r = Row(columns: ["price", "cur"], values: [Value.Decimal("12.50"), Value.Text("EUR")])
+  assert from_row(r, "price", "cur")! == Money(cents: 1250, currency: "EUR")
+
+test "what a row can get wrong":
+  r = Row(columns: ["price", "cur"], values: [Value.Null, Value.Text("EUR")])
+  assert message(from_row(r, "price", "cur")) == Some("column `price` is NULL")
+  assert message(from_row(r, "cost", "cur")) == Some("no column `cost`: the row has `price`, `cur`")
+  f = Row(columns: ["price", "cur"], values: [Value.Float(12.5), Value.Text("EUR")])
+  assert message(from_row(f, "price", "cur")) == Some("column `price` is a number, not text")
+  odd = Row(columns: ["price", "cur"], values: [Value.Decimal("1.005"), Value.Text("EUR")])
+  assert message(from_row(odd, "price", "cur")) == Some("`1.005` is not an amount")

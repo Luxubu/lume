@@ -1,0 +1,15 @@
+# b12: a literal of two characters inside `Some`, against the `Char?` that
+# `s[i]` gives. Only a one-character literal is a `Char` where a `Char` is
+# wanted, so `Some("--")` stays a `Str?`, and `==` is refused as it was
+# before milestone 136 for every literal.
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: `==` cannot combine a `Char?` and a `Str?`
+#   --> corpus/m137/b12_char_longer_literal.lume:15:16
+#    |
+# 15 |   puts date[4] == Some("--")
+#    |                ^
+
+def main:
+  date = "1980-01-15"
+  puts date[4] == Some("--")

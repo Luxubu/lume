@@ -1,0 +1,29 @@
+# client.lume — the service's own client: its requests in turn, and what
+# each one got back, on one line.
+
+import http
+
+def seen(what: Str, r: http.Response) -> Str:
+  body = r.body.replace("\n", " | ")
+  "#{what} -> #{r.status} #{body}"
+
+def book(base: Str, room: Str, guest: Str, night: Str) -> http.Response or Error =
+  http.request("POST", "#{base}/bookings").with_form([("room", room), ("guest", guest), ("night", night)]).send
+
+def listing(base: Str, room: Str) -> http.Response or Error =
+  http.request("GET", "#{base}/bookings").with_query([("room", room)]).send
+
+pub def visit(base: Str) -> [Str] or Error:
+  var lines: [Str] = []
+  lines.push(seen("the rooms", http.get("#{base}/rooms")?))
+  lines.push(seen("Ada, the attic, 1 Dec", book(base, "attic", "Ada", "2026-12-01")?))
+  lines.push(seen("Bo, the attic, 2 Dec", book(base, "attic", "Bo", "2026-12-02")?))
+  lines.push(seen("O'Hara, the garden, 1 Dec", book(base, "garden", "O'Hara", "2026-12-01")?))
+  lines.push(seen("Cy, the attic, 1 Dec", book(base, "attic", "Cy", "2026-12-01")?))
+  lines.push(seen("Di, the cellar", book(base, "cellar", "Di", "2026-12-03")?))
+  lines.push(seen("Ed, a date with slashes", book(base, "attic", "Ed", "2026/12/05")?))
+  lines.push(seen("the attic's nights", listing(base, "attic")?))
+  lines.push(seen("cancel 2", http.delete("#{base}/bookings/2")?))
+  lines.push(seen("cancel 2 again", http.delete("#{base}/bookings/2")?))
+  lines.push(seen("the attic's nights", listing(base, "attic")?))
+  Ok(lines)

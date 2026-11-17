@@ -1,0 +1,6 @@
+[package]
+name = "b02_counts_and_rows"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

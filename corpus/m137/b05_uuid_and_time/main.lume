@@ -1,0 +1,81 @@
+# b05: uuid with and without dashes (and in capitals, and with dashes in
+# odd places, which the package drops before it counts), one short and one
+# in braces refused; a uuid read back is lower case with dashes, and is
+# text to `int`. Timestamps and dates as seconds since 1970: 0, a billion,
+# -1 and 86399 into timestamptz, timestamp and date; literals read back,
+# with fractions of a second dropped (down, before 1970 too); a type not
+# read yet, `interval`, and an array.
+# Needs LUME_PG_URL. Works only in schema r137_b05.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# with dashes: 1
+# without dashes, in capitals: 1
+# dashes anywhere: 1
+# one digit short: `INSERT INTO r137_b05.u VALUES ($1, $2)`: $1: `7f1c0e2a58b4-4b8e-9d55-0a3c2e6f1b9` is not a uuid
+# in braces: `INSERT INTO r137_b05.u VALUES ($1, $2)`: $1: `{7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b91}` is not a uuid
+# 1: 7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90
+# 2: 0b9e3f40-1111-4a2b-8c3d-5e6f7a8b9c0d
+# 3: 7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b92
+# found without dashes: 1
+# a uuid read as an int: Error("column `id` is text, not an integer")
+# -1: at -1, plain -1, day -86400
+# 0: at 0, plain 0, day 0
+# 86399: at 86399, plain 86399, day 0
+# 1000000000: at 1000000000, plain 1000000000, day 999993600
+# literals: 1794562200 1794562200 1794562200 1796083200
+# fractions: 1 -1
+# shown: 2026-11-13 09:30, 2026-12-01
+# an interval: `SELECT interval '1 day' AS i`: column `i` is a `interval`, which this package does not read yet: write `i::text` in the query
+# as text: 1 day
+# an array: `SELECT ARRAY[1, 2] AS xs`: column `xs` is a `_int4`, which this package does not read yet: write `xs::text` in the query
+
+import postgres
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b05 CASCADE;
+    CREATE SCHEMA r137_b05;
+    CREATE TABLE r137_b05.u (id uuid PRIMARY KEY, n int NOT NULL);
+    CREATE TABLE r137_b05.t (k int PRIMARY KEY, at timestamptz, plain timestamp, day date);
+    """)?
+  put = "INSERT INTO r137_b05.u VALUES ($1, $2)"
+  for what, id, n in [
+    ("with dashes", "7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90", 1),
+    ("without dashes, in capitals", "0B9E3F4011114A2B8C3D5E6F7A8B9C0D", 2),
+    ("dashes anywhere", "7-f-1-c0e2a58b44b8e9d550a3c2e6f1b92", 3),
+    ("one digit short", "7f1c0e2a58b4-4b8e-9d55-0a3c2e6f1b9", 4),
+    ("in braces", "{7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b91}", 5),
+  ]:
+    match db.execute(put, [id.sql, n.sql]):
+      Ok(c) -> puts "#{what}: #{c}"
+      Error(e) -> puts "#{what}: #{e.message}"
+  for r in db.query("SELECT id, n FROM r137_b05.u ORDER BY n", [])?:
+    puts "#{r.int("n")?}: #{r.str("id")?}"
+  found = db.query_one("SELECT n FROM r137_b05.u WHERE id = $1", ["7f1c0e2a58b44b8e9d550a3c2e6f1b90".sql])?
+  puts "found without dashes: #{found.int("n")?}"
+  first = db.query_one("SELECT id FROM r137_b05.u WHERE n = $1", [1.sql])?
+  puts "a uuid read as an int: #{first.int("id")}"
+
+  for s in [0, 1000000000, 0 - 1, 86399]:
+    _ = db.execute("INSERT INTO r137_b05.t VALUES ($1, $2, $3, $4)", [s.sql, postgres.time(s), postgres.time(s), postgres.time(s)])?
+  for r in db.query("SELECT k, at, plain, day FROM r137_b05.t ORDER BY at", [])?:
+    puts "#{r.int("k")?}: at #{r.time("at")?}, plain #{r.time("plain")?}, day #{r.time("day")?}"
+  lit = db.query_one("SELECT '2026-11-13 09:30:00+00'::timestamptz AS a, '2026-11-13 11:30:00+02'::timestamptz AS b, '2026-11-13 09:30:00'::timestamp AS c, '2026-12-01'::date AS d", [])?
+  puts "literals: #{lit.time("a")?} #{lit.time("b")?} #{lit.time("c")?} #{lit.time("d")?}"
+  frac = db.query_one("SELECT '1970-01-01 00:00:01.9'::timestamp AS up, '1969-12-31 23:59:59.5'::timestamp AS down", [])?
+  puts "fractions: #{frac.time("up")?} #{frac.time("down")?}"
+  when = Time.format(lit.time("a")?, "%Y-%m-%d %H:%M")
+  day = Time.format(lit.time("d")?, "%Y-%m-%d")
+  puts "shown: #{when}, #{day}"
+  match db.query("SELECT interval '1 day' AS i", []):
+    Ok(_) -> puts "an interval: read?"
+    Error(e) -> puts "an interval: #{e.message}"
+  i = db.query_one("SELECT (interval '1 day')::text AS i", [])?
+  puts "as text: #{i.str("i")?}"
+  match db.query("SELECT ARRAY[1, 2] AS xs", []):
+    Ok(_) -> puts "an array: read?"
+    Error(e) -> puts "an array: #{e.message}"
+  db.close
+  ()

@@ -1,0 +1,25 @@
+columns: ["id", "name", "age", "ok", "score", "code", "note"]
+values: [Int(n: 1), Text(s: "Ada"), Null, Bool(b: true), Float(f: 2.5), Text(s: "ab   "), Text(s: "hi")]
+int id: Ok(1)
+float id: Ok(1.0)
+str id: Error("column `id` is an integer, not text")
+int name: Error("column `name` is text, not an integer")
+int age: Error("column `age` is NULL")
+opt_int age: Ok(None)
+str age: Error("column `age` is NULL")
+get age: Ok(Null)
+float ok: Error("column `ok` is a boolean, not a number")
+bool id: Error("column `id` is an integer, not a boolean")
+time name: Error("column `name` is text, not a time")
+json name: Error("column `name` is text, not JSON")
+float score: Ok(2.5)
+str code: [ab   ]
+str note: [hi]
+nmae: Error("no column `nmae`: the row has `id`, `name`, `age`, `ok`, `score`, `code`, `note`")
+Name, by case: Error("no column `Name`: the row has `id`, `name`, `age`, `ok`, `score`, `code`, `note`")
+json doc: {"a":1}
+str doc: Error("column `doc` is JSON, not text")
+a column the server named: Error("no column `sum`: the row has `?column?`")
+count: Ok(1)
+two of one name: ["a", "a"], the first: Ok(1)
+exit: 0

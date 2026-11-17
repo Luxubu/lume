@@ -1,0 +1,94 @@
+# b08: db.copy. Text with a tab, a line break, a backslash, a carriage
+# return, the two characters `\N`, and nothing, beside a NULL: each comes
+# back as it went. A generator of rows; an empty list; text into an int
+# column, which COPY takes though a parameter would not; a bad row in the
+# middle, a short row, and a bad row in the second part of 5,000, each
+# leaving nothing behind; a uuid in braces, which a parameter refuses; and
+# a time into a timestamptz and a date.
+# Needs LUME_PG_URL. Works only in schema r137_b08.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# copied 7 texts
+# lengths: [Some(8), Some(10), Some(10), Some(2), Some(7), Some(0), None]
+# all came back as they went: true
+# from a generator: 7, squares adding up to 140
+# from an empty list: 0
+# text for an int: 1
+# a bad row in the middle: `r137_b08.nums (n, sq)`: invalid input syntax for type integer: "lots"
+# a short row: `r137_b08.nums (n, sq)`: missing data for column "sq"
+# a bad row at 5,500: `r137_b08.nums (n, sq)`: invalid input syntax for type integer: "x"
+# rows now: 8, adding up to 284
+# 6,000 good ones: 6000
+# rows now: 6008
+# a uuid in braces: 1, read back 7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90
+# a time: at 1794562200, day 1794528000
+
+import postgres
+import postgres.Db
+import postgres.Value
+
+def squares(n: Int) -> Iterator[[Value]]:
+  for i in 1..n:
+    yield [i.sql, (i * i).sql]
+
+def many(n: Int, bad: Int) -> Iterator[[Value]]:
+  for i in 1..n:
+    yield [i.sql, if i == bad: "x".sql else: i.sql]
+
+def tried(what: Str, r: Int or Error):
+  match r:
+    Ok(n) -> puts "#{what}: #{n}"
+    Error(e) -> puts "#{what}: #{e.message.split(", line").first.or("")}"
+
+def nums(db: Db) -> (Int, Int) or Error:
+  r = db.query_one("SELECT count(*)::int AS c, coalesce(sum(sq), 0)::int AS s FROM r137_b08.nums", [])?
+  Ok((r.int("c")?, r.int("s")?))
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b08 CASCADE;
+    CREATE SCHEMA r137_b08;
+    CREATE TABLE r137_b08.texts (id serial PRIMARY KEY, s text);
+    CREATE TABLE r137_b08.nums (n int NOT NULL, sq int NOT NULL);
+    CREATE TABLE r137_b08.ids (id uuid);
+    CREATE TABLE r137_b08.moments (at timestamptz, day date);
+    """)?
+
+  originals: [Str?] = [Some("tab\there"), Some("line\nbreak"), Some("back\u{5c}slash"), Some("\u{5c}N"), Some("cr\u{d}here"), Some(""), None]
+  copied = db.copy("r137_b08.texts (s)", originals.map { |o| [postgres.maybe(o.map { |s| s.sql })] }.to_list)?
+  puts "copied #{copied} texts"
+  back = db.query("SELECT s FROM r137_b08.texts ORDER BY id", [])?
+  var lens: [Int?] = []
+  var same = true
+  for i, r in back.enumerate:
+    got = r.opt_str("s")?
+    lens.push(got.map { |s| s.len })
+    same = same and got == originals.at(i)
+  puts "lengths: #{lens}"
+  puts "all came back as they went: #{same and back.len == originals.len}"
+
+  n = db.copy("r137_b08.nums (n, sq)", squares(7))?
+  (_, s) = nums(db)?
+  puts "from a generator: #{n}, squares adding up to #{s}"
+  nothing: [[Value]] = []
+  tried("from an empty list", db.copy("r137_b08.nums (n, sq)", nothing))
+  tried("text for an int", db.copy("r137_b08.nums (n, sq)", [["12".sql, "144".sql]]))
+  tried("a bad row in the middle", db.copy("r137_b08.nums (n, sq)", [[20.sql, 400.sql], [21.sql, "lots".sql], [22.sql, 484.sql]]))
+  tried("a short row", db.copy("r137_b08.nums (n, sq)", [[30.sql]]))
+  tried("a bad row at 5,500", db.copy("r137_b08.nums (n, sq)", many(6000, 5500)))
+  (c1, s1) = nums(db)?
+  puts "rows now: #{c1}, adding up to #{s1}"
+  tried("6,000 good ones", db.copy("r137_b08.nums (n, sq)", many(6000, 0)))
+  (c2, _) = nums(db)?
+  puts "rows now: #{c2}"
+
+  u = db.copy("r137_b08.ids (id)", [["{7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90}".sql]])?
+  id = db.query_one("SELECT id FROM r137_b08.ids", [])?
+  puts "a uuid in braces: #{u}, read back #{id.str("id")?}"
+  _ = db.copy("r137_b08.moments (at, day)", [[postgres.time(1794562200), postgres.time(1794562200)]])?
+  m = db.query_one("SELECT at, day FROM r137_b08.moments", [])?
+  puts "a time: at #{m.time("at")?}, day #{m.time("day")?}"
+  db.close
+  ()

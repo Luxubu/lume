@@ -1,0 +1,6 @@
+[package]
+name = "b04_numeric"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

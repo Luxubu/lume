@@ -1,0 +1,104 @@
+# a01 — a small store of notes in PostgreSQL: insert with optional values
+# through `postgres.maybe`, read every row with the plain and the `opt_`
+# forms, update, delete, `query_one` and `query_opt`, a row's `columns` and
+# `values` printed, and what a read of the wrong kind, of NULL, or of a
+# column not there says.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# added milk: 1
+# added call Bo: 1
+# added taxes: 1
+# added Bo's "list"; DROP TABLE r137_a01.notes: 1
+# 1. milk | two litres | *** | done false
+# 2. call Bo | (no body) | ***** | done false
+# 3. taxes | before May | unrated | done false
+# 4. Bo's "list"; DROP TABLE r137_a01.notes | (no body) | unrated | done false
+# done now: 2
+# milk's body cleared: 1
+# columns: ["title", "body", "done"]
+# values: [Text(s: "milk"), Null, Bool(b: true)]
+# milk's body: None
+# milk's body, plainly: Error("column `body` is NULL")
+# milk's title as a number: Error("column `title` is text, not an integer")
+# a column not there: Error("no column `titel`: the row has `title`, `body`, `done`")
+# dance: None
+# taxes is note 3
+# done notes, at most one: `SELECT id FROM r137_a01.notes WHERE done = $1` gave 2 rows, not one or none
+# deleted: 2
+# left: 2
+# 3. taxes | before May | unrated | done false
+# 4. Bo's "list"; DROP TABLE r137_a01.notes | (no body) | unrated | done false
+
+import postgres
+import postgres.Db
+import postgres.Row
+
+def show(r: Row) -> Str or Error:
+  id = r.int("id")?
+  title = r.str("title")?
+  body = r.opt_str("body")?.or("(no body)")
+  stars = r.opt_int("stars")?.map { |n| "*".repeat(n) }.or("unrated")
+  done = r.bool("done")?
+  Ok("#{id}. #{title} | #{body} | #{stars} | done #{done}")
+
+def list_all(db: Db) -> () or Error:
+  for r in db.query("SELECT id, title, body, stars, done FROM r137_a01.notes ORDER BY id", [])?:
+    puts show(r)?
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_a01 CASCADE;
+    CREATE SCHEMA r137_a01;
+    CREATE TABLE r137_a01.notes (
+      id    serial PRIMARY KEY,
+      title text NOT NULL,
+      body  text,
+      stars int,
+      done  boolean NOT NULL DEFAULT false
+    );
+    """)?
+
+  add = "INSERT INTO r137_a01.notes (title, body, stars) VALUES ($1, $2, $3)"
+  notes: [(Str, Str?, Int?)] = [
+    ("milk", Some("two litres"), Some(3)),
+    ("call Bo", None, Some(5)),
+    ("taxes", Some("before May"), None),
+    ("Bo's \"list\"; DROP TABLE r137_a01.notes", None, None),
+  ]
+  for title, body, stars in notes:
+    n = db.execute(add, [title.sql, postgres.maybe(body.map { |b| b.sql }), postgres.maybe(stars.map { |s| s.sql })])?
+    puts "added #{title}: #{n}"
+  list_all(db)?
+
+  changed = db.execute("UPDATE r137_a01.notes SET done = true WHERE stars >= $1", [3.sql])?
+  puts "done now: #{changed}"
+  cleared = db.execute("UPDATE r137_a01.notes SET body = $1 WHERE title = $2", [postgres.maybe(None), "milk".sql])?
+  puts "milk's body cleared: #{cleared}"
+
+  milk = db.query_one("SELECT title, body, done FROM r137_a01.notes WHERE title = $1", ["milk".sql])?
+  puts "columns: #{milk.columns}"
+  puts "values: #{milk.values}"
+  puts "milk's body: #{milk.opt_str("body")?}"
+  puts "milk's body, plainly: #{milk.str("body")}"
+  puts "milk's title as a number: #{milk.int("title")}"
+  puts "a column not there: #{milk.str("titel")}"
+
+  puts "dance: #{db.query_opt("SELECT id FROM r137_a01.notes WHERE title = $1", ["dance".sql])?}"
+  match db.query_opt("SELECT id FROM r137_a01.notes WHERE title = $1", ["taxes".sql])?:
+    Some(r) -> puts "taxes is note #{r.int("id")?}"
+    None -> puts "no taxes"
+  match db.query_opt("SELECT id FROM r137_a01.notes WHERE done = $1", [true.sql]):
+    Ok(_) -> puts "done notes, at most one?"
+    Error(e) -> puts "done notes, at most one: #{e.message}"
+
+  gone = db.execute("DELETE FROM r137_a01.notes WHERE done", [])?
+  puts "deleted: #{gone}"
+  left = db.query_one("SELECT count(*) AS n FROM r137_a01.notes", [])?
+  puts "left: #{left.int("n")?}"
+  list_all(db)?
+  db.close
+  ()

@@ -1,0 +1,6 @@
+[package]
+name = "a08_read_without_question"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

@@ -1,0 +1,77 @@
+# c05_search — a small search over addresses, normalized as mdm normalizes
+# them (its `address` and abbreviation table, ported) and kept in
+# PostgreSQL a word a row, loaded with `copy`. A query is normalized the
+# same way; a word the index lacks is put right to the nearest one within
+# two changes, by mdm's Levenshtein, ported; then the places sharing the
+# most words come first, found with the JSON-array parameter postgres.md
+# offers in place of a list, `IN (SELECT jsonb_array_elements_text($1))`.
+# Four modules: normalize, fuzzy, index, and this.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# 5 places, 19 words, 16 of them different
+# "Elm St" looks for elm street
+#   1 Elm Street Bakery: 123 elm street apartment 4 (2 words)
+#   4 The Elm Court: 9 elm court apartment 2b (1 word)
+# "broadway" looks for broadway
+#   2 North Broadway Books: 100 north broadway (1 word)
+#   5 Broadway Hardware: 250 broadway avenue (1 word)
+# "Brodway Ave." looks for broadway avenue (brodway is broadway)
+#   5 Broadway Hardware: 250 broadway avenue (2 words)
+#   2 North Broadway Books: 100 north broadway (1 word)
+# "N. Broadway #4" looks for north broadway apartment 4
+#   1 Elm Street Bakery: 123 elm street apartment 4 (2 words)
+#   2 North Broadway Books: 100 north broadway (2 words)
+#   4 The Elm Court: 9 elm court apartment 2b (1 word)
+#   5 Broadway Hardware: 250 broadway avenue (1 word)
+# "riversyde pkwy" looks for riverside parkway (riversyde is riverside)
+#   3 Parkway Diner: 7 riverside parkway (2 words)
+# "pizza" looks for nothing the index has
+# "?!" looks for nothing at all
+
+import postgres
+import normalize
+import fuzzy
+import index
+
+PLACES = [
+  ("Elm Street Bakery", "123 Elm St, Apt 4"),
+  ("North Broadway Books", "100 N Broadway"),
+  ("Parkway Diner", "7 Riverside Pkwy"),
+  ("The Elm Court", "9 Elm Ct #2B"),
+  ("Broadway Hardware", "250 Broadway Ave"),
+]
+
+QUERIES = ["Elm St", "broadway", "Brodway Ave.", "N. Broadway #4", "riversyde pkwy", "pizza", "?!"]
+
+def plural(n: Int, what: Str) -> Str = if n == 1: "#{n} #{what}" else: "#{n} #{what}s"
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.connect(url)?
+  words = index.build(db, PLACES)?
+  vocabulary = index.vocabulary(db)?
+  puts "#{PLACES.len} places, #{words} words, #{vocabulary.len} of them different"
+
+  for q in QUERIES:
+    asked = normalize.words(q)
+    var wanted: [Str] = []
+    var fixes: [Str] = []
+    for w in asked:
+      match fuzzy.nearest(w, vocabulary, 2):
+        Some(v) ->
+          wanted.push(v)
+          fixes.push("#{w} is #{v}") if v != w
+        None -> ()
+    if asked.empty?:
+      puts "\"#{q}\" looks for nothing at all"
+    elif wanted.empty?:
+      puts "\"#{q}\" looks for nothing the index has"
+    else:
+      note = if fixes.empty?: "" else: " (#{fixes.join(", ")})"
+      puts "\"#{q}\" looks for #{wanted.join(" ")}#{note}"
+      for h in index.search(db, wanted)?:
+        puts "  #{h.id} #{h.name}: #{h.norm} (#{plural(h.shared, "word")})"
+  db.close
+  ()

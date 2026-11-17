@@ -1,0 +1,29 @@
+# a07 — a newcomer's NULL: an optional field handed straight to
+# `postgres.maybe`, as its name and postgres.md's table ("an optional value,
+# `None` as SQL's `NULL`") suggest. `maybe` takes a `Value?`, not a `Str?`,
+# so the `Str?` has to be `.map { |s| s.sql }` first (examples/mdm/FINDINGS.md
+# names this as the one shape to change). This is refused.
+#
+# Meant to FAIL.
+#
+# EXPECTED OUTPUT:
+# error: `postgres.maybe` takes `v: postgres.Value?`, but this is a `Str?`
+#   --> corpus/m137/a07_maybe_wants_a_value/main.lume:21:45
+#    |
+# 21 |   db.execute(sql, [name.sql, postgres.maybe(nickname)])
+#    |                                             ^
+
+import postgres
+import postgres.Db
+
+def add(db: Db, name: Str, nickname: Str?) -> Int or Error:
+  sql = "INSERT INTO r137_a07.people (name, nickname) VALUES ($1, $2)"
+  db.execute(sql, [name.sql, postgres.maybe(nickname)])
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("DROP SCHEMA IF EXISTS r137_a07 CASCADE; CREATE SCHEMA r137_a07; CREATE TABLE r137_a07.people (name text NOT NULL, nickname text)")?
+  puts add(db, "Ada", None)?
+  puts add(db, "Bo", Some("Bobby"))?
+  ()

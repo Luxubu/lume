@@ -66,7 +66,11 @@ So it is inside `Some`, against a `Char?` such as `s[i]` gives:
 date = "1980-01-15"
 puts date[4] == Some("-")    #=> true
 puts date[99] == Some("-")   #=> false
+puts Some("1") != date[0]    #=> false
 ```
+
+Only a literal, and of one character: `date[4] == Some("--")`, or a `Str?`
+held in a name, is two kinds that `==` does not combine.
 
 Going back is `.to_s`, but you rarely need it: a `Char` is accepted wherever a
 `Str` is wanted, including in `+` and in a typed binding.

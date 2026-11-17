@@ -1,0 +1,6 @@
+[package]
+name = "b05_uuid_and_time"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

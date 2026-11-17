@@ -1,0 +1,86 @@
+# b03: a row read the wrong way. Each read of another kind names the column
+# and both kinds; a column not there lists the ones that are; a NULL read
+# with the plain form says it is NULL, and the opt_ form gives None; float
+# takes an integer column; a char(5) keeps its padding; `columns` and
+# `values` as they came; a column the server named itself; two columns of
+# one name.
+# Needs LUME_PG_URL. Works only in schema r137_b03.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# columns: ["id", "name", "age", "ok", "score", "code", "note"]
+# values: [Int(n: 1), Text(s: "Ada"), Null, Bool(b: true), Float(f: 2.5), Text(s: "ab   "), Text(s: "hi")]
+# int id: Ok(1)
+# float id: Ok(1.0)
+# str id: Error("column `id` is an integer, not text")
+# int name: Error("column `name` is text, not an integer")
+# int age: Error("column `age` is NULL")
+# opt_int age: Ok(None)
+# str age: Error("column `age` is NULL")
+# get age: Ok(Null)
+# float ok: Error("column `ok` is a boolean, not a number")
+# bool id: Error("column `id` is an integer, not a boolean")
+# time name: Error("column `name` is text, not a time")
+# json name: Error("column `name` is text, not JSON")
+# float score: Ok(2.5)
+# str code: [ab   ]
+# str note: [hi]
+# nmae: Error("no column `nmae`: the row has `id`, `name`, `age`, `ok`, `score`, `code`, `note`")
+# Name, by case: Error("no column `Name`: the row has `id`, `name`, `age`, `ok`, `score`, `code`, `note`")
+# json doc: {"a":1}
+# str doc: Error("column `doc` is JSON, not text")
+# a column the server named: Error("no column `sum`: the row has `?column?`")
+# count: Ok(1)
+# two of one name: ["a", "a"], the first: Ok(1)
+
+import postgres
+import json
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b03 CASCADE;
+    CREATE SCHEMA r137_b03;
+    CREATE TABLE r137_b03.r (
+      id    int,
+      name  text,
+      age   int,
+      ok    boolean,
+      score real,
+      code  char(5),
+      note  varchar(10),
+      doc   jsonb
+    );
+    INSERT INTO r137_b03.r VALUES (1, 'Ada', NULL, true, 2.5, 'ab', 'hi', '{"a": 1}');
+    """)?
+  r = db.query_one("SELECT id, name, age, ok, score, code, note FROM r137_b03.r", [])?
+  puts "columns: #{r.columns}"
+  puts "values: #{r.values}"
+  puts "int id: #{r.int("id")}"
+  puts "float id: #{r.float("id")}"
+  puts "str id: #{r.str("id")}"
+  puts "int name: #{r.int("name")}"
+  puts "int age: #{r.int("age")}"
+  puts "opt_int age: #{r.opt_int("age")}"
+  puts "str age: #{r.str("age")}"
+  puts "get age: #{r.get("age")}"
+  puts "float ok: #{r.float("ok")}"
+  puts "bool id: #{r.bool("id")}"
+  puts "time name: #{r.time("name")}"
+  puts "json name: #{r.json("name").map { |j| json.show(j) }}"
+  puts "float score: #{r.float("score")}"
+  puts "str code: [#{r.str("code")?}]"
+  puts "str note: [#{r.str("note")?}]"
+  puts "nmae: #{r.str("nmae")}"
+  puts "Name, by case: #{r.str("Name")}"
+  d = db.query_one("SELECT doc FROM r137_b03.r", [])?
+  puts "json doc: #{json.show(d.json("doc")?)}"
+  puts "str doc: #{d.str("doc")}"
+  s = db.query_one("SELECT 1 + 1", [])?
+  puts "a column the server named: #{s.int("sum")}"
+  n = db.query_one("SELECT count(*) FROM r137_b03.r", [])?
+  puts "count: #{n.int("count")}"
+  two = db.query_one("SELECT 1 AS a, 2 AS a", [])?
+  puts "two of one name: #{two.columns}, the first: #{two.int("a")}"
+  db.close
+  ()

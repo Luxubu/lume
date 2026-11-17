@@ -1,0 +1,13 @@
+POST Dune -> 201 {"id":1,"title":"Dune","year":1965}
+POST a draft with no year -> 201 {"id":2,"title":"Untitled draft","year":null}
+POST a form -> 400 {"error":"the body is not JSON: expected `true` at position 1"}
+POST no title -> 400 {"error":"`title` is missing"}
+POST a year too big for int -> 500 {"error":"`INSERT INTO r137_a06.books (title, year) VALUES ($1, $2) ...`: $2: 99999999999 does not fit a parameter of type `int4`"}
+GET /books -> 200 [{"id":1,"title":"Dune","year":1965},{"id":2,"title":"Untitled draft","year":null}]
+GET /books/1 -> 200 {"id":1,"title":"Dune","year":1965}
+GET /books/9 -> 404 {"error":"no book 9"}
+GET /books/abc -> 404 {"error":"not found"}
+DELETE /books/2 -> 200 deleted 1
+DELETE /books/2 again -> 404 {"error":"no book 2"}
+GET /books at the end -> 200 [{"id":1,"title":"Dune","year":1965}]
+exit: 0

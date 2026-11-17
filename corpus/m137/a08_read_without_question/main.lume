@@ -1,0 +1,27 @@
+# a08 — a newcomer's read of a column: `r.int("age")` gives `Int or Error`
+# (postgres.md: "Each read gives the value or an `Error`"), and is used in
+# arithmetic as if it were the `Int`. This is refused, with the message
+# errors.md and examples/errors/result_method.lume show for any
+# `Int or Error`.
+#
+# Meant to FAIL.
+#
+# EXPECTED OUTPUT:
+# error: this value is an `Int or Error` — it may be an error, so it cannot be used with `+` directly
+#   --> corpus/m137/a08_read_without_question/main.lume:26:37
+#    |
+# 26 |     puts "#{r.str("name")?} turns #{age + 1} next year"
+#    |                                     ^
+#   help: unwrap it first: `?` to pass the error up, `match` on `Ok(x)`/`Error(e)`, or `.or(default)`
+
+import postgres
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("DROP SCHEMA IF EXISTS r137_a08 CASCADE; CREATE SCHEMA r137_a08; CREATE TABLE r137_a08.people (name text NOT NULL, age int NOT NULL)")?
+  _ = db.execute("INSERT INTO r137_a08.people VALUES ($1, $2), ($3, $4)", ["Ada".sql, 36.sql, "Bo".sql, 41.sql])?
+  for r in db.query("SELECT name, age FROM r137_a08.people ORDER BY name", [])?:
+    age = r.int("age")
+    puts "#{r.str("name")?} turns #{age + 1} next year"
+  ()

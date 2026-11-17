@@ -1,0 +1,7 @@
+error: this value is an `Int or Error` — it may be an error, so it cannot be used with `+` directly
+  --> corpus/m137/a08_read_without_question/main.lume:26:37
+   |
+26 |     puts "#{r.str("name")?} turns #{age + 1} next year"
+   |                                     ^
+  help: unwrap it first: `?` to pass the error up, `match` on `Ok(x)`/`Error(e)`, or `.or(default)`
+exit: 1

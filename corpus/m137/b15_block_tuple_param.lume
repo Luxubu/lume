@@ -1,0 +1,16 @@
+# b15: a block that takes a pair apart in parentheses, `{ |(k, v)| ... }`,
+# as a Rust closure does, over a list of pairs given to `map`. Refused, at
+# the `(`, with the help milestone 136 added: a block takes a tuple's parts
+# as names of their own.
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: expected a block parameter, found `(`
+#   --> corpus/m137/b15_block_tuple_param.lume:16:21
+#    |
+# 16 |   puts pairs.map { |(k, v)| "#{k}=#{v}" }.join(" ")
+#    |                     ^
+#   help: a block takes a tuple's parts as names of their own: `{ |k, v| ... }`
+
+def main:
+  pairs = [("ann", 3), ("bo", 1)]
+  puts pairs.map { |(k, v)| "#{k}=#{v}" }.join(" ")

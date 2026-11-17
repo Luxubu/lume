@@ -1,0 +1,19 @@
+a comma: `INSERT INTO r137_b04.m VALUES ($1, $2, $3)`: $2: `1,5` is not a number
+an exponent: `INSERT INTO r137_b04.m VALUES ($1, $2, $3)`: $2: `1e3` is not a number
+nothing: `INSERT INTO r137_b04.m VALUES ($1, $2, $3)`: $2: `` is not a number
+too big for numeric(10, 2): `INSERT INTO r137_b04.m VALUES ($1, $2, $3)`: numeric field overflow
+1 price: str 1234.50, float 1234.5, int Error("column `price` is 1234.50, not a whole number")
+1 plain: str 5, float 5.0, int Ok(5)
+2 price: str 7.00, float 7.0, int Ok(7)
+2 plain: str -0.5, float -0.5, int Error("column `plain` is -0.5, not a whole number")
+3 price: str 3.14, float 3.14, int Error("column `price` is 3.14, not a whole number")
+3 plain: str 12345678901234567890, int Error("column `plain` is 12345678901234567890, not a whole number")
+4 price: str 0.10, float 0.1, int Error("column `price` is 0.10, not a whole number")
+4 plain: str 0.5, float 0.5, int Error("column `plain` is 0.5, not a whole number")
+5 price: str 5.00, float 5.0, int Ok(5)
+5 plain: str 10000, float 10000.0, int Ok(10000)
+6 price: str 0.00, float 0.0, int Ok(0)
+6 plain: str 0, float 0.0, int Ok(0)
+a decimal for an int: `SELECT price FROM r137_b04.m WHERE id = $1`: $1: a numeric cannot go to a parameter of type `int4`
+rows: 6
+exit: 0

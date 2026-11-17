@@ -1,0 +1,58 @@
+# b07: using a Db after close. Each call says the Db is closed, named by
+# its statement; a transaction and a copy are named by the `BEGIN` they
+# start with. A copy of the Db, made before, is closed with it. Closing
+# twice is nothing; a new connection works.
+# Needs LUME_PG_URL. Works only in schema r137_b07.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# before: 1
+# execute: `INSERT INTO r137_b07.t VALUES ($1)`: this Db is closed
+# query: `SELECT n FROM r137_b07.t`: this Db is closed
+# query_one: `SELECT count(*)::int AS c FROM r137_b07.t`: this Db is closed
+# query_opt: `SELECT n FROM r137_b07.t WHERE n = $1`: this Db is closed
+# batch: `DELETE FROM r137_b07.t`: this Db is closed
+# its copy: `SELECT n FROM r137_b07.t`: this Db is closed
+# transaction: `BEGIN`: this Db is closed
+# copy: `BEGIN`: this Db is closed
+# closed twice: no stop
+# a new connection: 1
+
+import postgres
+import postgres.Db
+
+def says(what: Str, r: Int or Error):
+  match r:
+    Ok(n) -> puts "#{what}: #{n}?"
+    Error(e) -> puts "#{what}: #{e.message}"
+
+def count(db: Db) -> Int or Error:
+  db.query_one("SELECT count(*)::int AS c FROM r137_b07.t", [])?.int("c")
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("""
+    DROP SCHEMA IF EXISTS r137_b07 CASCADE;
+    CREATE SCHEMA r137_b07;
+    CREATE TABLE r137_b07.t (n int);
+    """)?
+  same = db
+  _ = db.execute("INSERT INTO r137_b07.t VALUES ($1)", [1.sql])?
+  puts "before: #{count(same)?}"
+  db.close
+  says("execute", db.execute("INSERT INTO r137_b07.t VALUES ($1)", [2.sql]))
+  says("query", db.query("SELECT n FROM r137_b07.t", []).map { |rows| rows.len })
+  says("query_one", count(db))
+  says("query_opt", db.query_opt("SELECT n FROM r137_b07.t WHERE n = $1", [1.sql]).map { |_| 0 })
+  says("batch", db.batch("DELETE FROM r137_b07.t").map { |_| 0 })
+  says("its copy", same.query("SELECT n FROM r137_b07.t", []).map { |rows| rows.len })
+  t: Int or Error = db.transaction { |tx| tx.execute("DELETE FROM r137_b07.t", []) }
+  says("transaction", t)
+  says("copy", db.copy("r137_b07.t (n)", [[3.sql]]))
+  db.close
+  db.close
+  puts "closed twice: no stop"
+  fresh = postgres.connect(url)?
+  puts "a new connection: #{count(fresh)?}"
+  fresh.close
+  ()

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Preview: `postgres` keeps a transaction only if the server keeps all of
+  it.** A statement that failed, even one its block went on past, undid the
+  transaction, and its value was still given back as if kept; now it is an
+  `Error`, `` `COMMIT`: a statement in it failed, so all of it was undone ``.
+- **Preview: `transaction` and `copy` on a transaction's `tx`** are parts of
+  it, as savepoints: an `Error` in one undoes only what it did. Before, their
+  own `BEGIN` and `COMMIT` ran on the one connection, and committed the outer
+  transaction there and then.
+- **Preview: a password is `***` in every form** of a URL: after the last
+  `@`, so a password may hold one, a `password=` in its query, and the
+  `password=` of `key=value`. Before, only `user:password@` was hidden.
+- **Preview:** `int` reads a whole `numeric` with a fraction of zeros,
+  `5.00`; "it has 1 parameter"; a value outside a `smallint` or an `int`
+  "does not fit" (it was "too big", for one too small too); a type not read
+  yet is "of type `interval`".
 - **`examples/mdm/`**: a slice of Verity's record matching, ported to Lume and
   run against PostgreSQL. It normalizes fields, compares them fuzzily, files
   records under block keys, scores pairs under Verity's rules, loads with

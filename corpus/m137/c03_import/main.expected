@@ -1,0 +1,22 @@
+read 10 rows from sales.csv: 9 good, 1 refused
+  line 8: `x` is not an integer
+loaded 9 sales
+a load with a sale of nothing: refused, and still 9 sales
+by region:
+  east     12 units   44.00
+  north    14 units   81.50
+  south    10 units   58.75
+by product, the best first:
+  tea      25 units   85.00
+  coffee    6 units   70.50
+  cocoa     5 units   28.75
+by month:
+  2026-10: 5 sales, 99.75
+  2026-11: 4 sales, 84.50
+came back at least twice:
+  Bo Ltd: 3 orders, 68.00
+  Ada's Cafe: 3 orders, 65.75
+  Cy, Dee & Co: 2 orders, 33.00
+customers: Ada's Cafe; Bo Ltd; Cy, Dee & Co; The "Best" Shop
+9 sales, 36 units, 184.25 in all; 4.00 a sale, 5.12 a unit
+exit: 0
