@@ -68,7 +68,8 @@ and is never written into the SQL by hand.
 | `postgres.decimal("12.50")` | `Decimal` | `numeric`, exactly; an `Int` or a `Float` goes there too |
 | `postgres.time(seconds)` | `Time` | `timestamp`, `timestamptz` and `date`: seconds since 1970, as `Time.now` and `Time.parse` give them |
 | `postgres.data(doc)` | `Data` | `json`, `jsonb`: a `json.Json` document |
-| `postgres.maybe(v)` | the value, or `Null` | anything: an optional value, `None` as SQL's `NULL` |
+| `nickname.sql` | the value, or `Null` | an optional value of any of these, a `Str?` or an `Int?`: `None` is SQL's `NULL` |
+| `postgres.maybe(v)` | the value, or `Null` | a `Value?`; `postgres.maybe(None)` is `NULL` alone, where `None.sql` would not say of what |
 
 The statement is prepared first, so the server says what type each `$n`
 is, and each value is sent as that type: `36.sql` goes to an `int` column

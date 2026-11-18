@@ -1,0 +1,13 @@
+# A tuple whose part does not meet the `extend`'s bound.
+interface Show:
+  def show -> Str
+
+extend Str with Show:
+  def show -> Str = self
+
+extend (A, B) with Show where A: Show, B: Show:
+  def show -> Str = "#{self.0.show} #{self.1.show}"
+
+def main:
+  pair = (1.5, "x")
+  puts pair.show

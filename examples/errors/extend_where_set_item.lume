@@ -1,0 +1,9 @@
+# A set's item, `Hashable` already, given a second bound.
+interface Show:
+  def show -> Str
+
+extend {T} with Show where T: Show:
+  def show -> Str = "set"
+
+def main:
+  puts 1

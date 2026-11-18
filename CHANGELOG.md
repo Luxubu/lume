@@ -1,5 +1,22 @@
 # Changes
 
+## Unreleased
+
+- **`where` bounds on an `extend`**: `extend T? with Show where T: Show:`,
+  and `extend (A, B) with Show where A: Show, B: Show:`, for targets with no
+  brackets to write a bound in, as Rust's `impl<T: Show> Show for
+  Option<T>`. Where a bound is not met, the method is not there, and the
+  message says which bound: on an optional, a tuple, or a list, of a
+  built-in type or of a struct or enum of the program's own. A list of a
+  program's own type that did not meet the bound reached rustc.
+- **`json`: an optional value is `ToJson`**, `None` as `null`, so a `Str?`
+  field is `name.to_json`. A program with an `extend` of its own of
+  optionals with `json.ToJson` now overlaps it, and is refused, as two
+  Rust impls would be; none of the 880 review programs has one.
+- **Preview: `postgres`: an optional value is a parameter**, `None` as
+  `NULL`: `nickname.sql` for a `Str?`. `postgres.maybe` stays, for a
+  `Value?` and for `NULL` alone.
+
 ## 1.3.0 — PostgreSQL, as a preview
 
 Six milestones after 1.2.1 (133–138). The `postgres` package, for

@@ -1,0 +1,9 @@
+# One type parameter bounded in the target and again after `where`.
+interface Show:
+  def show -> Str
+
+extend [T: Show] with Show where T: Show:
+  def show -> Str = "list"
+
+def main:
+  puts 1

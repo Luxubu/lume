@@ -40,15 +40,12 @@ pub def read_csv(path: Str) -> [Person] or Error:
   zip = sheet.column("zip")?
   Ok(sheet.rows.map { |r| person.from_source(r.at(id), r.at(first), r.at(last), r.at(dob), r.at(addr), r.at(city), r.at(state), r.at(zip)) }.to_list)
 
-# An optional text as a parameter: `None` is NULL.
-def opt(v: Str?) -> postgres.Value = postgres.maybe(v.map { |s| s.sql })
-
 # Starts afresh with these records: how many block keys went in.
 pub def load(db: Db, people: [Person]) -> Int or Error:
   db.batch(SCHEMA)?
   db.copy("mdm.person (id, first_name, last_name, dob, address, city_state, zip)", people.map { |p|
-    [p.id.sql, opt(p.first_name), opt(p.last_name), opt(p.dob),
-     opt(p.address), opt(p.city_state), opt(p.zip)]
+    [p.id.sql, p.first_name.sql, p.last_name.sql, p.dob.sql,
+     p.address.sql, p.city_state.sql, p.zip.sql]
   })?
   db.copy("mdm.block (key, person_id)", people.flat_map { |p| p.block_keys.map { |k| [k.sql, p.id.sql] }.to_list })
 

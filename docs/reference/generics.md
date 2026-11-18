@@ -425,6 +425,61 @@ def main:
 #! `loud` is there for `[T]` where `T` is `Loud`, and `Int` is not
 ```
 
+**Where a target has no brackets to write a bound in** — an optional `T?`,
+a tuple `(A, B)` — the bounds come after the interface, with `where`. A
+list's may be written either way:
+
+```lume
+interface Show:
+  def show -> Str
+
+extend Int with Show:
+  def show -> Str = "#{self}"
+
+extend T? with Show where T: Show:
+  def show -> Str:
+    match self:
+      Some(v) -> v.show
+      None    -> "none"
+
+extend (A, B) with Show where A: Show, B: Show:
+  def show -> Str = "#{self.0.show}..#{self.1.show}"
+
+def main:
+  low: Int? = Some(3)
+  high: Int? = None
+  puts low.show              #=> 3
+  span = (low, high)
+  puts span.show             #=> 3..none
+```
+
+Rust writes the same as `impl<T: Show> Show for Option<T>`. As with a
+list, the methods are not there where the bound is not met:
+
+```lume-bad
+interface Show:
+  def show -> Str
+
+extend Int with Show:
+  def show -> Str = "#{self}"
+
+extend T? with Show where T: Show:
+  def show -> Str:
+    match self:
+      Some(v) -> v.show
+      None    -> "none"
+
+def main:
+  price: Float? = Some(9.5)
+  puts price.show
+#! `Float?` values have no method `show`
+#! `show` is there for `T?` where `T` is `Show`, and `Float` is not
+```
+
+A set's item and a map's key are `Hashable` already, and a type parameter
+takes one bound, so `extend {T} with Show where T: Show` is refused: give
+the bound to the interface, as `Ranked[T: Ordered]` above does.
+
 A bare target must still be a real type, so a bound on one is a mistake
 rather than a silent parameter:
 

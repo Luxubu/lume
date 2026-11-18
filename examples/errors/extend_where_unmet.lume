@@ -1,0 +1,16 @@
+# A bounded `extend` of an optional, used on one whose inside is not bounded so.
+interface Show:
+  def show -> Str
+
+extend Int with Show:
+  def show -> Str = "#{self}"
+
+extend T? with Show where T: Show:
+  def show -> Str:
+    match self:
+      Some(v) -> v.show
+      None -> "none"
+
+def main:
+  price: Float? = Some(9.5)
+  puts price.show

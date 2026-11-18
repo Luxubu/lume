@@ -1,0 +1,6 @@
+error: `[Point]` values have no method `show`
+  --> examples/errors/extend_list_own_unmet.lume:12:21
+   |
+12 |   puts [Point(x: 1)].show
+   |                     ^
+  help: `show` is there for `[T]` where `T` is `Show`, and `Point` is not

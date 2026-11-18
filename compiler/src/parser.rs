@@ -515,6 +515,35 @@ impl Parser {
             return Err(self.err("expected `with` and an interface name").with_help("write `extend Str with Shape:`"));
         }
         let iface = self.parse_type_atom()?;
+        // `extend T? with Sql where T: Sql:` — bounds on names a target
+        // gives no brackets to write them in; a list's may be written
+        // either way
+        let mut bounds = bounds;
+        if self.at_kw("where") {
+            self.advance();
+            loop {
+                let (l, c) = self.here();
+                let name = match self.peek().clone() {
+                    Tok::Ident(n) if n.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) => n,
+                    _ => return Err(self.err(format!("expected a type parameter after `where`, found {}", self.describe()))
+                        .with_help("write `extend T? with Sql where T: Sql:`")),
+                };
+                self.advance();
+                if !self.eat_sym(":") {
+                    return Err(self.err(format!("expected `:` and an interface after `where {}`", name))
+                        .with_help(format!("write `where {}: Sql`", name)));
+                }
+                let bound = self.parse_type_atom()?;
+                if bounds.iter().any(|b: &TypeParam| b.name == name) {
+                    return Err(LumeError::new(l, c, format!("`{}` is bounded twice", name))
+                        .with_help("give each type parameter one bound, in the target or after `where`"));
+                }
+                bounds.push(TypeParam { name, bound: Some(bound), line: l, col: c });
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+        }
         if !self.eat_sym(":") {
             return Err(self.err(format!("expected `:` after `extend ... with {}`", crate::codegen::type_name(&iface))));
         }

@@ -1,0 +1,6 @@
+error: `(Float, Str)` values have no method `show`
+  --> examples/errors/extend_where_tuple_unmet.lume:13:12
+   |
+13 |   puts pair.show
+   |            ^
+  help: `show` is there for `(A, B)` where `A` is `Show`, and `Float` is not

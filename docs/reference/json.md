@@ -23,7 +23,7 @@ named `json` by the name in its `lume.toml`, as Cargo does; see
 checked by `tests/run.sh`.
 
 `import json` is all a file needs: the package's `ToJson` extends of text,
-numbers, `Bool` and lists come with it, as any `extend` does. Import
+numbers, `Bool`, lists and optional values come with it, as any `extend` does. Import
 `json.Json` or `json.ToJson` by name only to write them without the prefix.
 Messages still name them `json.Json` and `json.ToJson`.
 
@@ -111,9 +111,10 @@ Printing is strict too: a character below a space other than `\n`, `\t` and
 ## Writing
 
 A type with `def to_json -> Json` fits the package's `ToJson` interface.
-`Str`, `Int`, `Float`, `Bool`, a `Json` document itself, and lists of
-anything with `to_json` have it already, so a list of your own values — or
-of documents — writes itself:
+`Str`, `Int`, `Float`, `Bool`, a `Json` document itself, and lists and
+optional values of anything with `to_json` have it already — `None` is
+`null` — so a list of your own values, or of documents, writes itself, and
+a `Str?` field is one `.to_json`:
 
 ```lume-skip
 struct Member:

@@ -1,0 +1,6 @@
+error: `T` is a set's item or a map's key, so it is `Hashable` already, and cannot take a second bound
+  --> examples/errors/extend_where_set_item.lume:5:28
+  |
+5 | extend {T} with Show where T: Show:
+  |                            ^
+  help: give the bound to the interface instead, `interface Shown[T: Show]`, or extend a list

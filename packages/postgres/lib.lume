@@ -55,8 +55,19 @@ extend Float with Sql:
 extend Bool with Sql:
   def sql -> Value = Bool(self)
 
-# An optional value as a parameter: SQL's NULL for `None`. (`Value.Null` is
-# NULL itself.)
+# a value is a parameter already
+extend Value with Sql:
+  def sql -> Value = self
+
+# `nickname.sql` for a `Str?`: the value, or SQL's NULL for `None`.
+extend T? with Sql where T: Sql:
+  def sql -> Value:
+    match self:
+      Some(v) -> v.sql
+      None -> Null
+
+# An optional value as a parameter: SQL's NULL for `None`. `maybe(None)` is
+# NULL itself, where `None.sql` would not say of what.
 pub def maybe(v: Value?) -> Value = v.or(Null)
 
 # A JSON document, as a parameter for a `json` or `jsonb` column.
@@ -713,6 +724,11 @@ test "a value is made from a Lume value":
   assert true.sql == Value.Bool(true)
   assert maybe(None).null?
   assert maybe(Some(1.sql)) == Value.Int(1)
+  nick: Str? = None
+  assert nick.sql.null?
+  age: Int? = Some(36)
+  assert age.sql == Value.Int(36)
+  assert Some(Some("x")).sql == Value.Text("x")
   assert time(86400) == Value.Time(86400)
   assert decimal("12.50") == Value.Decimal("12.50")
 

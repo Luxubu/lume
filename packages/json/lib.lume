@@ -186,6 +186,13 @@ extend Json with ToJson:
 extend [T: ToJson] with ToJson:
   def to_json -> Json = Arr(self.map { |x| x.to_json }.to_list)
 
+# an optional value is the value, or `null` for `None`
+extend T? with ToJson where T: ToJson:
+  def to_json -> Json:
+    match self:
+      Some(v) -> v.to_json
+      None -> Null
+
 # An object from its keys and values, in that order: `json.obj([("a", 1.to_json)])`.
 pub def obj(pairs: [(Str, Json)]) -> Json = Obj(pairs)
 
@@ -515,3 +522,10 @@ test "encoding":
   assert show([1, 2].to_json) == "[1,2]"
   assert show(["a", "b\n"].to_json) == "[\"a\",\"b\\n\"]"
   assert show(obj([("ok", true.to_json), ("n", 2.5.to_json)])) == "{\"ok\":true,\"n\":2.5}"
+
+test "an optional value is JSON":
+  name: Str? = Some("Ada")
+  none: Int? = None
+  assert show(name.to_json) == "\"Ada\""
+  assert show(none.to_json) == "null"
+  assert show([Some(1), None].to_json) == "[1,null]"

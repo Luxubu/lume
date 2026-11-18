@@ -1,0 +1,12 @@
+# A bounded list `extend`, on a list of a struct that does not meet the bound.
+interface Show:
+  def show -> Str
+
+struct Point:
+  x: Int
+
+extend [T: Show] with Show:
+  def show -> Str = "list"
+
+def main:
+  puts [Point(x: 1)].show

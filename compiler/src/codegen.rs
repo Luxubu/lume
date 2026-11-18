@@ -3353,7 +3353,7 @@ impl Gen {
                 // `extend [T: Loud]` is for a list of what is `Loud` only
                 let gens = self.ext_generics.get(k).cloned().unwrap_or_default();
                 let unmet = sub.iter().any(|(n, x): (&String, &Type)| {
-                    gens.iter().any(|g| &g.name == n && g.bound.as_ref().map(|b| built_in_only(x) && self.bound_known(b) && !self.meets_bound(x, b)).unwrap_or(false))
+                    gens.iter().any(|g| &g.name == n && g.bound.as_ref().map(|b| self.bound_checkable(x) && self.bound_known(b) && !self.meets_bound(x, b)).unwrap_or(false))
                 });
                 if !unmet {
                     out.push((k.clone(), sub));
@@ -3388,13 +3388,28 @@ impl Gen {
             }
             for g in self.ext_generics.get(k).cloned().unwrap_or_default() {
                 if let (Some(b), Some(x)) = (&g.bound, sub.get(&g.name)) {
-                    if built_in_only(x) && self.bound_known(b) && !self.meets_bound(x, b) {
+                    if self.bound_checkable(x) && self.bound_known(b) && !self.meets_bound(x, b) {
                         return Some(format!("`{}` is there for `{}` where `{}` is `{}`, and `{}` is not", name, type_name(&self.ext_targets[k]), g.name, type_name(b), type_name(x)));
                     }
                 }
             }
         }
         None
+    }
+
+    /// Whether what `x` meets can be known here: a built-in value, or a
+    /// struct or enum of the program's own, whose methods and extensions
+    /// this program can see — and lists, sets, optionals and tuples of them.
+    fn bound_checkable(&self, x: &Type) -> bool {
+        match x {
+            Type::Named(n) => {
+                let n = self.canon(n);
+                self.structs.get(&n).map(|s| s.generics.is_empty()).unwrap_or(false) || self.enums.get(&n).map(|e| e.generics.is_empty()).unwrap_or(false)
+            }
+            Type::List(i) | Type::Set(i) | Type::Option(i) => self.bound_checkable(i),
+            Type::Tuple(ts) => ts.iter().all(|t| self.bound_checkable(t)),
+            other => built_in_only(other),
+        }
     }
 
     /// Is `name` a method `t` has from an `extend`?
@@ -4501,6 +4516,16 @@ impl Gen {
                 let mut pairs = Vec::new();
                 self.target_params_ex(&x.target, false, &mut pairs);
                 let names: Vec<String> = pairs.iter().map(|(n, _)| n.clone()).collect();
+                // a set's item and a map's key are `Hashable` already, and a
+                // parameter has one bound
+                for (n, implied) in &pairs {
+                    if let Some(b) = x.bounds.iter().find(|b| b.name == *n) {
+                        if implied.is_some() && b.bound.as_ref().map(|t| Self::bound_name(t) != "Hashable").unwrap_or(false) {
+                            return Err(LumeError::new(b.line, b.col, format!("`{}` is a set's item or a map's key, so it is `Hashable` already, and cannot take a second bound", n))
+                                .with_help("give the bound to the interface instead, `interface Shown[T: Show]`, or extend a list"));
+                        }
+                    }
+                }
                 let gens: Vec<TypeParam> = pairs
                     .iter()
                     .map(|(n, implied)| match x.bounds.iter().find(|b| b.name == *n) {
@@ -13499,6 +13524,10 @@ impl Gen {
                                     .with_help(format!("did you mean `{}`?", sug)));
                             }
                         }
+                        // an `extend T? where T: I` has it, for an inside that is not `I`
+                        if let Some(why) = self.unmet_ext_bound(&rt, name) {
+                            return Err(LumeError::new(e.line, e.col, format!("`{}` values have no method `{}`", type_name(&rt), name)).with_help(why));
+                        }
                         let err = LumeError::new(e.line, e.col, format!("this value is a `{}` — it may be absent, so `.{}` cannot be called on it directly", type_name(&rt), name));
                         return Err(if known {
                             err.with_help(format!("unwrap it first: `match` on `Some(x)`/`None`, or `.or(default).{}`", name))
@@ -13544,6 +13573,13 @@ impl Gen {
                 // A tuple has parts, `.0` and `.1`, and no built-in methods;
                 // an `extend` on a tuple shape still supplies its own.
                 if let Type::Tuple(_) = &rt {
+                    // an `extend (A, B) where A: I` has it, for parts that meet it
+                    let fits = self.builtin_exts(&rt).iter().any(|(k, _)| self.ext_methods.get(k).map(|m| m.contains_key(name.as_str())).unwrap_or(false));
+                    if !fits {
+                        if let Some(why) = self.unmet_ext_bound(&rt, name) {
+                            return Err(LumeError::new(e.line, e.col, format!("`{}` values have no method `{}`", type_name(&rt), name)).with_help(why));
+                        }
+                    }
                     let own = self.methods_for(&rt).map(|m| m.contains_key(name.as_str())).unwrap_or(false);
                     if !own && is_builtin_name(name) && !matches!(name.as_str(), "to_s" | "to_str") {
                         return Err(LumeError::new(e.line, e.col, format!("a tuple has no method `{}`", name))

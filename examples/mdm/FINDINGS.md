@@ -52,9 +52,9 @@ program is built.
   own, six times.
 
   Better would be `.sql` on any `T?` whose `T` is `Sql`, `None` as `NULL`,
-  as `ToSql` is for `Option<T>` in Rust. Lume cannot say that yet (see below).
-  Until it can, `maybe` taking a `Value?` stays, and this is the one change
-  to make before the preview settles.
+  as `ToSql` is for `Option<T>` in Rust. Lume could not say that yet (see
+  below). **Since milestone 139 it can**, and does: `p.first_name.sql`, and
+  the helper is gone.
 - **No list parameters.** The keys to look up went as a JSON array,
   `WHERE key IN (SELECT jsonb_array_elements_text($1))`. That works, and
   PostgreSQL plans it well, but a `[Str]` sent as a `text[]`, for `= ANY($1)`,
@@ -95,7 +95,9 @@ Everything else did what `postgres.md` says, the first time:
   `extend [T: Show]? with Show` means an optional *list*. So `T?` cannot be
   `ToJson` when `T` is, or `Sql`, and a `Str?` field went to JSON through a
   helper, `v.map { |s| s.to_json }.or(Json.Null)`. This needs a syntax, which
-  is a choice for the language, not for this program.
+  is a choice for the language, not for this program. **Milestone 139 chose
+  one**, `extend T? with ToJson where T: ToJson`, and the `json` and
+  `postgres` packages use it: a `Str?` is `.to_json` and `.sql` now.
 - **`T?` has `map` but no `and_then`.** A key from two optional names was a
   `match` inside a `match`.
 - **No assignment to two names at once.** `(prev, curr) = (curr, prev)` is

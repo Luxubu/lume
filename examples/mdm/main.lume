@@ -63,14 +63,11 @@ def report(db: Db) -> () or Error:
 def problem(status: Int, why: Str) -> http.Reply =
   http.reply_json(status, json.obj([("error", why.to_json)]))
 
-# `None` as JSON's null.
-def maybe(v: Str?) -> Json = v.map { |s| s.to_json }.or(Json.Null)
-
 def person_json(p: Person) -> Json =
   json.obj([
     ("id", p.id.to_json),
-    ("first_name", maybe(p.first_name)), ("last_name", maybe(p.last_name)), ("dob", maybe(p.dob)),
-    ("address", maybe(p.address)), ("city_state", maybe(p.city_state)), ("zip", maybe(p.zip)),
+    ("first_name", p.first_name.to_json), ("last_name", p.last_name.to_json), ("dob", p.dob.to_json),
+    ("address", p.address.to_json), ("city_state", p.city_state.to_json), ("zip", p.zip.to_json),
   ])
 
 def pass_json(id: Str, p: Pass) -> Json =

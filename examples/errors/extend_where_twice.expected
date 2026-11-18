@@ -1,0 +1,6 @@
+error: `T` is bounded twice
+  --> examples/errors/extend_where_twice.lume:5:34
+  |
+5 | extend [T: Show] with Show where T: Show:
+  |                                  ^
+  help: give each type parameter one bound, in the target or after `where`

@@ -1,0 +1,6 @@
+error: `Float?` values have no method `show`
+  --> examples/errors/extend_where_unmet.lume:16:13
+   |
+16 |   puts price.show
+   |             ^
+  help: `show` is there for `T?` where `T` is `Show`, and `Float` is not
