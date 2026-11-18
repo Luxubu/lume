@@ -35,9 +35,12 @@ Take a release, not whatever `master` holds today:
 ```sh
 git clone https://github.com/Luxubu/lume ~/lume
 cd ~/lume
-git checkout v1.2.1
+git checkout v1.3.0
 ./install.sh
 ```
+
+The rest of this guide calls that folder `~/lume`; if you cloned Lume
+somewhere else, use that folder wherever `~/lume` appears.
 
 `install.sh` builds the compiler, a minute or two the first time, and puts
 `lume` in `~/.local/bin`. macOS's shell is zsh; if that folder is not on
@@ -54,13 +57,14 @@ lume --version
 lume run ~/lume/examples/fib.lume
 ```
 
-**To move to a newer release later**, take its tag and install again:
+**To move to a newer release later**, take its tag — `v1.4.0`, say, when
+there is one — and install again:
 
 ```sh
-cd ~/lume && git fetch --tags && git checkout v1.3.0 && ./install.sh
+cd ~/lume && git fetch --tags && git checkout v1.4.0 && ./install.sh
 ```
 
-[What is settled](stability.md) promises that a program that works on 1.2
+[What is settled](stability.md) promises that a program that works on 1.3
 keeps working on every 1.x, unless a release before warns about the form it
 uses.
 
@@ -73,7 +77,7 @@ go to definition and completion. It needs Node.js, for packaging it:
 cd ~/lume/editors/vscode
 npm install
 npx @vscode/vsce package
-code --install-extension lume-1.2.1.vsix
+code --install-extension lume-1.3.0.vsix
 ```
 
 It runs `lume lsp`, so `lume` must be on the `PATH` VS Code sees, or its
@@ -101,8 +105,8 @@ name = "todo_api"
 version = "0.1.0"
 
 [dependencies]
-http = { git = "https://github.com/Luxubu/lume", tag = "v1.2.1" }
-json = { git = "https://github.com/Luxubu/lume", tag = "v1.2.1" }
+http = { git = "https://github.com/Luxubu/lume", tag = "v1.3.0" }
+json = { git = "https://github.com/Luxubu/lume", tag = "v1.3.0" }
 ```
 
 The first build fetches them and writes **`lume.lock`**, the exact commit of

@@ -1,52 +1,90 @@
 # Changes
 
-## Unreleased
+## 1.3.0 — PostgreSQL, as a preview
 
-- **Preview: `postgres` keeps a transaction only if the server keeps all of
-  it.** A statement that failed, even one its block went on past, undid the
-  transaction, and its value was still given back as if kept; now it is an
-  `Error`, `` `COMMIT`: a statement in it failed, so all of it was undone ``.
-- **Preview: `transaction` and `copy` on a transaction's `tx`** are parts of
-  it, as savepoints: an `Error` in one undoes only what it did. Before, their
-  own `BEGIN` and `COMMIT` ran on the one connection, and committed the outer
-  transaction there and then.
-- **Preview: a password is `***` in every form** of a URL: after the last
-  `@`, so a password may hold one, a `password=` in its query, and the
-  `password=` of `key=value`. Before, only `user:password@` was hidden.
-- **Preview:** `int` reads a whole `numeric` with a fraction of zeros,
-  `5.00`; "it has 1 parameter"; a value outside a `smallint` or an `int`
-  "does not fit" (it was "too big", for one too small too); a type not read
-  yet is "of type `interval`".
-- **`examples/mdm/`**: a slice of Verity's record matching, ported to Lume and
-  run against PostgreSQL. It normalizes fields, compares them fuzzily, files
-  records under block keys, scores pairs under Verity's rules, loads with
-  `COPY`, and answers `POST /match`. Verity's own tests are ported with it.
-  `FINDINGS.md` says what it found.
+Six milestones after 1.2.1 (133–138). The `postgres` package, for
+PostgreSQL, is new, as a preview: a service built on it, a slice of a real
+one, found what it needed, and a review round found five faults in it,
+each fixed. Nothing settled has changed.
+
+### Install
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.3.0
+./install.sh
+lume run examples/fib.lume
+```
+
+It needs a Rust toolchain (<https://rustup.rs>). On Windows, run it from
+Git's bash. See `docs/install.md`, and on a Mac `docs/macos.md`. Take the
+packages with `tag = "v1.3.0"`; `http` and `json` are at 1.3.0, as they
+were in 1.2, and `postgres` is at 0.1.0.
+
+### Preview: the `postgres` package
+
+Its shape may change in a 1.x release, each change listed here under
+**Preview:** ([what is settled](docs/stability.md#previews)).
+[PostgreSQL](docs/reference/postgres.md) describes it.
+
+- **`postgres.connect(url)`**, and **`postgres.pool(url, size)`** for
+  connections that run statements at once, each on a thread of its own, as
+  much from async code as from plain. TLS as libpq has it, from `sslmode`
+  in the URL. The password is `***` in every message.
+- **`execute`, `query`, `query_one`, `query_opt` and `batch`**, with `$1`
+  parameters beside the SQL — `"Ada".sql`, `36.sql`, `postgres.data(doc)`,
+  `postgres.maybe(v)`, `postgres.decimal(digits)`, `postgres.time(seconds)`
+  — each sent as the type the server asks for, or an `Error` naming `$n`.
+- **Rows read by column name**: `int`, `float`, `str`, `bool`, `json`,
+  `time`, and an `opt_` form of each for `NULL`; `uuid`, `numeric` (exact,
+  as its digits), `timestamp`, `timestamptz` and `date` among the types.
+- **`db.transaction { |tx| ... }`**, kept together or undone together. A
+  statement that fails undoes it all, even if the block goes on. A
+  `transaction` or `copy` on `tx` is a part of it of its own.
+- **`db.copy(target, rows)`**: rows loaded with `COPY`, from a list or a
+  generator, in parts, all or none.
+- Every `Error` names the statement and gives the server's own words.
+- `examples/postgres_demo/` tries each part against a real server, which CI
+  starts on Linux.
+
+### What is new
+
+- **`examples/mdm/`**: a slice of Verity's record matching, ported to Lume
+  and run against PostgreSQL. It normalizes fields, compares them fuzzily,
+  files records under block keys, scores pairs under Verity's rules, loads
+  with `COPY`, and answers `POST /match`. Verity's own tests are ported
+  with it. Its `FINDINGS.md` says what it found.
 - **`s[i] == Some("-")`**: a one-character literal is a `Char` inside `Some`
-  too, against a `Char?`, as it is bare against a `Char`.
-- **`{ |(k, v)| ... }`** is still refused, and now says to write
-  `{ |k, v| ... }`.
-- **Preview: `postgres` grows what a service needs.** `postgres.pool(url,
-  size)`, connections that run statements at once; `db.transaction { |tx|
-  ... }`, kept together or undone together; `db.copy(target, rows)`, rows
-  loaded with `COPY` from a list or a generator, in parts, all or none;
-  `uuid`, `numeric` (exact, as its digits), `timestamp`, `timestamptz` and
-  `date` (seconds since 1970) read and written; TLS as libpq has it, from
-  `sslmode` in the URL.
+  too, against a `Char?`, on either side, as it is bare against a `Char`.
 - **A crate whose name has a dash** — `native-tls` — is `import
   rust.native_tls`, as Rust names it, and `[rust]` may name it either way.
-- **Fixed**: a block a module's function takes was given the module's types
-  unqualified, so `tx` in `db.transaction { |tx| ... }` had no methods.
 
-- **Preview: the `postgres` package**, for PostgreSQL:
-  `postgres.connect(url)`, then `execute`, `query`, `query_one`,
-  `query_opt` and `batch` on the `Db` it gives, with `$1` parameters passed
-  beside the SQL — `"Ada".sql`, `36.sql`, `postgres.data(doc)`,
-  `postgres.maybe(v)` — each sent as the type the server asks for. Rows are
-  read by column name: `int`, `float`, `str`, `bool`, `json`, and an `opt_`
-  form of each for NULL. Errors name the statement and give the server's
-  own words. Built on the Rust crate postgres; `examples/postgres_demo/`
-  tries it against a real server, which CI starts on Linux.
+### Fixed
+
+- A block a module's function takes was given the module's types
+  unqualified, so `tx` in `db.transaction { |tx| ... }` had no methods.
+- `{ |(k, v)| ... }` is still refused, and now says to write
+  `{ |k, v| ... }`.
+- Found by the review round, in the `postgres` package before it was
+  released:
+  - a transaction whose block went on past a failed statement was given
+    back as kept, though the server had undone it;
+  - a `copy` or `transaction` on a `tx` committed the outer transaction
+    there and then;
+  - the password was shown in the `key=value` form and in a `?password=`;
+  - `int` refused a whole `numeric` with a fraction of zeros, `5.00`;
+  - four messages were worded wrongly.
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, 1476 checks and 707 docs examples,
+  byte for byte, on Linux, macOS and Windows (where ten that drive Unix
+  programs as Unix has them are left out). PostgreSQL's checks run where
+  there is a server: on Linux in CI, and in Docker on a Mac.
+- **Review round twenty-seven** (`corpus/m137/`): thirty programs by three
+  reviewers from the docs alone; 55 guesses, 23 of 25 right on the first
+  run, every refusal word for word, no leak to rustc.
+- **The benchmarks**, all within budget.
+- Installed from a clean checkout and run.
 
 ## 1.2.1 — two packages from one repository
 

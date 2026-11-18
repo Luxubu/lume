@@ -35,7 +35,7 @@ Then:
 - **[The examples](docs/examples.md)** — 7,000 lines of working programs, in a
   reading order.
 - **[Installing](docs/install.md)** — and what each command does.
-- **[Changes](CHANGELOG.md)** — what each release holds; 1.2.1 is the latest.
+- **[Changes](CHANGELOG.md)** — what each release holds; 1.3.0 is the latest.
 - **[What is settled](docs/stability.md)** — the parts you can build on,
   what the promise does not cover, and how a settled part is allowed to
   change.
@@ -64,21 +64,23 @@ def main:
     puts "#{zip}: #{people.map(_.name).join(", ")}"
 ```
 
-It is sound in a way that is meant to be load-bearing: twenty-four review rounds,
+It is sound in a way that is meant to be load-bearing: twenty-seven review rounds,
 each by reviewers who had never seen the compiler, wrote programs from the docs
 alone and predicted their output by hand, and every problem they found was
-fixed — the 782 programs they left behind are run on every change and must
+fixed — the 880 programs they left behind are run on every change and must
 print what they print today. What Lume refuses, it refuses with a message that
-names the fix — `examples/errors/` is 449 programs kept around to prove it.
+names the fix — `examples/errors/` is 450 programs kept around to prove it.
 
-**Where it is.** Version 1.2. The language, the collections, files and
+**Where it is.** Version 1.3. The language, the collections, files and
 folders, running programs and talking to them as they run, tasks and async
 sequences, tests, packages and the commands are settled, and so are the
 `http` package, making requests and answering them, Rust crates through
 `import rust.<crate>`, and what `lume lsp` and `lume check --json` give
 editors and tools:
 [docs/stability.md](docs/stability.md) promises that a working program does
-not break without a warning release first, across every 1.x release. The VS Code extension, a tool
+not break without a warning release first, across every 1.x release. The
+`postgres` package, for PostgreSQL, is a preview: its shape may still change
+in a 1.x release, each change listed. The VS Code extension, a tool
 beside the language, and a `rust:` block of Rust written by hand are
 outside the promise. Packages depend on one another by path
 or by git, through `lume.toml`; there is no package registry. Rust crates
