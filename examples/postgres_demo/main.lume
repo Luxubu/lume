@@ -94,11 +94,11 @@ async def main -> () or Error:
     Error(e) -> puts "a bad uuid: #{e.message}"
 
   # a transaction keeps all of its work, or none of it
-  kept: Int or Error = db.transaction do |tx|
+  kept = db.transaction do |tx|
     tx.execute("UPDATE lume_demo.people SET score = score + 1 WHERE name = $1", ["Ada".sql])?
     tx.execute("UPDATE lume_demo.people SET score = score - 1 WHERE name = $1", ["Bo".sql])
   puts "a transfer: #{kept}"
-  undone: Int or Error = db.transaction do |tx|
+  undone = db.transaction do |tx|
     tx.execute("UPDATE lume_demo.people SET score = 0 WHERE name = $1", ["Ada".sql])?
     tx.execute("UPDATE lume_demo.people SET score = $1 WHERE name = $2", ["lots".sql, "Bo".sql])
   puts "a transfer that fails: #{undone}"

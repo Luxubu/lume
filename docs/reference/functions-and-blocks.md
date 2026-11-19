@@ -267,6 +267,52 @@ def main:
   puts total    #=> 60
 ```
 
+**A block a function calls at most once may give away what it closes
+over** — an iterator, which can be walked only once — as Rust's `FnOnce` may.
+A function that calls its block in a loop, or more than once on one path,
+cannot be handed such a block:
+
+```lume
+def once(work: (Int) -> Int) -> Int = work(1)
+
+def add_all(start: Int, xs: Iterator[Int]) -> Int:
+  var t = start
+  for x in xs:
+    t += x
+  t
+
+def nums -> Iterator[Int]:
+  for i in 1..3:
+    yield i
+
+def main:
+  xs = nums()
+  puts once { |n| add_all(n, xs) }    #=> 7
+```
+
+Handed to a function that may call it twice, the same block is refused, with
+what to do instead; a block that only steps the iterator, `xs.next`, borrows
+it, and may be called any number of times:
+
+```lume-bad
+def twice(work: (Int) -> Int) -> Int = work(1) + work(2)
+
+def add_all(start: Int, xs: Iterator[Int]) -> Int:
+  var t = start
+  for x in xs:
+    t += x
+  t
+
+def nums -> Iterator[Int]:
+  for i in 1..3:
+    yield i
+
+def main:
+  xs = nums()
+  puts twice { |n| add_all(n, xs) }
+#! this block takes `xs`, an iterator, which can be walked only once, but it may be called more than once
+```
+
 Methods take blocks the same way:
 
 ```lume

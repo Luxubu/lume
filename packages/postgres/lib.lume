@@ -207,15 +207,8 @@ pub struct Db:
   # `"people (name, age)"` — with `COPY`, many times quicker than one
   # `INSERT` each. All of them, or none: a load of more than a few thousand
   # goes in parts, in one transaction. Gives how many rows went in.
-  def copy(target: Str, rows: Iterator[[Value]]) -> Int or Error:
-    tx = begin()?
-    match copy_parts(tx, target, rows):
-      Ok(n) ->
-        tx.finish(true)?
-        Ok(n)
-      Error(e) ->
-        _ = tx.finish(false)
-        Error(e.message)
+  def copy(target: Str, rows: Iterator[[Value]]) -> Int or Error =
+    transaction { |tx| copy_parts(tx, target, rows) }
 
   # A transaction's own `Db`, on one connection kept for it.
   def begin -> Db or Error:

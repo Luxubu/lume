@@ -1238,7 +1238,7 @@ fn lume_folds<A, T, F: ::std::ops::FnMut(A, T) -> A>(f: F) -> F { f }
 // ---- end prelude ----
 "#;
 
-const RUST_RESERVED: &[&str] = &[
+pub(crate) const RUST_RESERVED: &[&str] = &[
     "as", "async", "await", "box", "crate", "dyn", "extern", "fn", "impl", "let", "loop", "macro",
     "mod", "move", "mut", "ref", "static", "super", "trait", "type", "union", "unsafe", "use",
     "yield", "try", "Self", "self", "abstract", "become", "final", "override", "priv", "typeof",
@@ -1270,6 +1270,9 @@ struct Sig {
     /// block it hands back. Those arrive as kept blocks (`LumeFn`), not as
     /// generics compiled into the call, since they outlive it.
     kept_params: Vec<bool>,
+    /// Block parameters the function calls at most once: an `FnOnce`, which
+    /// may give away what it closes over.
+    once_params: Vec<bool>,
     /// The function calls itself with a block written in its body, wrapping
     /// the block it was given. Each level would be a new closure type, which
     /// Rust cannot compile without end; its blocks are `&mut dyn FnMut`.
@@ -1883,6 +1886,7 @@ fn qualify_sig(sig: &Sig, id: &str, ex: &Exports) -> Sig {
         // a bound names an interface of the module it came from
         generics: sig.generics.iter().map(|g| qualify_param(g, id, ex)).collect(),
         kept_params: sig.kept_params.clone(),
+        once_params: sig.once_params.clone(),
         dyn_blocks: sig.dyn_blocks,
     }
 }
@@ -2136,6 +2140,7 @@ impl Gen {
             // a trait method handing back a lazy iterator takes its closure
             // owned, whatever each type writes for it
             kept_params: f.params.iter().map(|p| matches!(p.ty, Type::Fn(..)) && (block_yields(&f.body) || (f.body.stmts.is_empty() && gives_sequence) || keeps_name(&f.body, &p.name, self))).collect(),
+            once_params: f.params.iter().map(|p| matches!(p.ty, Type::Fn(..)) && !f.is_async && matches!(block_calls(&f.body, &p.name), Some(0) | Some(1))).collect(),
             dyn_blocks: f.params.iter().any(|p| matches!(p.ty, Type::Fn(..))) && calls_self_with_block(&f.body, &f.name),
         }
     }
@@ -2785,6 +2790,7 @@ impl Gen {
             is_async: sig.is_async,
             generics: Vec::new(),
             kept_params: sig.kept_params.clone(),
+            once_params: sig.once_params.clone(),
             dyn_blocks: sig.dyn_blocks,
         })
     }
@@ -6767,6 +6773,31 @@ impl Gen {
     }
 
     /// Changing, inside a kept block, a name it copied in.
+    /// A block written at a call, closing over an iterator: an iterator can
+    /// be walked once, so the function must call the block at most once.
+    fn once_check(&self, a: &Expr, t: &Type, once: bool) -> Result<()> {
+        if once || !matches!(t, Type::Fn(..)) {
+            return Ok(());
+        }
+        let (params, body) = match &a.kind {
+            ExprKind::Lambda { params, body } => (params, body),
+            _ => return Ok(()),
+        };
+        let iters: Vec<String> = self.scopes.iter().flat_map(|sc| sc.iter().filter(|(_, b)| matches!(b.ty, Type::Gen(_))).map(|(n, _)| n.clone())).collect();
+        for n in iters {
+            if params.contains(&n) || !body.stmts.iter().any(|st| stmt_takes(st, &n)) {
+                continue;
+            }
+            {
+                {
+                    return Err(LumeError::new(a.line, a.col, format!("this block takes `{}`, an iterator, which can be walked only once, but it may be called more than once", n))
+                        .with_help(format!("keep the items first, `items = {}.to_list`, and use them in the block", n)));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn kept_change(&self, name: &str, line: usize, col: usize) -> LumeError {
         LumeError::new(line, col, format!("`{}` was copied into this block when the block was made, so changing it here would not be seen outside", name))
             .with_help(format!("declare it `shared var {}` before the block if the block is meant to change it, or have the block give back the new value", name))
@@ -7874,10 +7905,19 @@ impl Gen {
             }
             if let Type::Fn(ins, out) = &pty {
                 // `f: (T) -> U` — the block is its own generic parameter, so
-                // the caller's closure is compiled straight into this function
+                // the caller's closure is compiled straight into this function.
+                // Called once at most, it is an `FnOnce`, which may give away
+                // what it captures: an iterator, say
                 let g = format!("Blk{}", generics.len());
-                generics.push(format!("{}: {}", g, self.rust_fn_bound(ins, out)));
-                parts.push(format!("mut {}: {}", rust_name(&p.name), g));
+                let once = !f.is_async && matches!(block_calls(&f.body, &p.name), Some(0) | Some(1));
+                let bound = self.rust_fn_bound(ins, out);
+                if once {
+                    generics.push(format!("{}: {}", g, bound.replacen("FnMut(", "FnOnce(", 1)));
+                    parts.push(format!("{}: {}", rust_name(&p.name), g));
+                } else {
+                    generics.push(format!("{}: {}", g, bound));
+                    parts.push(format!("mut {}: {}", rust_name(&p.name), g));
+                }
                 self.param_blocks.insert(p.name.clone());
                 continue;
             }
@@ -13096,6 +13136,7 @@ impl Gen {
                     let bound = self.bind_args(&format!("`{}`", name), &sig.params, args, e.line, e.col)?;
                     let mut parts = Vec::new();
                     for (i, (a, (pname, t))) in bound.iter().zip(&sig.params).enumerate() {
+                        self.once_check(a, t, decl.once_params.get(i).copied().unwrap_or(false))?;
                         if sig.var_params[i] {
                             self.check_assign(a, t, &format!("`{}` takes `var {}: {}`", name, pname, type_name(t)))?;
                             parts.push(self.expr_var_arg(a, pname, name)?);
@@ -13570,6 +13611,7 @@ impl Gen {
                         let mut parts = Vec::new();
                         let callee = format!("{}.{}", tname, name);
                         for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
+                            self.once_check(a, t, decl.once_params.get(i).copied().unwrap_or(false))?;
                             if m.var_params[i] {
                                 self.check_assign(a, t, &format!("`{}` takes `var {}: {}`", callee, pname, type_name(t)))?;
                                 parts.push(self.expr_var_arg(a, pname, name)?);
@@ -13593,6 +13635,7 @@ impl Gen {
                         let bound = self.bind_args(&format!("`{}.{}`", tname, name), &m.params, args, e.line, e.col)?;
                         let mut parts = Vec::new();
                         for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
+                            self.once_check(a, t, m.once_params.get(i).copied().unwrap_or(false))?;
                             let d = decl.get(i).unwrap_or(t);
                             if m.kept_params.get(i).copied().unwrap_or(false) {
                                 parts.push(self.kept_arg(a, t, &format!("{}.{}", tname, name))?);
@@ -13611,6 +13654,7 @@ impl Gen {
                             let bound = self.bind_args(&format!("`{}`", callee), &m.params, args, e.line, e.col)?;
                             let mut parts = Vec::new();
                             for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
+                                self.once_check(a, t, m.once_params.get(i).copied().unwrap_or(false))?;
                                 if m.kept_params.get(i).copied().unwrap_or(false) {
                                     parts.push(self.kept_arg(a, t, &callee)?);
                                     continue;
@@ -13637,6 +13681,7 @@ impl Gen {
                         let callee = format!("{}.{}", type_name(&rt), name);
                         let decl = self.iface_decl_params(&rt, name);
                         for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
+                            self.once_check(a, t, m.once_params.get(i).copied().unwrap_or(false))?;
                             let d = decl.get(i).unwrap_or(t);
                             if m.kept_params.get(i).copied().unwrap_or(false) {
                                 parts.push(self.kept_arg(a, t, &callee)?);
@@ -13653,6 +13698,7 @@ impl Gen {
                         let bound = self.bind_args(&format!("`{}.{}`", type_name(&rt), name), &m.params, args, e.line, e.col)?;
                         let mut parts = Vec::new();
                         for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
+                            self.once_check(a, t, m.once_params.get(i).copied().unwrap_or(false))?;
                             let d = decl.get(i).unwrap_or(t);
                             if m.kept_params.get(i).copied().unwrap_or(false) {
                                 parts.push(self.kept_arg(a, t, &format!("{}.{}", type_name(&rt), name))?);
@@ -14813,6 +14859,37 @@ fn calls_self_with_block(body: &Block, name: &str) -> bool {
     body.stmts.iter().any(|st| st_(st, name))
 }
 
+/// Whether a statement uses `name` other than to step it with `name.next`:
+/// passes it on, walks it with `for`, or chains it — any use that takes the
+/// iterator away. What it cannot tell counts as taking it.
+fn stmt_takes(s: &Stmt, name: &str) -> bool {
+    match s {
+        Stmt::Expr(e) => expr_takes(e, name),
+        Stmt::Bind { value, .. } | Stmt::Var { value, .. } | Stmt::OpAssign { value, .. } | Stmt::Destructure { value, .. } => expr_takes(value, name),
+        Stmt::Return { value, .. } => value.as_ref().map(|v| expr_takes(v, name)).unwrap_or(false),
+        other => stmt_mentions(other, name),
+    }
+}
+
+fn expr_takes(e: &Expr, name: &str) -> bool {
+    let block = |b: &Block| b.stmts.iter().any(|s| stmt_takes(s, name));
+    match &e.kind {
+        ExprKind::Ident(n) => n == name,
+        ExprKind::Method { recv, name: m, args } => {
+            let steps = matches!(&recv.kind, ExprKind::Ident(n) if n == name) && m == "next";
+            (!steps && expr_takes(recv, name)) || args.iter().any(|a| expr_takes(&a.value, name))
+        }
+        ExprKind::Call { args, .. } => args.iter().any(|a| expr_takes(&a.value, name)),
+        ExprKind::Binary { lhs, rhs, .. } => expr_takes(lhs, name) || expr_takes(rhs, name),
+        ExprKind::Try(x) | ExprKind::Unwrap(x) | ExprKind::Some(x) | ExprKind::Ok(x) | ExprKind::Unary { expr: x, .. } | ExprKind::Puts(x) | ExprKind::Warn(x) => expr_takes(x, name),
+        ExprKind::Str(ps) => ps.iter().any(|p| matches!(p, StrPiece::Expr(x) if expr_takes(x, name))),
+        ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().any(|x| expr_takes(x, name)),
+        ExprKind::If { branches, else_block } => branches.iter().any(|(c, b)| expr_takes(c, name) || block(b)) || else_block.as_ref().map(block).unwrap_or(false),
+        ExprKind::Match { scrutinee, arms } => expr_takes(scrutinee, name) || arms.iter().any(|a| a.guard.as_ref().map(|g| expr_takes(g, name)).unwrap_or(false) || block(&a.body)),
+        _ => expr_mentions(e, name),
+    }
+}
+
 /// What each `x?` in a statement tries, outside any block inside it, with
 /// `s.to_int?` — a method named `to_int?` as the parser leaves it — read as
 /// `s.to_int` tried.
@@ -15003,6 +15080,7 @@ fn child_methods() -> HashMap<String, Sig> {
     let m = |params: Vec<(&str, Type)>, ret: Type, is_async: bool| Sig {
         var_params: vec![false; params.len()],
         kept_params: vec![false; params.len()],
+        once_params: vec![false; params.len()],
         params: params.into_iter().map(|(n, t)| (n.to_string(), t)).collect(),
         ret,
         self_kind: SelfKind::Read,
@@ -15287,6 +15365,68 @@ pub fn stmt_mentions_pub(s: &Stmt, name: &str) -> bool {
 
 pub fn expr_mentions_pub(e: &Expr, name: &str) -> bool {
     expr_mentions(e, name)
+}
+
+/// How many times a block parameter `name` is called along the path that
+/// calls it most, or `None` when that cannot be told — a call inside a
+/// loop or inside another block, or the block handed on. A block called at
+/// most once may take what it captures away, as Rust's `FnOnce` may.
+fn block_calls(b: &Block, name: &str) -> Option<usize> {
+    let mut n = 0;
+    for s in &b.stmts {
+        n += stmt_calls(s, name)?;
+    }
+    Some(n)
+}
+
+fn stmt_calls(s: &Stmt, name: &str) -> Option<usize> {
+    match s {
+        Stmt::Expr(e) => expr_calls(e, name),
+        Stmt::Bind { value, .. } | Stmt::Var { value, .. } | Stmt::Destructure { value, .. } | Stmt::OpAssign { value, .. } => expr_calls(value, name),
+        Stmt::Return { value, .. } => value.as_ref().map(|v| expr_calls(v, name)).unwrap_or(Some(0)),
+        other => if stmt_mentions(other, name) { None } else { Some(0) },
+    }
+}
+
+fn expr_calls(e: &Expr, name: &str) -> Option<usize> {
+    let args = |xs: &[Arg]| -> Option<usize> {
+        let mut n = 0;
+        for a in xs {
+            n += expr_calls(&a.value, name)?;
+        }
+        Some(n)
+    };
+    match &e.kind {
+        ExprKind::Call { name: n, args: xs } if n == name => Some(1 + args(xs)?),
+        ExprKind::Call { args: xs, .. } => args(xs),
+        ExprKind::Method { recv, args: xs, .. } => Some(expr_calls(recv, name)? + args(xs)?),
+        ExprKind::Binary { lhs, rhs, .. } => Some(expr_calls(lhs, name)? + expr_calls(rhs, name)?),
+        ExprKind::Try(x) | ExprKind::Unwrap(x) | ExprKind::Some(x) | ExprKind::Ok(x) | ExprKind::Await(x) | ExprKind::Unary { expr: x, .. } => expr_calls(x, name),
+        ExprKind::If { branches, else_block } => {
+            // one branch runs: the most any one of them calls it
+            let mut cond = 0;
+            let mut most = 0;
+            for (c, b) in branches {
+                cond += expr_calls(c, name)?;
+                most = most.max(block_calls(b, name)?);
+            }
+            if let Some(b) = else_block {
+                most = most.max(block_calls(b, name)?);
+            }
+            Some(cond + most)
+        }
+        ExprKind::Match { scrutinee, arms } => {
+            let mut most = 0;
+            for a in arms {
+                if a.guard.as_ref().map(|g| expr_mentions(g, name)).unwrap_or(false) {
+                    return None;
+                }
+                most = most.max(block_calls(&a.body, name)?);
+            }
+            Some(expr_calls(scrutinee, name)? + most)
+        }
+        _ => if expr_mentions(e, name) { None } else { Some(0) },
+    }
 }
 
 fn stmt_mentions(s: &Stmt, name: &str) -> bool {

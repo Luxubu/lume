@@ -123,10 +123,10 @@ words:
 it**: what it does is kept if the block gives a value, and undone if it
 gives an `Error`, or if the server will not keep it. `tx` is a `Db` like
 any other while the block runs. A block of more than one line is a `do`
-block; the binding says what the block gives:
+block, and what it gives is what `transaction` gives:
 
 ```lume-skip
-moved: Int or Error = db.transaction do |tx|
+moved = db.transaction do |tx|
   tx.execute("UPDATE accounts SET balance = balance - $1 WHERE id = $2", [10.sql, 1.sql])?
   tx.execute("UPDATE accounts SET balance = balance + $1 WHERE id = $2", [10.sql, 2.sql])
 ```

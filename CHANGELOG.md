@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A block a function calls at most once may give away what it closes
+  over** — an iterator, say — as Rust's `FnOnce` may; it reached rustc. One
+  handed to a function that may call it more than once is refused, saying
+  so. `postgres`'s `copy` is a `transaction` around its rows now.
+- **A module named as one of Rust's words** — `box`, `type`, `std` — reached
+  rustc; it goes by another name in the Rust Lume writes.
+- **What a block gives is the generic function's `T`**, as in
+  `kept = db.transaction do |tx| ...`, with no type written on the binding.
+  This has worked since 1.3.0; the pages said to write one, and now do not.
 - **`xs.try_map { |x| ... }`**: each item through a block that may fail,
   giving every value or the first failure, as Rust's `collect` into a
   `Result`. Its block may use `?`, and `return`, and a bare value at its

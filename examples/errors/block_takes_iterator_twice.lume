@@ -1,0 +1,16 @@
+# A block that gives away an iterator, to a function that calls it twice.
+def twice(work: (Int) -> Int) -> Int = work(1) + work(2)
+
+def add_all(start: Int, xs: Iterator[Int]) -> Int:
+  var t = start
+  for x in xs:
+    t += x
+  t
+
+def nums -> Iterator[Int]:
+  for i in 1..3:
+    yield i
+
+def main:
+  xs = nums()
+  puts twice { |n| add_all(n, xs) }

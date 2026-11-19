@@ -75,7 +75,7 @@ pub def checks -> [Check] or Error:
   for d in ["examples/port", "examples/modules"]:
     for f in lume_files(d)?:
       runs.push(f)
-  for f in ["examples/json/json.lume", "examples/mini/main.lume", "examples/lib/report.lume", "examples/travel/main.lume", "examples/shipping/main.lume", "examples/match/main.lume", "examples/packages/shelf/main.lume"]:
+  for f in ["examples/json/json.lume", "examples/mini/main.lume", "examples/lib/report.lume", "examples/travel/main.lume", "examples/shipping/main.lume", "examples/match/main.lume", "examples/packages/shelf/main.lume", "examples/rust_words/main.lume"]:
     runs.push(f)
   for f in runs:
     all.push(suite.one(example_name(f), How.Runs, f, expected_of(f)))

@@ -1,0 +1,5 @@
+# A module whose name is one of Rust's own words: `box`.
+pub struct Crate:
+  items: [Str]
+
+  def count -> Int = items.len

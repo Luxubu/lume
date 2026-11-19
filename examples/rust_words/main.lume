@@ -1,0 +1,26 @@
+# Modules named `box` and `std`, which are Rust's words, and a block that
+# takes away the iterator it captures, which a function calling it once
+# may let it do.
+
+import box
+import box.Crate
+import std
+
+def once[T](work: (Int) -> T or Error) -> T or Error = work(10)
+
+def add_all(start: Int, xs: Iterator[Int]) -> Int or Error:
+  var total = start
+  for x in xs:
+    total += x
+  Ok(total)
+
+def evens -> Iterator[Int]:
+  for i in 1..6:
+    yield i if i % 2 == 0
+
+def main:
+  c = Crate(items: ["a", "b"])
+  puts c.count                                 #=> 2
+  puts std.shout("hi")                         #=> HI!
+  xs = evens()
+  puts once { |n| add_all(n, xs) }             #=> Ok(22)

@@ -1,0 +1,6 @@
+error: this block takes `xs`, an iterator, which can be walked only once, but it may be called more than once
+  --> examples/errors/block_takes_iterator_twice.lume:16:14
+   |
+16 |   puts twice { |n| add_all(n, xs) }
+   |              ^
+  help: keep the items first, `items = xs.to_list`, and use them in the block

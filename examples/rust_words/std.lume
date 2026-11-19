@@ -1,0 +1,2 @@
+# A module named as Rust's standard library is.
+pub def shout(s: Str) -> Str = s.upcase + "!"

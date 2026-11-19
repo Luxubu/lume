@@ -43,9 +43,15 @@ impl Module {
     pub fn rust_mod(&self) -> String {
         // a dependency's modules sit apart, so its `util` and ours differ
         if self.from_dependency {
-            format!("pkg_{}", self.id.replace('.', "_"))
+            return format!("pkg_{}", self.id.replace('.', "_"));
+        }
+        let name = self.id.replace('.', "_");
+        // `box` and `type` are Rust's words, and `std` is Rust's own
+        // library: a module so named goes by another name in Rust
+        if crate::codegen::RUST_RESERVED.contains(&name.as_str()) || matches!(name.as_str(), "std" | "core" | "alloc") {
+            format!("lume_mod_{}", name)
         } else {
-            self.id.replace('.', "_")
+            name
         }
     }
 }
