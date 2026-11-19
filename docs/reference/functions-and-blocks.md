@@ -384,6 +384,25 @@ def main:
 #! `?` cannot be used inside a block
 ```
 
+**`try_map`, and `and_then` on a `T or Error`, are made for a block that may
+fail.** Their block's result carries the failure, so `?` in it leaves the
+block, and the first failure is what the call gives; `return` leaves it
+too, with its value:
+
+```lume
+def parse_each(xs: [Str]) -> [Int] or Error:
+  xs.try_map do |s|
+    n = s.trim.to_int?
+    if n < 0:
+      return Error("#{n} is below zero")
+    n
+
+def main:
+  puts parse_each(["1", " 2"])    #=> Ok([1, 2])
+  puts parse_each(["1", "x"])     #=> Error("`x` is not an integer")
+  puts parse_each(["-3"])         #=> Error("-3 is below zero")
+```
+
 A parameter typed `(A) -> B or Error` is a different matter. There `?` is the
 block's own early exit, and the caller of the block sees an `Error`:
 
@@ -405,7 +424,8 @@ def main:
 ```
 
 Note the last line of that block: a bare value where `T or Error` is wanted is
-the implied `Ok`, exactly as in a function. **A block whose result is a `T?`
+the implied `Ok`, exactly as in a function, and `return Error(...)` leaves the
+block as it would a function. **A block whose result is a `T?`
 has the matching implied `Some`**: its last line may be the bare value, and
 `?` on an optional value leaves the block with `None`. Writing `Some(...)` out,
 as below, means the same.

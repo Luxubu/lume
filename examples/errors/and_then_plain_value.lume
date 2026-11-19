@@ -1,0 +1,4 @@
+# `and_then` on an optional, with a block that always gives a value.
+def main:
+  seat: Int? = Some(4)
+  puts seat.and_then { |n| n + 1 }

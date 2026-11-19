@@ -1,0 +1,6 @@
+error: `a` is not a `var` (line 3), so `(a, b) = ...` cannot assign to it
+  --> examples/errors/destructure_not_var.lume:5:3
+  |
+5 |   (a, b) = (b, a)
+  |   ^
+  help: declare it `var a`, or pick new names

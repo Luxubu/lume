@@ -1,0 +1,3 @@
+# A `try_map` whose block cannot fail.
+def main:
+  puts [1, 2].try_map { |n| n + 1 }

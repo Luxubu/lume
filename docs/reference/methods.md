@@ -21,7 +21,7 @@ checks against:
 xs = [1, 2]
 puts xs.frobnicate
 #! `[Int]` values have no method `frobnicate`
-#! `[Int]` has: len, empty?, any?, all?, first, last, max, min, sum, sort, sort_by, reverse, push, pop, contains?, join, map, filter, reject, each, count, find, take, skip, take_while, fold, min_by, max_by, enumerate, to_list, zip, flatten, uniq, index_of, insert, remove_at, avg, group_by, partition, flat_map, to_set, at, to_s, to_str
+#! `[Int]` has: len, empty?, any?, all?, first, last, max, min, sum, sort, sort_by, reverse, push, pop, contains?, join, map, filter, reject, each, count, find, take, skip, take_while, fold, min_by, max_by, enumerate, to_list, zip, flatten, uniq, index_of, insert, remove_at, avg, group_by, partition, flat_map, try_map, to_set, at, to_s, to_str
 ```
 
 A name close to a real one gets a suggestion instead of the list:
@@ -179,6 +179,7 @@ an `Int`. See [numbers](numbers.md) for how floats print and sort.
 | `enumerate` | | chain of `(Int, T)` | each item with its position, the position first |
 | `zip` | `[U]`, a range or a sequence | `[(T, U)]`; a chain when called on one | pairs items up; stops at the shorter side, so an endless sequence on either side is fine |
 | `flat_map` | block giving a list | `[U]` | each item becomes a list; the lists are joined |
+| `try_map` | block giving `U or Error` | `[U] or Error` | each item through a block that may fail: every value, or the first failure, and no item after it is tried (Rust's `collect` into a `Result`) |
 | `flatten` | | `[U]` | a `[[U]]` joined into one list, one level deep |
 | `group_by` | block | `{K: [T]}` | items gathered under the key the block gives |
 | `partition` | block | `([T], [T])` | the items that pass, and the rest |
@@ -228,6 +229,8 @@ puts xs.enumerate.to_list                   #=> [(0, 3), (1, 1), (2, 3), (3, 2)]
 puts xs.group_by { |n| n % 2 }              #=> {1: [3, 1, 3], 0: [2]}
 puts xs.partition { |n| n > 2 }             #=> ([3, 3], [1, 2])
 puts xs.flat_map { |n| [n, n * 10] }        #=> [3, 30, 1, 10, 3, 30, 2, 20]
+puts ["1", "2"].try_map { |s| s.to_int }    #=> Ok([1, 2])
+puts ["1", "x"].try_map { |s| s.to_int }    #=> Error("`x` is not an integer")
 puts [[1, 2], [3]].flatten                  #=> [1, 2, 3]
 puts xs.zip(["a", "b"])                     #=> [(3, "a"), (1, "b")]
 puts xs.take_while { |n| n > 2 }.to_list    #=> [3]
@@ -423,6 +426,7 @@ A `Float` cannot go in a set or be a map key. Floats have no exact equality.
 | `or` | `T` | `T` | the value, or the default when it is `None` |
 | `some?`, `none?` | | `Bool` | which it is |
 | `map` | block | `U?` | changes the value if there is one |
+| `and_then` | block giving `U?` | `U?` | the same, with a block that may itself give `None` (Rust's `and_then`) |
 | `or_error` | `Str` | `T or Error` | `None` becomes a failure with that message |
 | `to_s`, `to_str` | | `Str` | `Some(...)` or `None` |
 
@@ -445,6 +449,8 @@ none: Int? = None
 puts price.map(_ * 2)               #=> Some(8)
 puts none.map(_ * 2)                #=> None
 puts none.or_error("no price")      #=> Error("no price")
+first = "7up"[0].and_then { |c| c.to_s.to_int.ok }
+puts first                          #=> Some(7)
 ```
 
 ## `T or Error`: results
@@ -457,6 +463,7 @@ puts none.or_error("no price")      #=> Error("no price")
 | `error` | | `Error?` | the failure, if it failed |
 | `map` | block | `U or Error` | changes the value if it succeeded; a failure passes through |
 | `map_error` | block | `T or Error` | replaces the failure with the `Error` the block gives; a value passes through (Rust's `map_err`) |
+| `and_then` | block giving `U or Error` | `U or Error` | the next step, with a block that may itself fail; a failure passes through (Rust's `and_then`) |
 | `to_s`, `to_str` | | `Str` | `Ok(...)` or `Error(...)` |
 
 An `Error` has one field, `message`, a `Str`.

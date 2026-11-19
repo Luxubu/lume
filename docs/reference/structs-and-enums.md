@@ -606,6 +606,32 @@ var (a, b) = (1, 2)
 #! expected a variable name, found `(`
 ```
 
+**When every name is a `var` already, the parts are assigned to them**, as
+Rust's `(a, b) = (b, a)` does: the tuple is made first, so a swap needs no
+name of its own:
+
+```lume
+def fib(n: Int) -> Int:
+  var a = 0
+  var b = 1
+  for _ in 1..n:
+    (a, b) = (b, a + b)
+  a
+
+def main:
+  puts fib(10)            #=> 55
+```
+
+It is all one or all the other. A name that exists beside one that does not,
+or one that is not a `var`, is refused:
+
+```lume-bad
+def main:
+  var a = 0
+  (a, b) = (1, 2)
+#! `a` already exists (line 2) and `b` does not
+```
+
 A tuple can also be taken apart by `match`, which is what you want when the
 shape is one of several:
 

@@ -3,5 +3,5 @@ error: `?` cannot be used inside a block
   |
 5 |   xs.map { |x| inner(x)? }.to_list
   |                        ^
-  help: handle the missing or failed value with `match` or `.or(default)` inside the block
+  help: handle the missing or failed value with `match` or `.or(default)` inside the block; for a list whose items may each fail, `try_map`'s block may use `?`
 exit: 1

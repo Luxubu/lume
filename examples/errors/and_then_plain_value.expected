@@ -1,0 +1,6 @@
+error: the block of `and_then` gives an `Int`, but on an optional value it must give a `T?`
+  --> examples/errors/and_then_plain_value.lume:4:22
+  |
+4 |   puts seat.and_then { |n| n + 1 }
+  |                      ^
+  help: for a block that always gives a value, use `map`

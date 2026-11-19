@@ -1,0 +1,6 @@
+# Unpacking into a name that is not a `var`.
+def main:
+  a = 1
+  var b = 2
+  (a, b) = (b, a)
+  puts a

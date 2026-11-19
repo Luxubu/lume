@@ -81,7 +81,8 @@ Everything else did what `postgres.md` says, the first time:
 ### Left, each worth a decision
 
 - **Nothing turns `[T or Error]` into `[T] or Error`.** Rust's
-  `collect::<Result<Vec<_>, _>>()` does it. Here it was a loop, twice:
+  `collect::<Result<Vec<_>, _>>()` does it. Here it was a loop, twice
+  (**since milestone 140, `rows.try_map(from_row)`**):
 
   ```text
   var out: [Person] = []
@@ -99,10 +100,11 @@ Everything else did what `postgres.md` says, the first time:
   one**, `extend T? with ToJson where T: ToJson`, and the `json` and
   `postgres` packages use it: a `Str?` is `.to_json` and `.sql` now.
 - **`T?` has `map` but no `and_then`.** A key from two optional names was a
-  `match` inside a `match`.
+  `match` inside a `match`. (**Milestone 140 added it.**)
 - **No assignment to two names at once.** `(prev, curr) = (curr, prev)` is
   refused, since `(a, b) = ...` makes new names. Rust has allowed it since
-  1.59. Levenshtein swapped its rows in three lines.
+  1.59. Levenshtein swapped its rows in three lines. (**Since milestone
+  140, when every name is a `var`, the parts are assigned: one line.**)
 
 ## In Verity: for its own authors
 

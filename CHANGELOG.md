@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **`xs.try_map { |x| ... }`**: each item through a block that may fail,
+  giving every value or the first failure, as Rust's `collect` into a
+  `Result`. Its block may use `?`, and `return`, and a bare value at its
+  end is the implied `Ok`: `rows.try_map { |r| r.int("n")? * 2 }`.
+- **`and_then`** on a `T?` and on a `T or Error`: the next step, with a
+  block that may itself give `None` or fail.
+- **`(a, b) = (b, a)`**: when every name is a `var` already, the parts are
+  assigned to them, as Rust's destructuring assignment. A mix of names old
+  and new, or one that is not a `var`, is refused, saying which.
+- **`return` in a block that gives back a `T or Error` or a `T?`** — a
+  parameter declared so, or `try_map`'s — leaves it with its value, as in a
+  function; `return Error(...)` there reached rustc.
 - **`where` bounds on an `extend`**: `extend T? with Show where T: Show:`,
   and `extend (A, B) with Show where A: Show, B: Show:`, for targets with no
   brackets to write a bound in, as Rust's `impl<T: Show> Show for

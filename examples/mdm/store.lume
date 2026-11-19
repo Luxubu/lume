@@ -60,12 +60,6 @@ def from_row(r: Row) -> Person or Error =
     zip: r.opt_str("zip")?,
   ))
 
-def people(rows: [Row]) -> [Person] or Error:
-  var out: [Person] = []
-  for r in rows:
-    out.push(from_row(r)?)
-  Ok(out)
-
 COLUMNS = "p.id, p.first_name, p.last_name, p.dob, p.address, p.city_state, p.zip"
 
 # The records filed under any of these keys.
@@ -74,7 +68,7 @@ pub def candidates(db: Db, keys: [Str]) -> [Person] or Error:
     SELECT DISTINCT #{COLUMNS} FROM mdm.block b JOIN mdm.person p ON p.id = b.person_id
     WHERE b.key IN (SELECT jsonb_array_elements_text($1)) ORDER BY p.id
     """, [postgres.data(keys.to_json)])?
-  people(rows)
+  rows.try_map(from_row)
 
 pub def find(db: Db, id: Str) -> Person? or Error:
   match db.query_opt("SELECT #{COLUMNS} FROM mdm.person p WHERE p.id = $1", [id.sql])?:
@@ -82,7 +76,7 @@ pub def find(db: Db, id: Str) -> Person? or Error:
     None -> Ok(None)
 
 pub def everyone(db: Db) -> [Person] or Error:
-  people(db.query("SELECT #{COLUMNS} FROM mdm.person p ORDER BY p.id", [])?)
+  db.query("SELECT #{COLUMNS} FROM mdm.person p ORDER BY p.id", [])?.try_map(from_row)
 
 # Every pair of records that share a block key, each pair once.
 pub def pairs(db: Db) -> [(Str, Str)] or Error:
@@ -91,7 +85,4 @@ pub def pairs(db: Db) -> [(Str, Str)] or Error:
     FROM mdm.block a JOIN mdm.block b ON a.key = b.key AND a.person_id < b.person_id
     ORDER BY 1, 2
     """, [])?
-  var out: [(Str, Str)] = []
-  for r in rows:
-    out.push((r.str("a")?, r.str("b")?))
-  Ok(out)
+  rows.try_map { |r| Ok((r.str("a")?, r.str("b")?)) }

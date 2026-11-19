@@ -1635,6 +1635,9 @@ pub struct Gen {
     /// promises. A built-in collection block leaves this None, because its
     /// closure gives back a plain value.
     block_ret: Option<Type>,
+    /// The next method block's own `T or Error`, for `try_map` and a
+    /// result's `and_then`: `?` inside it leaves the block, not the function.
+    fallible_block: Option<Type>,
     /// The type the position being compiled expects, innermost last. A bare
     /// variant name (`Num(v)`) is resolved against it when it is ambiguous.
     want: Vec<Type>,
@@ -1666,6 +1669,7 @@ pub fn generate_module(program: &[Item], rust_mod: Option<&str>, module_id: &str
         lent_names: HashSet::new(),
         iface_params: HashSet::new(),
         block_ret: None,
+        fallible_block: None,
         ext_methods: HashMap::new(),
         ext_targets: HashMap::new(),
         ext_generics: HashMap::new(),
@@ -5250,7 +5254,7 @@ impl Gen {
         };
         const BLOCK_METHODS: &[&str] = &[
             "map", "filter", "reject", "each", "sum", "count", "any?", "all?", "find", "take_while", "sort_by", "min_by", "max_by", "group_by", "partition", "flat_map",
-            "map_values",
+            "map_values", "try_map", "and_then",
         ];
         if !BLOCK_METHODS.contains(&name.as_str()) || args.len() != 1 || args[0].name.is_some() {
             return None;
@@ -5320,7 +5324,7 @@ impl Gen {
         };
         const BLOCK_METHODS: &[&str] = &[
             "map", "filter", "reject", "each", "sum", "count", "any?", "all?", "find", "take_while", "sort_by", "min_by", "max_by", "group_by", "partition", "flat_map",
-            "map_values",
+            "map_values", "try_map", "and_then",
         ];
         if !BLOCK_METHODS.contains(&name.as_str()) || args.len() != 1 || args[0].name.is_some() {
             return None;
@@ -5841,6 +5845,41 @@ impl Gen {
     /// A task whose body uses `?` gives back what `?` can carry, as an
     /// `async` block does in Rust: its value `T` becomes `T or E` (or `T?`),
     /// and the failure waits in the task until it is awaited.
+    /// What a block that may fail gives: its last value's type, or, when
+    /// that is a plain value and the block uses `?` or returns an `Error`,
+    /// that value as a `T or Error` — the implied `Ok` a function has.
+    fn fallible_body_type(&mut self, params: &[String], elem: &Type, by_ref: bool, body: &Block) -> Type {
+        let bt = self.lambda_body_type(params, elem, by_ref, None, body).materialized();
+        if matches!(bt, Type::Result(..) | Type::Unknown) {
+            return bt;
+        }
+        self.push_scope();
+        self.declare_block_params(params, elem, by_ref, None, 0);
+        let mut t = self.task_try_result(body, bt.clone());
+        // `s.to_int?` arrives as a method named `to_int?`, split later
+        if t == bt {
+            let mut tried = Vec::new();
+            for st in &body.stmts {
+                stmt_tries(st, &mut tried);
+            }
+            for x in tried {
+                if let Type::Result(_, err) = self.ty_of(&x).materialized() {
+                    t = Type::Result(Box::new(bt.clone()), err);
+                    break;
+                }
+            }
+        }
+        if t == bt {
+            if let Some(v) = block_first_return(body) {
+                if matches!(self.ty_of(v).materialized(), Type::Named(n) if n == "Error") || matches!(&v.kind, ExprKind::Call { name, .. } if name == "Error") {
+                    t = Type::Result(Box::new(bt), Box::new(Type::Named("Error".into())));
+                }
+            }
+        }
+        self.pop_scope();
+        t
+    }
+
     fn task_try_result(&mut self, body: &Block, value: Type) -> Type {
         if matches!(value, Type::Result(..) | Type::Option(_)) {
             // already a result: `?` goes out through the one it has
@@ -6934,6 +6973,19 @@ impl Gen {
                 let bt = self.lambda_body_type(params, ok, false, None, body).materialized();
                 return Type::Result(Box::new(bt), err.clone());
             }
+            // Rust's `and_then`: a block that may itself give nothing, or fail
+            (Type::Option(inner), "and_then") => {
+                return match self.lambda_body_type(params, inner, false, None, body).materialized() {
+                    Type::Option(x) => Type::Option(x),
+                    _ => Type::Unknown,
+                };
+            }
+            (Type::Result(ok, err), "and_then") => {
+                return match self.fallible_body_type(params, ok, false, body) {
+                    Type::Result(x, _) => Type::Result(x, err.clone()),
+                    _ => Type::Unknown,
+                };
+            }
             // Rust's `map_err`: the value passes, the failure is replaced
             (Type::Result(..), "map_error") => return recv.clone(),
             (Type::Map(..), "filter" | "reject") => return recv.clone(),
@@ -6969,6 +7021,12 @@ impl Gen {
             }
             "flat_map" => match self.lambda_body_type(params, &elem, by_ref, None, body).materialized() {
                 Type::List(inner) => Type::List(inner),
+                _ => Type::Unknown,
+            },
+            // each item through a block that may fail: every value, or the
+            // first failure
+            "try_map" => match self.fallible_body_type(params, &elem, by_ref, body) {
+                Type::Result(v, err) => Type::Result(Box::new(Type::List(v)), err),
                 _ => Type::Unknown,
             },
             "map" => {
@@ -8845,10 +8903,45 @@ impl Gen {
                     if !seen.insert(n.clone()) {
                         return Err(LumeError::new(*line, *col, format!("`{}` is named twice", n)));
                     }
-                    if let Some(b) = self.lookup(n) {
-                        return Err(LumeError::new(*line, *col, format!("`{}` already exists (line {}); `(a, b) = ...` makes new names", n, b.line))
-                            .with_help("pick new names, or assign the parts one by one: `x = pair.0`"));
+                }
+                // every name a `var` there already: the parts are assigned to
+                // them, `(a, b) = (b, a)`, as Rust's destructuring assignment
+                let named: Vec<&String> = names.iter().filter(|n| *n != "_").collect();
+                let existing: Vec<&String> = named.iter().copied().filter(|n| self.lookup(n).is_some()).collect();
+                if !existing.is_empty() {
+                    if existing.len() != named.len() {
+                        let new = named.iter().find(|n| self.lookup(n).is_none()).unwrap();
+                        let old = existing[0];
+                        return Err(LumeError::new(*line, *col, format!("`{}` already exists (line {}) and `{}` does not: `(a, b) = ...` makes every name new, or assigns to every one", old, self.lookup(old).unwrap().line, new))
+                            .with_help("pick new names for all of them, or declare each `var` first"));
                     }
+                    for n in &existing {
+                        let b = self.lookup(n).unwrap().clone();
+                        if !b.mutable || matches!(b.ty, Type::Shared(..)) {
+                            return Err(LumeError::new(*line, *col, format!("`{}` is not a `var` (line {}), so `(a, b) = ...` cannot assign to it", n, b.line))
+                                .with_help(format!("declare it `var {}`, or pick new names", n)));
+                        }
+                        if self.kept_captured.contains(n.as_str()) {
+                            return Err(self.kept_change(n, *line, *col));
+                        }
+                    }
+                    for (n, t) in names.iter().zip(&ts) {
+                        if n == "_" || *t == Type::Unknown {
+                            continue;
+                        }
+                        let want = self.lookup(n).unwrap().ty.clone();
+                        if !self.assignable(t, &want) {
+                            return Err(LumeError::new(*line, *col, format!("`{}` is a `{}`, but this part is a `{}`", n, type_name(&want), type_name(t))));
+                        }
+                    }
+                    let v = self.expr_owned(value)?;
+                    let tmp: Vec<String> = names.iter().enumerate().map(|(i, n)| if n == "_" { "_".to_string() } else { format!("lume_part{}", i) }).collect();
+                    let sets: Vec<String> = names.iter().enumerate().filter(|(_, n)| *n != "_").map(|(i, n)| format!("{} = lume_part{};", rust_name(n), i)).collect();
+                    self.line(&format!("{{ let ({}) = {}; {} }}", tmp.join(", "), v, sets.join(" ")));
+                    if is_tail {
+                        return self.tail_unit(*line, *col);
+                    }
+                    return Ok(());
                 }
                 let v = self.expr_owned(value)?;
                 let pat: Vec<String> = names.iter().map(|n| if n == "_" { "_".to_string() } else { rust_name(n) }).collect();
@@ -9321,7 +9414,10 @@ impl Gen {
                 }
             }
             Stmt::Return { value, line, col } => {
-                if self.in_block {
+                // a block that gives back a `T or E` or a `T?` ends as a
+                // function does: `return` leaves it with its value, wrapped
+                let carries = matches!(&self.block_ret, Some(Type::Result(..)) | Some(Type::Option(_)));
+                if self.in_block && !carries {
                     self.warnings.push(
                         LumeError::new(*line, *col, "`return` inside a block ends this item's block, not the function")
                             .with_help("the last expression is already the block's value; to stop early, use `find`, `take_while` or a `for` loop"),
@@ -10534,9 +10630,20 @@ impl Gen {
         let saved_in_block = self.in_block;
         let saved_tail = self.tail_of_fn;
         let saved_block_ret = self.block_ret.take();
+        let fallible = self.fallible_block.take();
+        let saved_ret = self.current_ret.clone();
+        let saved_fn = self.current_fn.clone();
         self.loop_depth = 0;
         self.in_block = true;
         self.tail_of_fn = false;
+        if let Some(out) = &fallible {
+            // like a block declared `(T) -> U or Error`: `?` and `return`
+            // leave it, and a bare value at its end is the implied `Ok`
+            self.block_ret = Some(out.clone());
+            self.current_ret = out.clone();
+            self.current_fn = "this block".to_string();
+            self.tail_of_fn = true;
+        }
         self.barriers.push(self.scopes.len() - 1);
         self.closure_barriers.push(self.scopes.len() - 1);
         let saved_out = std::mem::take(&mut self.out);
@@ -10545,12 +10652,30 @@ impl Gen {
         let text = if inline {
             if let Stmt::Expr(x) = &body.stmts[0] {
                 let v = if want_value { self.expr_owned(x)? } else { format!("{{ {}; }}", self.expr_stmt(x)?) };
-                if negate { format!("{}|{}| !({})", mv, pattern, v) } else { format!("{}|{}| {}", mv, pattern, v) }
+                match &fallible {
+                    // said, so that `?`'s error type is known to Rust; a bare
+                    // value is the implied `Ok` (or `Some`)
+                    Some(out) => {
+                        let vt = self.ty_of(x).materialized();
+                        let v = match (out, &vt) {
+                            (_, Type::Result(..) | Type::Option(_) | Type::Unknown) => v,
+                            (Type::Option(_), _) => format!("Some({})", v),
+                            _ => format!("Ok({})", v),
+                        };
+                        format!("{}|{}| -> {} {{ {} }}", mv, pattern, self.rt(out), v)
+                    }
+                    None if negate => format!("{}|{}| !({})", mv, pattern, v),
+                    None => format!("{}|{}| {}", mv, pattern, v),
+                }
             } else {
                 unreachable!()
             }
         } else {
-            self.out.push_str(&format!("{}|{}| {}{{\n", mv, pattern, if negate { "!" } else { "" }));
+            let said = match &fallible {
+                Some(out) => format!("-> {} ", self.rt(out)),
+                None => String::new(),
+            };
+            self.out.push_str(&format!("{}|{}| {}{}{{\n", mv, pattern, said, if negate { "!" } else { "" }));
             self.nested_block(body, want_value)?;
             self.out.push_str(&"    ".repeat(base));
             self.out.push('}');
@@ -10562,6 +10687,8 @@ impl Gen {
         self.loop_depth = saved_loop;
         self.in_block = saved_in_block;
         self.tail_of_fn = saved_tail;
+        self.current_ret = saved_ret;
+        self.current_fn = saved_fn;
         // a lambda inside a declared block does not end that block: what the
         // block promised is still owed after this closure
         self.block_ret = saved_block_ret;
@@ -10888,6 +11015,24 @@ impl Gen {
                 let copy = if made { "" } else { ".clone()" };
                 return Ok(format!("({}){}.map({})", r, copy, f));
             }
+            (Type::Option(inner), "and_then") | (Type::Result(inner, _), "and_then") => {
+                let inner = (**inner).clone();
+                let bt = if matches!(rt, Type::Result(..)) { self.fallible_body_type(params, &inner, false, body) } else { self.lambda_body_type(params, &inner, false, None, body).materialized() };
+                let fits = match &rt {
+                    Type::Option(_) => matches!(bt, Type::Option(_) | Type::Unknown),
+                    _ => matches!(bt, Type::Result(..) | Type::Unknown),
+                };
+                if !fits {
+                    let (what, want) = if matches!(rt, Type::Option(_)) { ("an optional value", "a `T?`") } else { ("a `T or Error`", "a `T or Error`") };
+                    return Err(LumeError::new(lam.line, lam.col, format!("the block of `and_then` gives {}, but on {} it must give {}", a_type(&bt), what, want))
+                        .with_help("for a block that always gives a value, use `map`"));
+                }
+                let r = self.expr(recv)?;
+                self.fallible_block = Some(bt.clone()).filter(|t| matches!(t, Type::Result(..) | Type::Option(_)));
+                let f = self.gen_lambda(params, body, &inner, false, false, true, None, lam);
+                self.fallible_block = None;
+                return Ok(format!("({}).clone().and_then({})", r, f?));
+            }
             (Type::Result(_, err), "map_error") => {
                 let err = (**err).clone();
                 // the block must give an `Error`: what the failure becomes
@@ -10984,6 +11129,17 @@ impl Gen {
             "flat_map" => {
                 let f = self.gen_lambda(params, body, &elem, by_ref, false, true, None, lam)?;
                 format!("{}.flat_map({}).collect::<Vec<_>>()", it, f)
+            }
+            "try_map" => {
+                let bt = self.fallible_body_type(params, &elem, by_ref, body);
+                if !matches!(bt, Type::Result(..) | Type::Unknown) {
+                    return Err(LumeError::new(lam.line, lam.col, format!("the block of `try_map` gives {}, but it must give a `T or Error`", a_type(&bt)))
+                        .with_help("for a block that cannot fail, use `map`"));
+                }
+                self.fallible_block = Some(bt.clone()).filter(|t| matches!(t, Type::Result(..)));
+                let f = self.gen_lambda(params, body, &elem, by_ref, false, true, None, lam);
+                self.fallible_block = None;
+                format!("{}.map({}).collect::<Result<Vec<_>, _>>()", it, f?)
             }
             "map" => {
                 let f = self.gen_lambda(params, body, &elem, by_ref, false, true, None, lam)?;
@@ -12456,7 +12612,7 @@ impl Gen {
                     let help = if self.block_ret.is_some() {
                         "handle the missing or failed value with `match` or `.or(default)` inside the block, or declare the block `(T) -> U or Error` so `?` has somewhere to go"
                     } else {
-                        "handle the missing or failed value with `match` or `.or(default)` inside the block"
+                        "handle the missing or failed value with `match` or `.or(default)` inside the block; for a list whose items may each fail, `try_map`'s block may use `?`"
                     };
                     return Err(LumeError::new(e.line, e.col, "`?` cannot be used inside a block").with_help(help));
                 }
@@ -13509,7 +13665,7 @@ impl Gen {
                     }
                 }
                 if let Type::Option(inner) = &rt {
-                    if !matches!(name.as_str(), "or" | "some?" | "none?" | "or_error" | "map" | "to_s" | "to_str") {
+                    if !matches!(name.as_str(), "or" | "some?" | "none?" | "or_error" | "map" | "and_then" | "to_s" | "to_str") {
                         let known = match &**inner {
                             Type::Named(tn) => self.methods_of(tn).map(|m| m.contains_key(name)).unwrap_or(false)
                                 || self.structs.get(tn).map(|s| s.fields.iter().any(|(n, _)| n == name)).unwrap_or(false),
@@ -14318,12 +14474,12 @@ fn builtins_for(recv: &Type) -> Vec<&'static str> {
         Type::List(_) => vec![
             "len", "empty?", "any?", "all?", "first", "last", "max", "min", "sum", "sort", "sort_by", "reverse", "push", "pop", "contains?",
             "join", "map", "filter", "reject", "each", "count", "find", "take", "skip", "take_while", "fold", "min_by", "max_by", "enumerate",
-            "to_list", "zip", "flatten", "uniq", "index_of", "insert", "remove_at", "avg", "group_by", "partition", "flat_map", "to_set", "at",
+            "to_list", "zip", "flatten", "uniq", "index_of", "insert", "remove_at", "avg", "group_by", "partition", "flat_map", "try_map", "to_set", "at",
         ],
         Type::Iter(..) => vec![
             "len", "empty?", "any?", "all?", "first", "last", "max", "min", "sum", "sort", "sort_by", "reverse", "contains?", "join", "map",
             "filter", "reject", "each", "count", "find", "take", "skip", "take_while", "fold", "min_by", "max_by", "enumerate", "to_list",
-            "zip", "flatten", "uniq", "index_of", "avg", "group_by", "partition", "flat_map", "to_set", "at",
+            "zip", "flatten", "uniq", "index_of", "avg", "group_by", "partition", "flat_map", "try_map", "to_set", "at",
         ],
         Type::Map(..) => vec!["len", "empty?", "any?", "contains?", "keys", "values", "to_list", "remove", "get", "merge", "filter", "reject", "map_values", "each", "count", "all?", "find"],
         // items that arrive later: awaited one at a time, or all of them
@@ -14341,8 +14497,8 @@ fn builtins_for(recv: &Type) -> Vec<&'static str> {
             "len", "empty?", "any?", "contains?", "add", "remove", "to_list", "union", "intersect", "diff", "subset?", "superset?", "sort", "max", "min", "sum", "first", "each",
             "map", "filter", "reject", "count", "all?", "find", "fold", "join", "group_by", "partition", "flat_map", "sort_by", "min_by", "max_by",
         ],
-        Type::Option(_) => vec!["or", "some?", "none?", "or_error", "map"],
-        Type::Result(..) => vec!["or", "ok?", "error?", "error", "ok", "map", "map_error"],
+        Type::Option(_) => vec!["or", "some?", "none?", "or_error", "map", "and_then"],
+        Type::Result(..) => vec!["or", "ok?", "error?", "error", "ok", "map", "map_error", "and_then"],
         Type::Int => vec!["to_float", "to_int", "abs", "pad", "pad_right", "max", "min", "clamp", "pow", "even?", "odd?", "to_char", "decimals"],
         Type::Float => vec!["to_int", "to_float", "sqrt", "floor", "ceil", "round", "abs", "pad", "pad_right", "max", "min", "clamp", "pow", "decimals"],
         Type::Bool => vec!["pad", "pad_right"],
@@ -14655,6 +14811,83 @@ fn calls_self_with_block(body: &Block, name: &str) -> bool {
         }
     }
     body.stmts.iter().any(|st| st_(st, name))
+}
+
+/// What each `x?` in a statement tries, outside any block inside it, with
+/// `s.to_int?` — a method named `to_int?` as the parser leaves it — read as
+/// `s.to_int` tried.
+fn stmt_tries(s: &Stmt, out: &mut Vec<Expr>) {
+    fn blk(b: &Block, out: &mut Vec<Expr>) {
+        for s in &b.stmts {
+            stmt_tries(s, out);
+        }
+    }
+    fn ex(e: &Expr, out: &mut Vec<Expr>) {
+        match &e.kind {
+            ExprKind::Try(x) => {
+                out.push((**x).clone());
+                ex(x, out);
+            }
+            ExprKind::Lambda { .. } | ExprKind::Spawn(_) => {}
+            ExprKind::Method { recv, name, args } => {
+                if let Some(bare) = name.strip_suffix('?') {
+                    out.push(Expr::new(ExprKind::Method { recv: recv.clone(), name: bare.to_string(), args: args.clone() }, e.line, e.col));
+                }
+                ex(recv, out);
+                args.iter().for_each(|a| ex(&a.value, out));
+            }
+            ExprKind::Call { args, .. } => args.iter().for_each(|a| ex(&a.value, out)),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                ex(lhs, out);
+                ex(rhs, out);
+            }
+            ExprKind::Unary { expr: x, .. } | ExprKind::Some(x) | ExprKind::Ok(x) | ExprKind::Puts(x) | ExprKind::Warn(x) | ExprKind::TupleIndex { recv: x, .. } => ex(x, out),
+            ExprKind::Str(ps) => ps.iter().for_each(|p| if let StrPiece::Expr(x) = p { ex(x, out) }),
+            ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().for_each(|x| ex(x, out)),
+            ExprKind::Index { recv, index } => {
+                ex(recv, out);
+                ex(index, out);
+            }
+            ExprKind::If { branches, else_block } => {
+                for (c, b) in branches {
+                    ex(c, out);
+                    blk(b, out);
+                }
+                if let Some(b) = else_block {
+                    blk(b, out);
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                ex(scrutinee, out);
+                arms.iter().for_each(|a| blk(&a.body, out));
+            }
+            _ => {}
+        }
+    }
+    match s {
+        Stmt::Bind { value, .. } | Stmt::Var { value, .. } | Stmt::OpAssign { value, .. } | Stmt::Destructure { value, .. } => ex(value, out),
+        Stmt::Expr(e) => ex(e, out),
+        Stmt::Return { value: Some(v), .. } => ex(v, out),
+        _ => {}
+    }
+}
+
+/// The value of the first `return` in a block, outside any block inside it.
+fn block_first_return(b: &Block) -> Option<&Expr> {
+    fn st(s: &Stmt) -> Option<&Expr> {
+        match s {
+            Stmt::Return { value, .. } => value.as_ref(),
+            Stmt::Expr(e) => match &e.kind {
+                ExprKind::If { branches, else_block } => branches.iter().find_map(|(_, b)| block_first_return(b)).or_else(|| else_block.as_ref().and_then(block_first_return)),
+                ExprKind::Match { arms, .. } => arms.iter().find_map(|a| block_first_return(&a.body)),
+                _ => None,
+            },
+            Stmt::While { body, .. } => block_first_return(body),
+            Stmt::For { body, .. } => block_first_return(body),
+            _ => None,
+        }
+    }
+    b.stmts.iter().find_map(st)
 }
 
 /// The first `x?` a statement runs, outside any block or task inside it:

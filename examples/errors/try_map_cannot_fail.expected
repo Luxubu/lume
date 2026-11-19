@@ -1,0 +1,6 @@
+error: the block of `try_map` gives an `Int`, but it must give a `T or Error`
+  --> examples/errors/try_map_cannot_fail.lume:3:23
+  |
+3 |   puts [1, 2].try_map { |n| n + 1 }
+  |                       ^
+  help: for a block that cannot fail, use `map`

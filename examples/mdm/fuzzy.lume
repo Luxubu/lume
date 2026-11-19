@@ -54,9 +54,7 @@ pub def levenshtein(a: Str, b: Str) -> Int:
     for i, x in xs.enumerate:
       cost = if x == y: 0 else: 1
       curr[i + 1] = (curr.at(i) + 1).min(prev.at(i + 1) + 1).min(prev.at(i) + cost)
-    done = curr
-    curr = prev
-    prev = done
+    (prev, curr) = (curr, prev)
   prev.at(m)
 
 def first_lower(s: Str) -> Str = s.trim.slice(0, 1).downcase
