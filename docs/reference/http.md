@@ -220,6 +220,7 @@ def main -> () or Error:
 | `headers`, `header(name)` | as a `Response`'s: names in lower case, found in any case |
 | `body`, `json` | the body as text, or parsed: an `Error` for a body that is not JSON, ``the body is not JSON: ...`` with the parser's words |
 | `params` | the query's names and values, decoded as `http.parse_form` decodes them |
+| `cookie(name)` | `Str?`: the value of the cookie of that name the request sent, read from its `Cookie` header |
 | `form` | a form sent as the body, decoded the same way |
 | `respond(reply)` | sends the answer: `() or Error` |
 
@@ -239,6 +240,14 @@ ends.
 | `.header(name, value)` | one more header; of two with one name, in any case, only the later is sent |
 | `.with_body(text, content_type)` | a body, in place of the one before |
 | `.with_file(path, content_type)` | a file as the body, sent as it is on disk — an image, a font — and read as it is sent, never held whole |
+| `.set_cookie(name, value, max_age)` | a cookie the browser keeps for `max_age` seconds and sends back on each request: `HttpOnly`, so a page's scripts cannot read it, `SameSite=Lax`, and for every path |
+| `.clear_cookie(name)` | tells the browser to forget a cookie: a sign-out |
+
+**A session in a cookie**: signing in answers with
+`.set_cookie("session", token, 8 * 60 * 60)`, and each request after it
+finds the token with `req.cookie("session")`. The token is the browser's
+proof of who it is, so keep only a hash of it (`crypto.sha256`) where it
+is looked up; `verity-lume` does so.
 
 `requests` handles one request at a time: the next waits until this one is
 answered. A `for` over it ends when the server is closed, or at a `break`,
@@ -287,7 +296,9 @@ kind.
 
 Each of these could come later without changing what is here:
 
-- **Cookies:** there is no cookie jar. Send and read the `Cookie` and
-  `Set-Cookie` headers yourself.
+- **Cookies, for a client:** there is no cookie jar. Send and read the
+  `Cookie` and `Set-Cookie` headers yourself; a server has `req.cookie`
+  and `.set_cookie`. A cookie with a `Domain`, or `Secure` for `https://`,
+  is a `Set-Cookie` header written as `.header` writes any.
 - **For serving**: TLS (`https://`), a body read as it arrives, and
   answers sent as they are made.

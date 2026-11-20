@@ -432,6 +432,9 @@ pub struct Incoming:
   # a form sent as the body, decoded the same way
   def form -> [(Str, Str)] or Error = parse_form(body)
 
+  # the value of the cookie `name` the client sent, from its `Cookie` header
+  def cookie(name: Str) -> Str? = cookie_in(header("cookie").or(""), name)
+
   # Sends the answer. A request is answered once: a second time is an `Error`.
   def respond(r: Reply) -> () or Error:
     return Error("#{r.status} is not an HTTP status: one from 100 to 599") if r.status < 100 or r.status > 599
@@ -489,6 +492,20 @@ pub struct Reply:
   def with_file(path: Str, content_type: Str) -> Reply = Reply(status: status, headers: typed(content_type), body: "", body_file: path)
 
   def typed(content_type: Str) -> [(Str, Str)] = headers.reject { |h| h.0.downcase == "content-type" }.to_list + [("Content-Type", content_type)]
+
+  # a cookie for the client to keep `max_age` seconds and send back: the
+  # page's script cannot read it (`HttpOnly`), another site's request does
+  # not carry it (`SameSite=Lax`), and every path of this server gets it.
+  # A reply sets one cookie.
+  def set_cookie(name: Str, value: Str, max_age: Int) -> Reply =
+    header("Set-Cookie", "#{name}=#{value}; Path=/; Max-Age=#{max_age}; HttpOnly; SameSite=Lax")
+
+  # the cookie `name` gone from the client: set empty, to last no time
+  def clear_cookie(name: Str) -> Reply = set_cookie(name, "", 0)
+
+# A cookie's value in a `Cookie` header, `a=1; b=2`: the first of its name.
+def cookie_in(header: Str, name: Str) -> Str? =
+  header.split(";").map { |p| p.trim }.find { |p| p.starts_with?("#{name}=") }.map { |p| p.slice(name.len + 1, p.len - name.len - 1) }
 
 # The headers as they are sent: one of each name, in any case, the later
 # taking the place of the earlier where it stood.
@@ -689,4 +706,13 @@ test "a folder's files, and nothing outside it":
   assert serve_app(site, asked("GET", "/a/page")).map { |r| r.body_file } == Some(Path.join(site, "index.html"))
   assert serve_app(site, asked("GET", "/missing.js")) == None
   Dir.remove(root)!
+
+test "a cookie sent, and one set":
+  assert cookie_in("theme=dark; sid=abc=; x=1", "sid") == Some("abc=")
+  assert cookie_in("sid=1", "s") == None
+  assert cookie_in("", "sid") == None
+  assert asked("GET", "/").cookie("sid") == None
+  r = reply(200, "ok").set_cookie("sid", "t0k3n", 3600)
+  assert r.headers.find { |k, _| k == "Set-Cookie" }.map { |kv| kv.1 } == Some("sid=t0k3n; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax")
+  assert reply(200, "").clear_cookie("sid").headers.any? { |k, v| k == "Set-Cookie" and v.contains?("Max-Age=0") }
 

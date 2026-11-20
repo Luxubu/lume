@@ -9,6 +9,14 @@
   and hex, `crypto.equal` for secrets in constant time, and values signed so
   they cannot be changed unseen (`crypto.sign`, `crypto.unsign`).
   [Crypto](docs/reference/crypto.md).
+- **Preview: cookies for a server.** `req.cookie(name)` reads one the
+  browser sent; `.set_cookie(name, value, max_age)` sets one, `HttpOnly`
+  and `SameSite=Lax`, and `.clear_cookie(name)` forgets it.
+  [HTTP](docs/reference/http.md#serving).
+- **Fixed**: a program importing a Rust crate that a package it uses
+  imports too — `import rust.sha2` beside the `crypto` package — named the
+  crate twice in the `Cargo.toml` Lume writes, which Cargo refused. It is
+  named once.
 - **Fixed**: a function named as a Rust crate the file imports —
   `def base64` beside `import rust.base64` — reached rustc. A crate's own
   name needs no `use` in the Rust Lume writes, and has none now.

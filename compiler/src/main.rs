@@ -124,8 +124,14 @@ fn compile_to_rust(path: &Path, test_mode: bool) -> Result<Compiled, String> {
     let package_of: std::collections::HashMap<String, String> = modules.iter().filter_map(|m| m.package.clone().map(|p| (m.id.clone(), p))).collect();
     let mut crate_infos: std::collections::HashMap<(String, String), bridge::CrateInfo> = std::collections::HashMap::new();
     if !crate_imports.is_empty() {
-        let mut pre_deps: Vec<(String, String)> = crate_imports.iter().map(|(k, v, _)| (k.clone(), v.clone())).collect();
-        pre_deps.dedup();
+        // one entry a crate, however many files and packages import it:
+        // Cargo refuses a key twice
+        let mut pre_deps: Vec<(String, String)> = Vec::new();
+        for (k, v, _) in &crate_imports {
+            if !pre_deps.iter().any(|(pk, _)| pk == k) {
+                pre_deps.push((k.clone(), v.clone()));
+            }
+        }
         if any_async {
             pre_deps.push(tokio_dep());
         }
@@ -262,7 +268,7 @@ fn compile_to_rust(path: &Path, test_mode: bool) -> Result<Compiled, String> {
             if let Some((_, v, _)) = crate_imports.iter().find(|(k, v, _)| *k == d.0 && !v.is_empty()) {
                 d.1 = v.clone();
             }
-            if !deps.contains(&d) {
+            if !deps.iter().any(|(k, _)| *k == d.0) {
                 deps.push(d);
             }
         }
