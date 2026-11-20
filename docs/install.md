@@ -84,6 +84,11 @@ Rust, `lume run` and `lume test` stop the program when an `Int` overflows,
 and `lume build` does not check, unless given `--checked`; see
 [Numbers](reference/numbers.md#what-stops-the-program).
 
+`lume run` and `lume test` end with the program's own exit code. A program a
+signal stops — killed, or crashed — is named with the signal,
+``error: `.lume/main` was stopped by signal 9 (killed)``, and `lume` exits
+128 + the signal's number, as a shell does.
+
 Warnings are shown when a program is compiled, as cargo shows them, not
 again each time an unchanged program runs. `lume check` always shows them.
 

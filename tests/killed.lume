@@ -1,0 +1,5 @@
+# A program a signal stops: `lume run` says so, and exits as a shell would,
+# 128 + 9. (Run by tools/lumecheck/plan.lume; Unix only.)
+def main:
+  _ = Process.run("sh", ["-c", "kill -9 $PPID"])
+  puts "never printed"

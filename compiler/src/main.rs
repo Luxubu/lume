@@ -640,9 +640,41 @@ fn build_with_cargo(path: &Path, rust: &str, deps: &[(String, String)], bin: &Pa
         return Err(rustc_failed_banner(has_rust_blocks, &src_dir.join("main.rs"), "cargo", &err));
     }
     let built = shared_target_dir().join(profile).join(format!("{}{}", cargo_bin_name(path), env::consts::EXE_SUFFIX));
-    fs::copy(&built, bin).map_err(|e| format!("error: cannot copy `{}` to `{}`: {}", built.shown(), bin.shown(), e))?;
+    // copied beside it, then renamed over it: a new file, never the old one
+    // written in place. macOS kills a program whose file was rewritten
+    // after it ran, its code signature no longer the one it remembers.
+    let fresh = bin.with_extension("new");
+    fs::copy(&built, &fresh).map_err(|e| format!("error: cannot copy `{}` to `{}`: {}", built.shown(), fresh.shown(), e))?;
+    if fs::rename(&fresh, bin).is_err() {
+        let _ = fs::remove_file(bin);
+        fs::rename(&fresh, bin).map_err(|e| format!("error: cannot put the program at `{}`: {}", bin.shown(), e))?;
+    }
     prune_shared_cache(&shared_target_dir().join(profile));
     Ok(())
+}
+
+/// Ends `lume` as the program it ran ended: with its exit code, or, for one a
+/// signal stopped, saying which, with the code a shell gives it (128 + n).
+fn exit_as(bin: &Path, status: process::ExitStatus) -> ! {
+    if let Some(code) = status.code() {
+        process::exit(code);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            let what = match sig {
+                9 => " (killed)",
+                11 => " (a crash: segmentation fault)",
+                6 => " (aborted)",
+                15 => " (terminated)",
+                _ => "",
+            };
+            eprintln!("error: `{}` was stopped by signal {}{}", bin.shown(), sig, what);
+            process::exit(128 + sig);
+        }
+    }
+    process::exit(1)
 }
 
 /// How many programs the shared cache keeps the build of, per profile:
@@ -1117,7 +1149,7 @@ fn main() {
                     eprintln!("error: cannot run `{}`: {}", bin.shown(), e);
                     process::exit(1);
                 });
-            process::exit(status.code().unwrap_or(1));
+            exit_as(&bin, status);
         }
         "fmt" if pkg_root.is_some() => {
             let mode = args.get(2).map(|s| s.as_str()).unwrap_or("");
@@ -1219,7 +1251,7 @@ fn main() {
                 eprintln!("error: cannot run `{}`: {}", bin.shown(), e);
                 process::exit(1);
             });
-            process::exit(status.code().unwrap_or(1));
+            exit_as(&bin, status);
         }
         _ => usage(),
     }

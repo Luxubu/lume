@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Fixed, on macOS: a program rebuilt while an earlier build of it had
+  run could be killed as it started**, and `lume run` ended with exit 1 and
+  no word. The build was written over the old file, whose code signature
+  macOS remembered. It is put in place as a new file now.
+- **A program a signal stops** is named, with the signal:
+  ``error: `.lume/main` was stopped by signal 9 (killed)``, and `lume run`
+  and `lume test` exit 128 + its number, as a shell does. It was exit 1,
+  silently.
 - **Preview: serving files**, for a web app built with React, Vue or any
   tool: `http.serve_file(root, req)` answers a `GET` or `HEAD` with the file
   of a folder the path names, and `http.serve_app(root, req)` with the
