@@ -97,6 +97,10 @@ BOTH
 exit: 0
 name = "text"
 name = "web"
+--- a repository with two packages of one name: the shallower is found
+fetching `csv` from <tmp>/twins.git
+packages/csv
+exit: 0
 --- a path dependency cannot be updated
 error: `colors` comes from a path, so there is nothing to update
   help: `lume update` moves packages that come from git

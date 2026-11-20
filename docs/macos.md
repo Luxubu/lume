@@ -35,7 +35,7 @@ Take a release, not whatever `master` holds today:
 ```sh
 git clone https://github.com/Luxubu/lume ~/lume
 cd ~/lume
-git checkout v1.4.0
+git checkout v1.4.1
 ./install.sh
 ```
 
@@ -77,7 +77,7 @@ go to definition and completion. It needs Node.js, for packaging it:
 cd ~/lume/editors/vscode
 npm install
 npx @vscode/vsce package
-code --install-extension lume-1.4.0.vsix
+code --install-extension lume-1.4.1.vsix
 ```
 
 It runs `lume lsp`, so `lume` must be on the `PATH` VS Code sees, or its
@@ -105,8 +105,8 @@ name = "todo_api"
 version = "0.1.0"
 
 [dependencies]
-http = { git = "https://github.com/Luxubu/lume", tag = "v1.4.0" }
-json = { git = "https://github.com/Luxubu/lume", tag = "v1.4.0" }
+http = { git = "https://github.com/Luxubu/lume", tag = "v1.4.1" }
+json = { git = "https://github.com/Luxubu/lume", tag = "v1.4.1" }
 ```
 
 The first build fetches them and writes **`lume.lock`**, the exact commit of

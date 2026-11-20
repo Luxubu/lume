@@ -320,32 +320,31 @@ fn git_url(root: &Path, url: &str) -> String {
 }
 
 /// The folder below `dir`, at most `depth` levels down, holding a
-/// `lume.toml` whose package is `name`.
+/// `lume.toml` whose package is `name`: the shallowest, level by level, so
+/// a repository's `packages/csv` is found before an example's own `csv`
+/// deeper down; of two at one level, one in a folder named `packages`.
 fn find_package(dir: &Path, name: &str, depth: usize) -> Option<PathBuf> {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-    entries.sort();
-    for sub in &entries {
-        let hidden = sub.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(true);
-        if hidden {
-            continue;
-        }
-        let f = sub.join(FILE);
-        if f.is_file() {
-            if let Ok(m) = read(&f) {
-                if m.name == name {
-                    return Some(sub.clone());
-                }
+    let visible = |p: &PathBuf| !p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(true);
+    let mut level: Vec<PathBuf> = vec![dir.to_path_buf()];
+    for _ in 0..depth {
+        let mut next: Vec<PathBuf> = Vec::new();
+        for d in &level {
+            if let Ok(rd) = std::fs::read_dir(d) {
+                next.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && visible(p)));
             }
         }
-    }
-    if depth > 1 {
-        for sub in &entries {
-            if sub.file_name().map(|n| !n.to_string_lossy().starts_with('.')).unwrap_or(false) {
-                if let Some(found) = find_package(sub, name, depth - 1) {
-                    return Some(found);
-                }
-            }
+        next.sort();
+        let found: Vec<&PathBuf> = next
+            .iter()
+            .filter(|sub| {
+                let f = sub.join(FILE);
+                f.is_file() && read(&f).map(|m| m.name == name).unwrap_or(false)
+            })
+            .collect();
+        if let Some(best) = found.iter().find(|p| p.parent().and_then(|q| q.file_name()).map(|n| n == "packages").unwrap_or(false)).or(found.first()) {
+            return Some((*best).clone());
         }
+        level = next;
     }
     None
 }

@@ -118,6 +118,19 @@ printf 'import web\nimport text\n\ndef main:\n  puts web.page("hi")\n  puts text
 run "$tmp/usesduo" run
 grep '^name' "$tmp/usesduo/lume.lock"
 
+step "a repository with two packages of one name: the shallower is found"
+mkdir -p "$tmp/src/twins/packages/csv" "$tmp/src/twins/examples/tool/csv" && cd "$tmp/src/twins" || exit 1
+g init -q .
+printf '[package]\nname = "csv"\nversion = "1.0.0"\n' > packages/csv/lume.toml
+printf 'pub def which -> Str = "packages/csv"\n' > packages/csv/lib.lume
+printf '[package]\nname = "csv"\nversion = "0.1.0"\n' > examples/tool/csv/lume.toml
+printf 'pub def which -> Str = "examples/tool/csv"\n' > examples/tool/csv/lib.lume
+g add -A && g commit -qm one && g tag v1 && g clone -q --bare . "$tmp/twins.git"
+mkdir -p "$tmp/usestwins"
+printf '[package]\nname = "usestwins"\nversion = "0.1.0"\n\n[dependencies]\ncsv = { git = "../twins.git", tag = "v1" }\n' > "$tmp/usestwins/lume.toml"
+printf 'import csv\n\ndef main:\n  puts csv.which\n' > "$tmp/usestwins/main.lume"
+run "$tmp/usestwins" run
+
 step "a path dependency cannot be updated"
 mkdir -p "$tmp/local"
 printf '[package]\nname = "local"\nversion = "0.1.0"\n\n[dependencies]\ncolors = { path = "../src/colors" }\n' > "$tmp/local/lume.toml"

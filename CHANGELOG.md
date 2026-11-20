@@ -1,5 +1,34 @@
 # Changes
 
+## 1.4.1 — the right `csv` from git
+
+A fix. Nothing else changed: the packages are as they were in 1.4.0.
+
+```sh
+cd lume && git fetch --tags && git checkout v1.4.1 && ./install.sh
+```
+
+Take the packages with `tag = "v1.4.1"`.
+
+### Fixed
+
+- **`csv = { git = "https://github.com/Luxubu/lume", tag = "v1.4.0" }`
+  took the wrong package**: `examples/csvq/csv/`, lunch 22's, which is
+  named `csv` too, and has no `write`. A package in a repository is the
+  shallowest of its name now, folder level by folder level, so
+  `packages/csv` is found before an example's own; of two at one level,
+  the one in `packages/`.
+- **A checkout of a package from git** was once refused by git as changed
+  under it, while another fetch wrote to the cache; it is copied now, not
+  hardlinked.
+
+### How it was checked
+
+- The suite, with a repository holding two packages of one name in
+  `tests/git_packages.sh`.
+- `http`, `json`, `postgres` and `csv` taken from GitHub at the tag, each
+  used against PostgreSQL.
+
 ## 1.4.0 — PostgreSQL, settled
 
 Seven milestones after 1.3.0 (139–145). The `postgres` package, a preview

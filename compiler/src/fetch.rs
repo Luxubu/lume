@@ -260,7 +260,9 @@ fn make_checkout(db: &Path, commit: &str, dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let tmp = parent.join(format!(".{}.tmp", dir.file_name().unwrap().to_string_lossy()));
     let _ = std::fs::remove_dir_all(&tmp);
-    git(&["clone", "--quiet", "--no-checkout", &db.shown().to_string(), &tmp.shown().to_string()], None)?;
+    // copied, not hardlinked: a hardlinked clone of a cache another fetch
+    // has just written into was once refused by git as changed under it
+    git(&["clone", "--quiet", "--no-hardlinks", "--no-checkout", &db.shown().to_string(), &tmp.shown().to_string()], None)?;
     git(&["checkout", "--quiet", commit], Some(&tmp))?;
     let _ = std::fs::remove_dir_all(tmp.join(".git"));
     std::fs::rename(&tmp, dir).map_err(|e| e.to_string())
