@@ -21,6 +21,7 @@ mod ast;
 mod bridge;
 mod codegen;
 mod deprecated;
+mod derive;
 mod diag;
 mod lsp;
 mod error;

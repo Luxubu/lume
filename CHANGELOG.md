@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Preview: JSON from a type's fields.** In a program that uses the
+  `json` package, a struct or enum whose fields can all be JSON has
+  `to_json` and `T.from_json(doc)`, with nothing declared: objects keyed by
+  field name, a plain enum as a snake-case string, an enum with fields as
+  an object with its variant under `kind`. A read that fails says where:
+  `` `address.zip` is a number, not a string ``. A type's own methods win,
+  and a type that gets none is told why when one is called.
+  [JSON](docs/reference/json.md#a-types-json-from-its-fields).
+- **The `json` package**: maps with text keys have `to_json` (an object),
+  and values are read where they are with `json.str_at(v, at)` and its
+  kin, which `need_str` and the rest now use.
 - **Preview: the `crypto` package**, what an app's logins and keys need:
   `crypto.hash_password` and `crypto.verify_password` (argon2id),
   `crypto.sha256`, `crypto.sha512` and `crypto.hmac_sha256`, random tokens

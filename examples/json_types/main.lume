@@ -1,0 +1,66 @@
+# json_types — JSON from a type's fields: `to_json`, and `T.from_json(doc)`
+# with a message that says where in the document a value was wrong.
+
+import json
+import model
+import model.User
+import model.Topic
+
+def main -> () or Error:
+  ada = User(
+    id: 1,
+    name: "Ada",
+    role: model.Role.ReadOnly,
+    email: None,
+    address: model.Address(street: "1 Loop Rd", city: "Cambridge", zip: Some("02139")),
+    tags: ["admin", "ops"],
+    quota: {"disk": 10, "jobs": 3},
+    balance: model.Money(cents: 1250),
+    extra: json.parse("{\"theme\": \"dark\"}")?,
+  )
+  text = json.show(ada.to_json)
+  puts text
+
+  # and back: the same text again
+  back = User.from_json(json.parse(text)?)?
+  puts json.show(back.to_json) == text
+  puts "#{back.name} #{back.address.city} #{back.balance.cents}"
+
+  # an optional field may be missing or null
+  doc = json.parse("{\"id\": 2, \"name\": \"Bo\", \"role\": \"admin\", \"address\": {\"street\": \"x\", \"city\": \"y\"}, \"tags\": [], \"quota\": {}, \"balance\": \"0.05\", \"extra\": null}")?
+  bo = User.from_json(doc)?
+  puts "#{bo.email.or("no email")}, #{bo.address.zip.or("no zip")}, #{bo.balance.cents} cents"
+
+  # enums: a plain one is a string; one whose variants hold fields is an
+  # object with its variant under `kind`
+  shapes: [model.Shape] = [model.Shape.Circle(1.5), model.Shape.Rect(2.0, 3.0), model.Shape.Dot]
+  puts json.show(shapes.to_json)
+  puts json.show(model.Role.Steward.to_json)
+
+  tree = Topic(title: "root", children: [Topic(title: "a", children: []), Topic(title: "b", children: [Topic(title: "b1", children: [])])])
+  again = Topic.from_json(tree.to_json)?
+  puts again.children.map { |t| t.title }.join(", ")
+
+  # what was wrong, and where
+  bad = [
+    "[1, 2]",
+    "{\"id\": 1}",
+    "{\"id\": 1.5, \"name\": \"x\"}",
+    "{\"id\": 1, \"name\": \"x\", \"role\": \"boss\"}",
+    "{\"id\": 1, \"name\": \"x\", \"role\": \"admin\", \"address\": {\"street\": \"s\"}}",
+    "{\"id\": 1, \"name\": \"x\", \"role\": \"admin\", \"address\": {\"street\": \"s\", \"city\": \"c\", \"zip\": 2139}}",
+    "{\"id\": 1, \"name\": \"x\", \"role\": \"admin\", \"address\": {\"street\": \"s\", \"city\": \"c\"}, \"tags\": [\"a\", 7]}",
+    "{\"id\": 1, \"name\": \"x\", \"role\": \"admin\", \"address\": {\"street\": \"s\", \"city\": \"c\"}, \"tags\": [], \"quota\": {\"disk\": \"lots\"}}",
+    "{\"id\": 1, \"name\": \"x\", \"role\": \"admin\", \"address\": {\"street\": \"s\", \"city\": \"c\"}, \"tags\": [], \"quota\": {}, \"balance\": 12}",
+  ]
+  for text in bad:
+    match User.from_json(json.parse(text)?):
+      Ok(_) -> puts "read?"
+      Error(e) -> puts e.message
+  for text in ["{\"kind\": \"oval\"}", "{\"kind\": \"rect\", \"w\": 1}", "{\"w\": 1}"]:
+    match model.Shape.from_json(json.parse(text)?):
+      Ok(_) -> puts "read?"
+      Error(e) -> puts e.message
+  match Topic.from_json(json.parse("{\"title\": \"r\", \"children\": [{\"title\": \"a\", \"children\": [{\"title\": 3}]}]}")?):
+    Ok(_) -> puts "read?"
+    Error(e) -> puts e.message

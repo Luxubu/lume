@@ -3920,6 +3920,13 @@ impl Gen {
                     return Err(LumeError::new(line, col, format!("`{}` is used as a `{}` here, but it has no `{}` method", type_name(t), iface, m.join("`, `")))
                         .with_help(format!("`{}` has a field `{}`, but an interface asks for a method; rename the field, say to `{}_value`, and add `def {} -> {} = {}_value`", type_name(t), f, f, f, type_name(&ft), f)));
                 }
+                // `to_json`, which a type has from its fields unless one of
+                // them cannot be JSON: say which
+                if m.len() == 1 {
+                    if let Some(why) = crate::derive::why(&type_name(t), &m[0]) {
+                        return Err(LumeError::new(line, col, format!("`{}` is used as a `{}` here, but it has no `{}` method", type_name(t), iface, m[0])).with_help(why));
+                    }
+                }
                 Err(LumeError::new(line, col, format!("`{}` is used as a `{}` here, but it has no `{}` method", type_name(t), iface, m.join("`, `")))
                     .with_help(format!("`{}` needs: {}. Add {} to `{}`, or `extend {} with {}:`", iface, needs.join("; "), if m.len() == 1 { "it" } else { "them" }, type_name(t), type_name(t), iface)))
             }
@@ -10023,6 +10030,9 @@ impl Gen {
                 .with_help(format!("call it on the type: `{}.{}(...)`", tname.rsplit('.').next().unwrap_or(tname), name));
         }
         let e = LumeError::new(line, col, format!("`{}` has no field or method named `{}`", tname, name));
+        if let Some(why) = crate::derive::why(tname, name) {
+            return e.with_help(why);
+        }
         let fields: Vec<String> = self.structs.get(tname).map(|s| s.fields.iter().map(|(n, _)| n.clone()).collect()).unwrap_or_default();
         let methods: Vec<String> = self.methods_of(tname).map(|m| m.keys().cloned().collect()).unwrap_or_default();
         match self.suggest_from(name, fields.iter().cloned().chain(methods.iter().cloned())) {
@@ -13512,6 +13522,9 @@ impl Gen {
                         }
                         let statics: Vec<String> = self.structs[&key].statics.keys().cloned().collect();
                         let err = LumeError::new(e.line, e.col, format!("`{}` has no function `{}`", tn, name));
+                        if let Some(why) = crate::derive::why(tn, name) {
+                            return Err(err.with_help(why));
+                        }
                         return Err(match self.suggest_from(name, statics.iter().cloned()) {
                             Some(sug) => err.with_help(format!("did you mean `{}.{}`?", tn, sug)),
                             None => err.with_help(format!("a function of the type is written inside it as `def self.{}(...)`; a value is made with `{}(...)`", name, tn)),
@@ -16071,6 +16084,10 @@ fn builtin_params(recv: &Type, name: &str) -> Option<Vec<Type>> {
         (Type::Option(_), "or_error") => vec![st()],
         _ => return None,
     })
+}
+
+pub fn a_type_pub(t: &Type) -> String {
+    a_type(t)
 }
 
 /// "a `Str`" / "an `Int`", for messages that name a type mid-sentence.

@@ -99,27 +99,10 @@ pub enum Json:
       Obj(_) -> get(key).or_error("`#{key}` is missing")
       _ -> Error("expected an object with `#{key}`, found #{a_kind(self)}")
 
-  def need_str(key: Str) -> Str or Error:
-    v = need(key)?
-    v.str.or_error("`#{key}` is #{a_kind(v)}, not a string")
-
-  def need_num(key: Str) -> Float or Error:
-    v = need(key)?
-    v.num.or_error("`#{key}` is #{a_kind(v)}, not a number")
-
-  def need_int(key: Str) -> Int or Error:
-    v = need(key)?
-    # a whole number too large for an `Int` to hold exactly is not a fraction
-    big = match v:
-      Num(n) -> n == n.floor and n.abs > BIGGEST_EXACT
-      _ -> false
-    if big:
-      return Error("`#{key}` is too large a number to be an `Int` exactly")
-    v.int.or_error("`#{key}` is #{a_kind(v)}, not a whole number")
-
-  def need_bool(key: Str) -> Bool or Error:
-    v = need(key)?
-    v.bool.or_error("`#{key}` is #{a_kind(v)}, not true or false")
+  def need_str(key: Str) -> Str or Error = str_at(need(key)?, key)
+  def need_num(key: Str) -> Float or Error = num_at(need(key)?, key)
+  def need_int(key: Str) -> Int or Error = int_at(need(key)?, key)
+  def need_bool(key: Str) -> Bool or Error = bool_at(need(key)?, key)
 
   # optional fields, as serde reads an `Option`: missing or `null` is
   # `None`, the right kind is `Some`, anything else is an error:
@@ -149,16 +132,90 @@ pub enum Json:
       Some(_) -> Some(need_bool(key)?)
 
   # the items of the array under a key
-  def need_items(key: Str) -> [Json] or Error:
-    v = need(key)?
-    match v:
-      Arr(xs) -> xs
-      _ -> Error("`#{key}` is #{a_kind(v)}, not an array")
+  def need_items(key: Str) -> [Json] or Error = items_at(need(key)?, key)
 
 # "a string", "an object": for messages
 def a_kind(j: Json) -> Str:
   k = j.kind
   if k == "null": "null" elif k == "object" or k == "array": "an #{k}" else: "a #{k}"
+
+# ---- reading a value where it is: what `need_…` use, and what the
+# `from_json` a struct gets from its fields calls. `at` is where the value
+# is, as `path` writes it ("members.2.name"), for the message; "" is the
+# document itself.
+
+def placed(at: Str) -> Str = if at == "": "the JSON" else: "`#{at}`"
+
+# `at` and one key or position more
+pub def at_key(at: Str, key: Str) -> Str = if at == "": key else: "#{at}.#{key}"
+
+pub def str_at(v: Json, at: Str) -> Str or Error = v.str.or_error("#{placed(at)} is #{a_kind(v)}, not a string")
+
+pub def num_at(v: Json, at: Str) -> Float or Error = v.num.or_error("#{placed(at)} is #{a_kind(v)}, not a number")
+
+pub def int_at(v: Json, at: Str) -> Int or Error:
+  # a whole number too large for an `Int` to hold exactly is not a fraction
+  big = match v:
+    Num(n) -> n == n.floor and n.abs > BIGGEST_EXACT
+    _ -> false
+  if big:
+    return Error("#{placed(at)} is too large a number to be an `Int` exactly")
+  v.int.or_error("#{placed(at)} is #{a_kind(v)}, not a whole number")
+
+pub def bool_at(v: Json, at: Str) -> Bool or Error = v.bool.or_error("#{placed(at)} is #{a_kind(v)}, not true or false")
+
+pub def items_at(v: Json, at: Str) -> [Json] or Error:
+  match v:
+    Arr(xs) -> xs
+    _ -> Error("#{placed(at)} is #{a_kind(v)}, not an array")
+
+# an object's value under `key`, or an error naming it
+pub def field_at(v: Json, key: Str, at: Str) -> Json or Error:
+  match v:
+    Obj(_) -> v.get(key).or_error("`#{at_key(at, key)}` is missing")
+    _ -> Error("#{placed(at)} is #{a_kind(v)}, not an object")
+
+# a document read as a document: it is one already
+pub def value_at(v: Json, _at: Str) -> Json or Error = v
+
+# the value under `key`, `null` when it is missing: for an optional field
+pub def field_or_null(v: Json, key: Str) -> Json = v.get(key).or(Null)
+
+# `null` is `None`; anything else is read by the block
+pub def opt_at[T](v: Json, read: (Json) -> T or Error) -> T? or Error:
+  if v.null?:
+    return None
+  Some(read(v)?)
+
+# each item of an array read by the block, given where it is
+pub def list_at[T](v: Json, at: Str, read: (Json, Str) -> T or Error) -> [T] or Error:
+  items_at(v, at)?.enumerate.try_map { |i, x| read(x, at_key(at, i.to_s)) }
+
+# each value of an object read by the block, given where it is: a map
+pub def map_at[T](v: Json, at: Str, read: (Json, Str) -> T or Error) -> {Str: T} or Error:
+  pairs = match v:
+    Obj(ps) -> ps
+    _ -> return Error("#{placed(at)} is #{a_kind(v)}, not an object")
+  var out: {Str: T} = {}
+  for k, x in pairs:
+    out[k] = read(x, at_key(at, k))?
+  out
+
+# a string that must be one of `names`: an enum's variant
+pub def name_at(v: Json, at: Str, names: [Str]) -> Str or Error:
+  s = str_at(v, at)?
+  if not names.contains?(s):
+    return Error("#{placed(at)} is `#{s}`, not one of #{names.map { |n| "`#{n}`" }.join(", ")}")
+  s
+
+# an object's `kind`, which must be one of `names`: an enum's variant
+pub def kind_at(v: Json, at: Str, names: [Str]) -> Str or Error = name_at(field_at(v, "kind", at)?, at_key(at, "kind"), names)
+
+# what a type's own `from_json` gave, its message saying where the value was
+pub def within[T](r: T or Error, at: Str) -> T or Error:
+  match r:
+    Ok(x) -> x
+    Error(e) -> if at == "": Error(e.message) else: Error("in `#{at}`: #{e.message}")
 
 # ---- encoding: a type that can be written as JSON
 
@@ -192,6 +249,10 @@ extend T? with ToJson where T: ToJson:
     match self:
       Some(v) -> v.to_json
       None -> Null
+
+# a map with text keys is an object, its keys in the map's order
+extend {Str: T} with ToJson where T: ToJson:
+  def to_json -> Json = Obj(self.to_list.map { |k, v| (k, v.to_json) }.to_list)
 
 # An object from its keys and values, in that order: `json.obj([("a", 1.to_json)])`.
 pub def obj(pairs: [(Str, Json)]) -> Json = Obj(pairs)
@@ -522,6 +583,13 @@ test "encoding":
   assert show([1, 2].to_json) == "[1,2]"
   assert show(["a", "b\n"].to_json) == "[\"a\",\"b\\n\"]"
   assert show(obj([("ok", true.to_json), ("n", 2.5.to_json)])) == "{\"ok\":true,\"n\":2.5}"
+
+test "a map is an object":
+  m = {"b": 2, "a": 1}
+  assert show(m.to_json) == "{\"b\":2,\"a\":1}"
+  back = map_at(m.to_json, "") { |x, at| int_at(x, at) }!
+  assert back == m
+  assert map_at(parse("{\"x\": true}")!, "counts") { |x, at| int_at(x, at) }.error.map { |e| e.message } == Some("`counts.x` is a bool, not a whole number")
 
 test "an optional value is JSON":
   name: Str? = Some("Ada")

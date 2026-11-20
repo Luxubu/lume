@@ -1,0 +1,21 @@
+{"id":1,"name":"Ada","role":"read_only","email":null,"address":{"street":"1 Loop Rd","city":"Cambridge","zip":"02139"},"tags":["admin","ops"],"quota":{"disk":10,"jobs":3},"balance":"12.50","extra":{"theme":"dark"}}
+true
+Ada Cambridge 1250
+no email, no zip, 5 cents
+[{"kind":"circle","r":1.5},{"kind":"rect","w":2,"h":3},{"kind":"dot"}]
+"steward"
+a, b
+the JSON is an array, not an object
+`name` is missing
+`id` is a number, not a whole number
+`role` is `boss`, not one of `admin`, `steward`, `read_only`
+`address.city` is missing
+`address.zip` is a number, not a string
+`tags.1` is a number, not a string
+`quota.disk` is a string, not a whole number
+in `balance`: a sum of money is a string, such as "12.50"
+`kind` is `oval`, not one of `circle`, `rect`, `dot`
+`h` is missing
+`kind` is missing
+`children.0.children.0.title` is a number, not a string
+exit: 0

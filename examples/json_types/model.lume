@@ -1,0 +1,56 @@
+# model.lume — types that say nothing of JSON, and need not: in a program
+# that uses the json package, each gets `to_json` and `from_json` from its
+# fields. Only `Money`, which writes its own, names `Json`.
+
+import json.Json
+
+pub enum Role:
+  Admin
+  Steward
+  ReadOnly
+
+pub enum Shape:
+  Circle(r: Float)
+  Rect(w: Float, h: Float)
+  Dot
+
+# money is kept in cents, and written as a decimal string: its own
+# `to_json` and `from_json` win over the ones its fields would give
+pub struct Money:
+  cents: Int
+
+  def to_json -> Json:
+    c = cents % 100
+    Json.Str("#{cents / 100}.#{if c < 10: "0" else: ""}#{c}")
+
+  def self.from_json(j: Json) -> Money or Error:
+    text = j.str.or_error("a sum of money is a string, such as \"12.50\"")?
+    parts = text.split(".")
+    if parts.len != 2:
+      return Error("`#{text}` is not a sum of money, such as \"12.50\"")
+    whole = parts.first.or("").to_int?
+    cents = parts.last.or("").to_int?
+    Money(cents: whole * 100 + cents)
+
+pub struct Address:
+  street: Str
+  city: Str
+  zip: Str?
+
+pub struct User:
+  id: Int
+  name: Str
+  role: Role
+  email: Str?
+  address: Address
+  tags: [Str]
+  # a map with text keys is an object
+  quota: {Str: Int}
+  balance: Money
+  # anything at all: a document as it came
+  extra: Json
+
+# a tree holds trees
+pub struct Topic:
+  title: Str
+  children: [Topic]

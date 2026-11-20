@@ -185,6 +185,7 @@ pub fn load_updating(entry: &Path, update: Update) -> Result<(Loaded, Vec<(Strin
         }
     }
     add_iterable(&mut out)?;
+    crate::derive::add_json(&mut out)?;
     Ok((Loaded { modules: out, packages: l.packages }, moved))
 }
 

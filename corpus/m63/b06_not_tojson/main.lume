@@ -1,22 +1,23 @@
 # b06 — a struct with no `to_json` passed where the json package's
-# `ToJson` is needed.
+# `ToJson` is needed: a field that cannot be JSON (a block) keeps it from
+# having one made from its fields.
 # Meant to FAIL.
 # EXPECTED OUTPUT:
 # error: `Plain` is used as a `ToJson` here, but it has no `to_json` method
-#   --> corpus/m63/b06_not_tojson/main.lume:22:13
+#   --> corpus/m63/b06_not_tojson/main.lume:23:13
 #    |
-# 22 |   puts emit(Plain(n: 1))
+# 22 |   puts emit(Plain(n: _ + 1))
 #    |             ^
-#   help: `ToJson` needs: def to_json -> Json. Add it to `Plain`, or `extend Plain with ToJson:`
+#   help: `Plain` gets no `to_json` from its fields: `n` is a `(Int) -> Int`, which has none. ...
 
 import json
 import json.Json
 import json.ToJson
 
 struct Plain:
-  n: Int
+  n: (Int) -> Int
 
 def emit(x: ToJson) -> Str = json.show(x.to_json)
 
 def main:
-  puts emit(Plain(n: 1))
+  puts emit(Plain(n: _ + 1))
