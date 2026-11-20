@@ -64,6 +64,7 @@ Each one has a `FINDINGS.md` or a `README.md` saying what it exposed.
 | `http_server/` | serving HTTP: a server and its own client in one program, on a port the system picks |
 | `postgres_demo/` | the `postgres` package against a real server: every parameter and column type it reads, `NULL`, JSON, and each way a statement fails |
 | `mdm/` | a slice of Verity, a master-data service, against PostgreSQL: fields normalized and SSNs hashed, Levenshtein and double metaphone, block keys, rules scored pair by pair, records joined into master records, a steward's review queue, records added one at a time, and a web page; Verity's own tests ported; `FINDINGS.md` says what it found |
+| `static_files/` | a built web app served by a Lume service: its API first, then a folder with `http.serve_app` — HTML, CSS, a hashed script, an image sent byte for byte, a page route, a `304`, and the paths it refuses |
 | `notes/` | a notes service over HTTP: a JSON store on disk, a task per request, JSON and form bodies, its own tests and client; `FINDINGS.md` says what building it found |
 | `csvq/` | a CSV query tool in three packages — `csv`, `table` and the program — with a small query language, stdin, and each package's own tests |
 

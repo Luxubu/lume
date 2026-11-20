@@ -131,6 +131,7 @@ rm -rf tests/stops/.lume tests/stops/shop/.lume"""
   all.push(suite.one("mdm", How.Skippable("skipped: no PostgreSQL to try (set LUME_PG_URL)"), "examples/mdm/check.sh \"$LUME\"", "examples/mdm/check.expected"))
   all.push(suite.one("notes", How.Skippable("skipped: no local connection allowed here"), "examples/notes/check.sh \"$LUME\"", "examples/notes/check.expected"))
   all.push(suite.one("http_server", How.Skippable("skipped: no local connection allowed here"), "examples/http_server/check.sh \"$LUME\"", "examples/http_server/check.expected"))
+  all.push(suite.one("static_files", How.Skippable("skipped: no local connection allowed here"), "examples/static_files/check.sh \"$LUME\"", "examples/static_files/check.expected"))
   # a review program that is a library: its tests are what it shows
   all.push(script("corpus/m144/c05_ledger tests", "\"$LUME\" test corpus/m144/c05_ledger/lib.lume 2>/dev/null; echo \"exit: $?\"; rm -rf corpus/m144/c05_ledger/.lume", "corpus/m144/c05_ledger/test.expected"))
   all.push(script("corpus/m137/c06_money tests", "cd corpus/m137/c06_money && \"$LUME\" test 2>/dev/null; echo \"exit: $?\"; rm -rf .lume", "corpus/m137/c06_money/test.expected"))

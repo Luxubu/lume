@@ -238,6 +238,7 @@ ends.
 | `http.reply_json(status, doc)` | a `Json` document, as `application/json` |
 | `.header(name, value)` | one more header; of two with one name, in any case, only the later is sent |
 | `.with_body(text, content_type)` | a body, in place of the one before |
+| `.with_file(path, content_type)` | a file as the body, sent as it is on disk — an image, a font — and read as it is sent, never held whole |
 
 `requests` handles one request at a time: the next waits until this one is
 answered. A `for` over it ends when the server is closed, or at a `break`,
@@ -249,6 +250,38 @@ listens on a port the system picks, and a task makes the requests it
 answers. `examples/notes/` is a whole service: notes kept in a JSON file,
 a task per request on one `shared var` store, and every method a REST
 service needs.
+
+### Serving files
+
+**`http.serve_file(root, req)` answers a `GET` or `HEAD` with a file of the
+folder `root`**, the one the request's path names, or gives `None` for the
+program's own routes, or a `404`, to answer. So a service answers its API
+first, then its files:
+
+```lume-skip
+def answer(req: http.Incoming) -> http.Reply:
+  if req.path.starts_with?("/api/"):
+    return api(req)
+  http.serve_app("dist", req).or(http.reply(404, "not found"))
+```
+
+| | gives | |
+|---|---|---|
+| `http.serve_file(root, req)` | `Reply?` | the file the path names; a folder's `index.html` for a folder |
+| `http.serve_app(root, req)` | `Reply?` | the same, and for a page's path that names no file — `/masters/42` — the folder's `index.html`, as an app built with React or Vue wants: its own routes show the page. A path with an extension, `/missing.js`, is still `None` |
+| `http.content_type(path)` | `Str` | what a file is by its extension, as `Content-Type` says it: `text/css; charset=utf-8`, `image/png`, `font/woff2`, … and `application/octet-stream` for one it does not know |
+
+What it will not serve is `None`, as a file that is not there is: a path
+outside `root` — `..`, written plainly or as `%2e%2e` — a hidden file such as
+`.env`, a path that does not decode, and any method but `GET` and `HEAD`.
+
+Each file goes with an `ETag`. A client that has it already, and says so with
+`If-None-Match`, gets a `304` with no body. A name a build tool has put a
+hash in, `app-4f2a9c1b.js`, may be kept by a cache for a year; any other is
+asked about again each time (`Cache-Control: no-cache`).
+
+`examples/static_files/` serves a folder to its own client, a file of each
+kind.
 
 ## Not in it yet
 

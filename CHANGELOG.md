@@ -1,5 +1,18 @@
 # Changes
 
+## Unreleased
+
+- **Preview: serving files**, for a web app built with React, Vue or any
+  tool: `http.serve_file(root, req)` answers a `GET` or `HEAD` with the file
+  of a folder the path names, and `http.serve_app(root, req)` with the
+  folder's `index.html` for a page's path that names none, as an app with
+  routes of its own wants. Each with its `Content-Type`, an `ETag` and a
+  `304`, a year's caching for a name with a build's hash in it; never a
+  path outside the folder, a hidden file, or another method.
+  `Reply.with_file(path, content_type)` sends a file as it is on disk,
+  images and fonts too. [HTTP](docs/reference/http.md#serving-files);
+  `examples/static_files/`.
+
 ## 1.4.1 — the right `csv` from git
 
 A fix. Nothing else changed: the packages are as they were in 1.4.0.

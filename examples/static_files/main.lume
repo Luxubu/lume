@@ -1,0 +1,63 @@
+# static_files — a built web app served by a Lume service: the program's own
+# routes first, then the folder `public/` as `http.serve_app` serves it, with
+# its own client asking for each kind of thing.
+#
+#   lume run                     serves its client on a port the system picks
+#   lume run -- 127.0.0.1:8080   serves until stopped
+
+import http
+import json
+
+def answer(req: http.Incoming) -> http.Reply:
+  if req.method == "GET" and req.path == "/api/hello":
+    return http.reply_json(200, json.obj([("hello", "from the API".to_json)]))
+  http.serve_app("public", req).or(http.reply(404, "not found"))
+
+async def serve(server: http.Server) -> () or Error:
+  var answering: [Task[() or Error]] = []
+  for req in server.incoming:
+    answering.push(spawn: req.respond(answer(req)))
+  for t in answering:
+    await t?
+  ()
+
+# One request, and what came back: the status, what it is, how long, and
+# how it may be cached; the first line of a text.
+def line(what: Str, r: http.Response or Error) -> Str:
+  match r:
+    Error(e) -> "#{what}\n  -> #{e.message}"
+    Ok(resp) ->
+      kind = resp.header("content-type").or("-")
+      size = resp.header("content-length").or("-")
+      cache = resp.header("cache-control").or("-")
+      first = if kind.starts_with?("text/") or kind.starts_with?("application/json"): resp.body.lines.first.or("").trim else: "(#{kind.split("/").first.or("")})"
+      "#{what}\n  -> #{resp.status} #{kind}, #{size} bytes, #{cache}: #{first}"
+
+def client(base: Str, server: http.Server) -> [Str]:
+  var seen: [Str] = []
+  for path in ["/", "/style.css", "/assets/app-4f2a9c1b.js", "/logo.png", "/docs", "/docs/", "/api/hello",
+               "/masters/42", "/settings", "/missing.js", "/.env", "/%2e%2e/secret.txt", "/assets/%2e%2e/%2e%2e/secret.txt"]:
+    seen.push(line("GET #{path}", http.get("#{base}#{path}")))
+  seen.push(line("POST /style.css", http.post("#{base}/style.css", "", "text/plain")))
+  first = http.get("#{base}/style.css")
+  tag = first.ok.and_then { |r| r.header("etag") }.or("")
+  seen.push(line("GET /style.css, with the ETag it gave", http.request("GET", "#{base}/style.css").header("If-None-Match", tag).send))
+  png = File.size("public/logo.png").or(0)
+  sent = http.get("#{base}/logo.png").ok.and_then { |r| r.header("content-length") }.or("")
+  seen.push("logo.png is #{png} bytes on disk, and #{sent} were sent")
+  server.close
+  seen
+
+async def main -> () or Error:
+  match Env.args:
+    [address] ->
+      server = http.listen(address)?
+      warn "serving public/ on http://#{server.address}"
+      await serve(server)
+    _ ->
+      server = http.listen("127.0.0.1:0")?
+      asking = spawn: client("http://#{server.address}", server)
+      await serve(server)?
+      for l in await asking:
+        puts l
+      ()
