@@ -32,7 +32,7 @@ name = "pages"
 version = "0.1.0"
 
 [dependencies]
-http = { git = "https://github.com/Luxubu/lume", tag = "v1.4.1" }
+http = { git = "https://github.com/Luxubu/lume", tag = "v1.5.0" }
 ```
 
 Lume fetches the package the first time you run the program. From then on

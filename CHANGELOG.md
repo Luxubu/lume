@@ -1,25 +1,64 @@
 # Changes
 
-## Unreleased
+## 1.5.0 — serving a web app, and a fix for macOS
 
-- **Fixed, on macOS: a program rebuilt while an earlier build of it had
-  run could be killed as it started**, and `lume run` ended with exit 1 and
-  no word. The build was written over the old file, whose code signature
-  macOS remembered. It is put in place as a new file now.
+Three milestones after 1.4.1 (147–149). A Lume service can serve a web app
+built with React, Vue or any tool, as a preview, and a program rebuilt on
+macOS is no longer killed as it starts. Nothing settled has changed.
+`verity-lume`, a Verity-style web app over Lume and PostgreSQL, is built
+on both.
+
+### Install
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.5.0
+./install.sh
+lume run examples/fib.lume
+```
+
+It needs a Rust toolchain (<https://rustup.rs>). On Windows, run it from
+Git's bash. See `docs/install.md`, and on a Mac `docs/macos.md`. Take the
+packages with `tag = "v1.5.0"`; `http`, `json`, `postgres` and `csv` are at
+1.5.0.
+
+### Preview: serving files
+
+Its shape may change in a 1.x release ([what is settled](docs/stability.md#previews)).
+[HTTP](docs/reference/http.md#serving-files) describes it.
+
+- `http.serve_file(root, req)` answers a `GET` or `HEAD` with the file of a
+  folder the path names, and `http.serve_app(root, req)` with the folder's
+  `index.html` for a page's path that names none, as an app with routes of
+  its own wants. Each with its `Content-Type`, an `ETag` and a `304`, and a
+  year's caching for a name with a build's hash in it; never a path outside
+  the folder, a hidden file, or another method.
+- `Reply.with_file(path, content_type)` sends a file as it is on disk,
+  images and fonts too.
+- `examples/static_files/` serves a folder to its own client.
+
+### Fixed
+
+- **On macOS, a program rebuilt after an earlier build of it had run could
+  be killed as it started**, and `lume run` ended with exit 1 and no word.
+  The build was written over the old file, whose code signature macOS
+  remembered; it is put in place as a new file now.
 - **A program a signal stops** is named, with the signal:
   ``error: `.lume/main` was stopped by signal 9 (killed)``, and `lume run`
   and `lume test` exit 128 + its number, as a shell does. It was exit 1,
   silently.
-- **Preview: serving files**, for a web app built with React, Vue or any
-  tool: `http.serve_file(root, req)` answers a `GET` or `HEAD` with the file
-  of a folder the path names, and `http.serve_app(root, req)` with the
-  folder's `index.html` for a page's path that names none, as an app with
-  routes of its own wants. Each with its `Content-Type`, an `ETag` and a
-  `304`, a year's caching for a name with a build's hash in it; never a
-  path outside the folder, a hidden file, or another method.
-  `Reply.with_file(path, content_type)` sends a file as it is on disk,
-  images and fonts too. [HTTP](docs/reference/http.md#serving-files);
-  `examples/static_files/`.
+- `examples/mdm/`'s review cards wrap a long rule's name on a narrow screen.
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, 1521 checks and 716 docs
+  examples, byte for byte, on Linux, macOS and Windows (where eleven that
+  drive Unix programs as Unix has them are left out). PostgreSQL's checks
+  run where there is a server: on Linux in CI, and in Docker on a Mac.
+- **`verity-lume`**: its own tests, and its pages in a browser, at a
+  desk's width and a phone's; a program rebuilt while an earlier build of
+  it ran started as it should.
+- **The benchmarks**, all within budget.
+- Installed from a clean copy and run.
 
 ## 1.4.1 — the right `csv` from git
 
