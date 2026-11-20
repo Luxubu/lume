@@ -1,0 +1,264 @@
+# crypto — what an app's logins and keys need: passwords hashed with argon2,
+# SHA-256 and HMAC, random tokens from the operating system, base64 and hex,
+# secrets compared in constant time, and values signed so they cannot be
+# changed unseen. A preview: its shape may change in a 1.x release.
+#
+#   stored = crypto.hash_password(password)?          keep this, never the password
+#   crypto.verify_password(attempt, stored)           true for the right one
+#   session = crypto.token(32)                        hand this out
+#   crypto.sha256(session)                            keep this, to look it up
+#   cookie = crypto.sign(secret, "user:42")           a value a client keeps
+#   crypto.unsign(secret, cookie)?                    "user:42", if no one changed it
+#
+# Text is hashed, encoded and signed as its UTF-8 bytes. Built on the
+# RustCrypto crates — argon2, sha2, hmac — and getrandom.
+
+import rust.sha2
+import rust.hmac
+import rust.argon2
+import rust.base64
+import rust.getrandom
+
+# ---- hashes ----------------------------------------------------------------
+
+# SHA-256 of `text`, as 64 hex digits.
+pub def sha256(text: Str) -> Str:
+  hex: Str = rust:
+    {
+      use sha2::Digest;
+      sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect::<String>()
+    }
+  hex
+
+# SHA-512 of `text`, as 128 hex digits.
+pub def sha512(text: Str) -> Str:
+  hex: Str = rust:
+    {
+      use sha2::Digest;
+      sha2::Sha512::digest(text.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect::<String>()
+    }
+  hex
+
+# HMAC-SHA256 of `text` under `key`, as 64 hex digits: what proves a value
+# came from someone who has the key.
+pub def hmac_sha256(key: Str, text: Str) -> Str:
+  hex: Str = rust:
+    {
+      use hmac::Mac;
+      let mut mac = <hmac::Hmac<sha2::Sha256> as Mac>::new_from_slice(key.as_bytes()).expect("HMAC takes a key of any length");
+      mac.update(text.as_bytes());
+      mac.finalize().into_bytes().iter().map(|b| format!("{:02x}", b)).collect::<String>()
+    }
+  hex
+
+# ---- passwords --------------------------------------------------------------
+
+# A password, hashed for keeping: argon2id, with a salt of its own, as one
+# string that holds what `verify_password` needs (`$argon2id$v=19$...`).
+# Each call gives a different string for the same password.
+pub def hash_password(password: Str) -> Str or Error:
+  hashed: Str or Error = rust:
+    {
+      use argon2::password_hash::{PasswordHasher, SaltString};
+      // sixteen bytes of salt from the operating system
+      let mut raw = [0u8; 16];
+      getrandom::getrandom(&mut raw).expect("the operating system gives random bytes");
+      let salt = SaltString::encode_b64(&raw).map_err(|e| Error { message: format!("cannot salt a password: {}", e) })?;
+      argon2::Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| Error { message: format!("cannot hash a password: {}", e) })
+    }
+  hashed
+
+# Whether `password` is the one `stored` was made from. A `stored` that is
+# not such a string is `false`, as a wrong password is.
+pub def verify_password(password: Str, stored: Str) -> Bool:
+  ok: Bool = rust:
+    {
+      use argon2::password_hash::{PasswordHash, PasswordVerifier};
+      match PasswordHash::new(&stored) {
+        Ok(parsed) => argon2::Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok(),
+        Err(_) => false,
+      }
+    }
+  ok
+
+# ---- randomness ---------------------------------------------------------------
+
+# A random token of `bytes` bytes from the operating system, as URL-safe
+# base64 with no padding: a session id, an API key, a reset link's secret.
+# 32 bytes is 43 characters, and cannot be guessed.
+pub def token(bytes: Int) -> Str:
+  t: Str = rust:
+    {
+      use base64::Engine;
+      let mut buf = vec![0u8; bytes.max(1) as usize];
+      getrandom::getrandom(&mut buf).expect("the operating system gives random bytes");
+      base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&buf)
+    }
+  t
+
+# A random whole number from `low` to `high`, both included, from the
+# operating system: for what must not be predicted.
+pub def random_int(low: Int, high: Int) -> Int:
+  n: Int = rust:
+    {
+      let (lo, hi) = if low <= high { (low, high) } else { (high, low) };
+      let span = (hi as i128 - lo as i128 + 1) as u128;
+      let mut buf = [0u8; 16];
+      // a value from the whole range of u128, taken again while it would
+      // favour the low numbers, so each is as likely as another
+      let zone = u128::MAX - (u128::MAX % span);
+      loop {
+        getrandom::getrandom(&mut buf).expect("the operating system gives random bytes");
+        let v = u128::from_le_bytes(buf);
+        if v < zone {
+          break (lo as i128 + (v % span) as i128) as i64;
+        }
+      }
+    }
+  n
+
+# ---- encodings -----------------------------------------------------------------
+
+# `text`'s bytes as base64, with padding: `"hi"` is `"aGk="`.
+pub def base64(text: Str) -> Str:
+  s: Str = rust:
+    {
+      use base64::Engine;
+      base64::engine::general_purpose::STANDARD.encode(text.as_bytes())
+    }
+  s
+
+# The URL-safe kind, `-` and `_` for `+` and `/`, with no padding.
+pub def base64url(text: Str) -> Str:
+  s: Str = rust:
+    {
+      use base64::Engine;
+      base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(text.as_bytes())
+    }
+  s
+
+# The text base64 holds, of either kind, padded or not; an `Error` for what
+# is not base64, or whose bytes are not UTF-8 text.
+pub def from_base64(text: Str) -> Str or Error:
+  s: Str or Error = rust:
+    {
+      use base64::Engine;
+      use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
+      use base64::engine::DecodePaddingMode;
+      let any = GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent);
+      let t = text.trim();
+      let bytes = if t.contains('-') || t.contains('_') {
+        GeneralPurpose::new(&base64::alphabet::URL_SAFE, any).decode(t)
+      } else {
+        GeneralPurpose::new(&base64::alphabet::STANDARD, any).decode(t)
+      };
+      match bytes {
+        Err(e) => Err(Error { message: format!("`{}` is not base64: {}", text, e) }),
+        Ok(b) => String::from_utf8(b).map_err(|_| Error { message: format!("`{}` holds bytes that are not UTF-8 text", text) }),
+      }
+    }
+  s
+
+# `text`'s bytes as hex digits, two to a byte: `"hi"` is `"6869"`.
+pub def hex(text: Str) -> Str:
+  s: Str = rust:
+    { text.as_bytes().iter().map(|b| format!("{:02x}", b)).collect::<String>() }
+  s
+
+# ---- comparing and signing ------------------------------------------------------
+
+# Whether two secrets are the same, taking as long whatever they hold: the
+# way to compare a token or a signature, so its time says nothing of how
+# much of it was right.
+pub def equal(a: Str, b: Str) -> Bool:
+  same: Bool = rust:
+    {
+      let (x, y) = (a.as_bytes(), b.as_bytes());
+      let mut diff = (x.len() ^ y.len()) as u8 | ((x.len() != y.len()) as u8);
+      for i in 0..x.len().max(y.len()) {
+        diff |= x.get(i).copied().unwrap_or(0) ^ y.get(i).copied().unwrap_or(0);
+      }
+      diff == 0
+    }
+  same
+
+# A value signed with `secret`: the value, URL-safe, then `.` and its
+# signature. A client may keep it — in a cookie — and show it back; no one
+# without the secret can change it unseen. It is not hidden: anyone can read
+# the value inside.
+pub def sign(secret: Str, value: Str) -> Str:
+  body = base64url(value)
+  "#{body}.#{base64url_hex(hmac_sha256(secret, body))}"
+
+# The value `sign` signed, if the signature is `secret`'s; an `Error` for
+# one that was changed, made with another secret, or is not a signed value.
+pub def unsign(secret: Str, signed: Str) -> Str or Error:
+  parts = signed.split(".").to_list
+  if parts.len != 2:
+    return Error("not a signed value")
+  (body, mac) = (parts.at(0), parts.at(1))
+  if not equal(mac, base64url_hex(hmac_sha256(secret, body))):
+    return Error("the signature does not match: the value was changed, or signed with another secret")
+  from_base64(body)
+
+# 64 hex digits as the 32 bytes they are, in URL-safe base64: a shorter
+# signature than the hex.
+def base64url_hex(hex: Str) -> Str:
+  s: Str = rust:
+    {
+      use base64::Engine;
+      let bytes: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap_or(0)).collect();
+      base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes)
+    }
+  s
+
+test "hashes, as their standards give them":
+  assert sha256("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  assert sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  assert sha512("abc").slice(0, 16) == "ddaf35a193617aba"
+  # RFC 4231, test case 2
+  assert hmac_sha256("Jefe", "what do ya want for nothing?") == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+
+test "a password is kept as a hash, and checked against it":
+  stored = hash_password("correct horse")!
+  assert stored.starts_with?("$argon2id$")
+  assert not stored.contains?("correct horse")
+  assert verify_password("correct horse", stored)
+  assert not verify_password("Correct horse", stored)
+  assert not verify_password("correct horse", "not a hash")
+  assert hash_password("correct horse")! != stored
+
+test "tokens are random, URL-safe, and as long as asked":
+  a = token(32)
+  assert a.len == 43
+  assert a != token(32)
+  assert a.chars.all? { |c| c.alnum? or c == "-" or c == "_" }
+  for _ in 1..200:
+    n = random_int(1, 6)
+    assert n >= 1 and n <= 6
+
+test "base64 and hex, each way":
+  assert base64("hi") == "aGk="
+  assert base64url("hi?>") == "aGk_Pg"
+  assert from_base64("aGk=")! == "hi"
+  assert from_base64("aGk")! == "hi"
+  assert from_base64("aGk_Pg")! == "hi?>"
+  assert from_base64("@@").error != None
+  assert hex("hi") == "6869"
+
+test "secrets compared whole":
+  assert equal("abc", "abc")
+  assert not equal("abc", "abd")
+  assert not equal("abc", "abcd")
+  assert not equal("", "a")
+
+test "a signed value comes back, and a changed one does not":
+  s = sign("the secret", "user:42")
+  assert unsign("the secret", s)! == "user:42"
+  assert unsign("another secret", s).error.map { |e| e.message } == Some("the signature does not match: the value was changed, or signed with another secret")
+  forged = base64url("user:1") + "." + s.split(".").to_list.at(1)
+  assert unsign("the secret", forged).error != None
+  assert unsign("the secret", "no dot here").error.map { |e| e.message } == Some("not a signed value")

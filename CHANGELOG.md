@@ -1,5 +1,18 @@
 # Changes
 
+## Unreleased
+
+- **Preview: the `crypto` package**, what an app's logins and keys need:
+  `crypto.hash_password` and `crypto.verify_password` (argon2id),
+  `crypto.sha256`, `crypto.sha512` and `crypto.hmac_sha256`, random tokens
+  from the operating system (`crypto.token`, `crypto.random_int`), base64
+  and hex, `crypto.equal` for secrets in constant time, and values signed so
+  they cannot be changed unseen (`crypto.sign`, `crypto.unsign`).
+  [Crypto](docs/reference/crypto.md).
+- **Fixed**: a function named as a Rust crate the file imports —
+  `def base64` beside `import rust.base64` — reached rustc. A crate's own
+  name needs no `use` in the Rust Lume writes, and has none now.
+
 ## 1.5.0 — serving a web app, and a fix for macOS
 
 Three milestones after 1.4.1 (147–149). A Lume service can serve a web app

@@ -4754,9 +4754,11 @@ impl Gen {
                 if !imp.is_rust {
                     continue;
                 }
-                match &imp.alias {
-                    Some(a) => self.line(&format!("use {} as {};", imp.krate(), a)),
-                    None => self.line(&format!("use {};", imp.krate())),
+                // a crate's own name needs no `use`: Rust finds it as it
+                // finds any dependency, and a `use` would clash with a
+                // function of the same name, `def base64`
+                if let Some(a) = &imp.alias {
+                    self.line(&format!("use {} as {};", imp.krate(), a));
                 }
             }
         }

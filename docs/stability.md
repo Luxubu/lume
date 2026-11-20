@@ -72,6 +72,7 @@ preview in 1.3, since 1.4.
 |---|---|---|
 | The `csv` package: `csv.read`, `parse`, `rows`, `Sheet`, `write` | 1.4 | [CSV](reference/csv.md) |
 | Serving files: `http.serve_file`, `http.serve_app`, `http.content_type`, `Reply.with_file` | 1.5 | [HTTP](reference/http.md#serving-files) |
+| The `crypto` package: passwords, hashes, tokens, signed values, encodings | 1.6 | [Crypto](reference/crypto.md) |
 
 ## Not covered by the promise
 
