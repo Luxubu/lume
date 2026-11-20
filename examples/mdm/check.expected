@@ -2,6 +2,8 @@
 test normalize: first_name lowercases and trims ... ok
 test normalize: last_name replaces hyphens with a space ... ok
 test normalize: dob accepts two formats ... ok
+test normalize: ssn filters invalid prefixes ... ok
+test normalize: the salt changes the hash, and the hash is SHA-256 ... ok
 test normalize: id_token uppercases ... ok
 test normalize: address canonicalizes abbreviations ... ok
 test normalize: address reads # as apartment ... ok
@@ -9,6 +11,7 @@ test normalize: address spells out directions ... ok
 test normalize: city_state combines ... ok
 test normalize: zip takes the first five digits ... ok
 test person: block keys ... ok
+test person: an SSN is a key of its own, hashed ... ok
 test person: a field a record lacks gives no key ... ok
 test fuzzy: metaphone groups name variants ... ok
 test fuzzy: conservative buckets add the first letter ... ok
@@ -18,39 +21,70 @@ test fuzzy: conservative is stricter ... ok
 test fuzzy: loose catches long variants ... ok
 test fuzzy: similarity ... ok
 test rules: a field missing on either side gives no score ... ok
-test rules: the same person matches every rule ... ok
+test rules: the same person matches every rule, and only an SSN's merge alone ... ok
+test rules: with no SSN, the SSN rules cannot judge ... ok
+test rules: a typo in the first name, with the SSN, merges by rule 3 ... ok
+test rules: in a short name, one typo is too many for rule 3 ... ok
+test rules: another SSN is no merge, but the address still goes to a steward ... ok
 test rules: a typo in the street is fuzzy for rule 6 and not for rule 5 ... ok
 test rules: a nickname is only for the loose review rule ... ok
 test rules: another birth date still meets rule 16 ... ok
 test rules: another birth date and city match nothing ... ok
+test cluster: merged pairs join, and the smallest id leads ... ok
+test cluster: a steward sees one pair between two masters, the best ... ok
+test cluster: a review inside one master is no review ... ok
+test cluster: the golden record is what most records say ... ok
+test fixture: an SSN is the same for one person, and the SSA issues its block ... ok
 
-24 tests: 24 passed, 0 failed
+36 tests: 36 passed, 0 failed
 exit: 0
 == demo
-loaded 2000 records from data/people.csv, under 4629 block keys
-2000 records; 1929 pairs share a block key, of 1999000 pairs in all
-    587  SOW_05_FIRST_LAST_DOB_ADDR (review)
-   1342  SOW_06_FIRST_DOB_FUZZY_ADDR_CITY (review)
-2000 records are 815 people
+loaded 2000 records, under 6549 block keys
+1929 pairs share a key, of 1999000 pairs in all:
+   1583  SOW_01_FIRST_LAST_DOB_SSN (merge)
+     32  SOW_03_FUZZY_FIRST_DOB_SSN (merge)
+     75  SOW_05_FIRST_LAST_DOB_ADDR (review)
+    165  SOW_06_FIRST_DOB_FUZZY_ADDR_CITY (review)
+     21  SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR (review)
+     53  no rule met
+2000 records are 964 master records; 126 pairs wait for a steward
 GET /health
   -> 200 ok
+GET /stats
+  -> 200 {"records":2000,"masters":964,"reviews":126}
+GET /masters?q=ryan
+  -> 200 [{"id":372,"name":"Conor Ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373","records":4},{"id":272,"name":"Ryann Medhurst","dob":"1996-12-21","address":"035 jett mall","city_state":"BUCKRIDGE STAD|AZ","zip":null,"records":3},{"id":97,"name":"Sophie Ryan","dob":"1976-07-15","address":"4617 funk drive","city_state":"SHIELDS STAD|VA","zip":null,"records":2},{"id":330,"name":"Ian Ryan","dob":"1952-10-19","address":"1868 morar estates","city_state":"JORDY SHIRE|NJ","zip":null,"records":2},{"id":284,"name":"Jordyn Ryan","dob":"1965-08-03","address":"7761 kayla crossroad","city_state":"KASSULKE SHIRE|TX","zip":null,"records":1},{"id":690,"name":"Jordyn Ryan","dob":"1965-08-03","address":"7761 kayla crossroad","city_state":"KASSULKE SHIRE|TX","zip":null,"records":1}]
+GET /masters/372
+  -> 200 {"master":{"id":372,"name":"Conor Ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373","records":4},"records":[{"record":{"id":"CLAIMS-937c7ae3edac1311","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"},"joined_by":null},{"record":{"id":"CRM-a443724eda438763","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"},"joined_by":"SOW_01_FIRST_LAST_DOB_SSN"},{"record":{"id":"EHR-841eebf5fc1a003c","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"},"joined_by":"SOW_01_FIRST_LAST_DOB_SSN"},{"record":{"id":"PORTAL-e3449b2c06f209c9","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"},"joined_by":"SOW_01_FIRST_LAST_DOB_SSN"}]}
 Conor Ryan, as another source writes him
-  -> 200 {"block_keys":3,"candidates":4,"best":[{"id":"CLAIMS-937c7ae3edac1311","rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"CRM-a443724eda438763","rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"EHR-841eebf5fc1a003c","rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"PORTAL-e3449b2c06f209c9","rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false}]}
-Connor, with two n's
-  -> 200 {"block_keys":3,"candidates":4,"best":[{"id":"CLAIMS-937c7ae3edac1311","rule":"SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR","score":0.967,"matched":true,"auto_merge":false},{"id":"CRM-a443724eda438763","rule":"SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR","score":0.967,"matched":true,"auto_merge":false},{"id":"EHR-841eebf5fc1a003c","rule":"SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR","score":0.967,"matched":true,"auto_merge":false},{"id":"PORTAL-e3449b2c06f209c9","rule":"SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR","score":0.967,"matched":true,"auto_merge":false}]}
-a typo in his street
-  -> 200 {"block_keys":3,"candidates":4,"best":[{"id":"CLAIMS-937c7ae3edac1311","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":0.984,"matched":true,"auto_merge":false},{"id":"CRM-a443724eda438763","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":0.984,"matched":true,"auto_merge":false},{"id":"EHR-841eebf5fc1a003c","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":0.984,"matched":true,"auto_merge":false},{"id":"PORTAL-e3449b2c06f209c9","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":0.984,"matched":true,"auto_merge":false}]}
-Santa Nicolas, whose ZIP is three digits
-  -> 200 {"block_keys":2,"candidates":3,"best":[{"id":"CLAIMS-23110fcaf0413cde","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":1,"matched":true,"auto_merge":false},{"id":"CRM-abf8c2142c2e81a4","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":1,"matched":true,"auto_merge":false},{"id":"EHR-acddcafd7bf4c06f","rule":"SOW_06_FIRST_DOB_FUZZY_ADDR_CITY","score":1,"matched":true,"auto_merge":false}]}
-somebody new
-  -> 200 {"block_keys":2,"candidates":0,"best":[]}
-not JSON
-  -> 400 {"error":"the body is not JSON: expected `false` at position 1"}
-GET /people/EHR-841eebf5fc1a003c
-  -> 200 {"id":"EHR-841eebf5fc1a003c","first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"}
-GET /people/nobody
-  -> 404 {"error":"no record nobody"}
+  -> 200 {"block_keys":3,"candidates":4,"best":[{"id":"CLAIMS-937c7ae3edac1311","master":372,"rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"CRM-a443724eda438763","master":372,"rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"EHR-841eebf5fc1a003c","master":372,"rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false},{"id":"PORTAL-e3449b2c06f209c9","master":372,"rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"matched":true,"auto_merge":false}]}
+POST /records, Conor from a new source
+  -> 201 {"id":"PORTAL-new-0001","master":372,"how":"merged by SOW_01_FIRST_LAST_DOB_SSN with CLAIMS-937c7ae3edac1311"}
+POST /records, the same record again
+  -> 409 {"error":"there is a record `PORTAL-new-0001` already"}
+POST /records, somebody new
+  -> 201 {"id":"PORTAL-new-0002","master":965,"how":"a master of its own"}
+POST /records, no id
+  -> 400 {"error":"`source_object_id` is missing"}
+GET /masters/372, after
+  -> 200 {"master":{"id":372,"name":"Conor Ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373","records":5},"records":[{"record":{"id":"CLAIMS-937c7ae3edac1311","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"},"joined_by":null},{"record":{"id":"CRM-a443724eda438763","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"},"joined_by":"SOW_01_FIRST_LAST_DOB_SSN"},{"record":{"id":"EHR-841eebf5fc1a003c","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"},"joined_by":"SOW_01_FIRST_LAST_DOB_SSN"},{"record":{"id":"PORTAL-e3449b2c06f209c9","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":"428 bethel manor","city_state":"BINS VILLE|MA","zip":"50373"},"joined_by":"SOW_01_FIRST_LAST_DOB_SSN"},{"record":{"id":"PORTAL-new-0001","has_ssn":true,"first_name":"conor","last_name":"ryan","dob":"1954-10-04","address":null,"city_state":null,"zip":null},"joined_by":"SOW_01_FIRST_LAST_DOB_SSN"}]}
+GET /reviews?limit=2
+  -> 200 [{"id":1,"rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"a":{"id":"CLAIMS-00ae0d0ca57e551d","has_ssn":true,"first_name":"lauryn","last_name":"boyer","dob":"1982-09-27","address":"2456 smith hills","city_state":"LAURINE SHIRE|CO","zip":"43943"},"b":{"id":"CRM-92446fccb9d3fd5c","has_ssn":true,"first_name":"lauryn","last_name":"boyer","dob":"1982-09-27","address":"2456 smith hills","city_state":"LAURINE SHIRE|CO","zip":"43943"}},{"id":2,"rule":"SOW_05_FIRST_LAST_DOB_ADDR","score":1,"a":{"id":"CLAIMS-020c8b2a5ec89fac","has_ssn":true,"first_name":"river","last_name":"paucek","dob":"1986-12-14","address":"873 shields alley","city_state":"BEER BURY|IA","zip":"48069"},"b":{"id":"EHR-f1aca3aaa859b878","has_ssn":false,"first_name":"river","last_name":"paucek","dob":"1986-12-14","address":"873 shields alley","city_state":"BEER BURY|IA","zip":"48069"}}]
+POST /reviews/1 merge
+  -> 200 {"result":"merged master 650 into 3"}
+POST /reviews/1 again
+  -> 409 {"error":"review 1 was decided already: merged"}
+POST /reviews/1 maybe
+  -> 400 {"error":"a decision is `merge` or `separate`, not `maybe`"}
+POST /reviews/99999 separate
+  -> 404 {"error":"no review 99999"}
+GET /stats, after
+  -> 200 {"records":2002,"masters":964,"reviews":125}
+GET /
+  -> 200 text/html; charset=utf-8, <title>mdm — master records</title>
+DELETE /records
+  -> 405 {"error":"DELETE is not one of this path's methods"}
 exit: 0
 == usage
-usage: mdm load <file.csv>  |  mdm serve <address>  |  mdm demo
+usage: mdm load <file.csv>  |  mdm serve <address>  |  mdm demo  |  mdm fixture
 exit: 2

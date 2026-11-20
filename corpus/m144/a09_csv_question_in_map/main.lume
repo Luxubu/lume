@@ -1,0 +1,23 @@
+# a09_csv_question_in_map — a newcomer reads amounts from a CSV sheet and
+# reaches for `?` inside `map`, as the `?` beside it works; `map`'s block
+# gives a plain value, so the failure has nowhere to go. `try_map` is what
+# was wanted.
+# Run with `lume check corpus/m144/a09_csv_question_in_map`.
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: `?` cannot be used inside a block
+#   --> corpus/m144/a09_csv_question_in_map/main.lume:19:38
+#    |
+# 19 |   sheet.rows.map { |r| r.at(i).to_int? }.to_list
+#    |                                      ^
+#   help: the block of `map` gives a plain value; for a block that may fail, use `try_map`, which gives the first failure
+
+import csv
+
+def amounts(sheet: csv.Sheet) -> [Int] or Error:
+  i = sheet.column("amount")?
+  sheet.rows.map { |r| r.at(i).to_int? }.to_list
+
+def main -> () or Error:
+  sheet = csv.parse("item,amount\ntea,3\npie,4\n")?
+  puts amounts(sheet)?

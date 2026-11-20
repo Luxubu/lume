@@ -44,6 +44,23 @@ def main:
 A `() or Error` function that reaches its end without failing has succeeded;
 nothing needs writing at the end.
 
+**So it is wherever a `T?` or a `T or Error` is wanted**: an argument for
+such a parameter, and a binding declared so. A plain value is `Some` or
+`Ok`, and `Error("...")` is the failure:
+
+```lume
+def described(age: Int or Error) -> Str:
+  match age:
+    Ok(n) -> "#{n} years"
+    Error(e) -> "unknown: #{e.message}"
+
+def main:
+  puts described(36)                       #=> 36 years
+  puts described(Error("not given"))       #=> unknown: not given
+  later: Str or Error = Error("not yet")
+  puts later                               #=> Error("not yet")
+```
+
 ## `.or(default)`
 
 The shortest way past either one. It takes the value or the default, and gives

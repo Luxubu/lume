@@ -1,0 +1,119 @@
+# c01_dedup — a customer-dedup service, built as examples/mdm/ is: the
+# customers of a CSV file kept in this folder (quoted fields, a field with
+# spaces round it, a blank line) read with csv.read and try_map, joined into
+# master records where an email or a phone leads from one to another (a
+# chain of two keys joins two groups), copied into PostgreSQL in one
+# transaction with `T?` fields as `.sql`, read back with array_agg as
+# `strs`, and served over HTTP to the program's own client task: a search
+# with `LIKE` and `LIMIT`, one master with `null`s from `Str?.to_json`, 404s,
+# a customer joined by its email, one refused as there already (its
+# transaction undone), one made a master of its own, one with no name, and
+# a 405.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# loaded 9 customers into 5 master records
+#   1  Ada Lovelace, London: C001, C002
+#   2  Charles Babbage, London: C003, C004
+#   3  Grace Hopper, Arlington: C005, C007, C008
+#   4  Alan Turing, Wilmslow: C006
+#   5  Edsger Dijkstra, Nuenen: C009
+# GET /health
+#   -> 200 ok
+# GET /masters?limit=2
+#   -> 200 [{"id":3,"name":"Grace Hopper","email":"grace@navy.example","phone":"555010099","city":"Arlington","records":3,"customers":["C005","C007","C008"]},{"id":1,"name":"Ada Lovelace","email":"ada@example.com","phone":"442079460001","city":"London","records":2,"customers":["C001","C002"]}]
+# GET /masters?q=GRACE
+#   -> 200 [{"id":3,"name":"Grace Hopper","email":"grace@navy.example","phone":"555010099","city":"Arlington","records":3,"customers":["C005","C007","C008"]}]
+# GET /masters/4
+#   -> 200 {"id":4,"name":"Alan Turing","email":null,"phone":null,"city":"Wilmslow","records":1,"customers":["C006"]}
+# GET /masters/9
+#   -> 404 {"error":"no master 9"}
+# GET /masters/x
+#   -> 404 {"error":"no master x"}
+# POST /customers, Ada from the web
+#   -> 201 {"id":"W001","master":1,"joined":true}
+# POST /customers, the same again
+#   -> 409 {"error":"customer W001 is there already"}
+# POST /customers, somebody new
+#   -> 201 {"id":"W002","master":6,"joined":false}
+# POST /customers, no name
+#   -> 400 {"error":"`name` is missing"}
+# GET /masters/1, after
+#   -> 200 {"id":1,"name":"Ada Lovelace","email":"ada@example.com","phone":"442079460001","city":"London","records":3,"customers":["C001","C002","W001"]}
+# GET /masters/6
+#   -> 200 {"id":6,"name":"Barbara Liskov","email":null,"phone":"6175550199","city":null,"records":1,"customers":["W002"]}
+# DELETE /masters
+#   -> 405 {"error":"DELETE is not allowed here"}
+# GET /nowhere
+#   -> 404 {"error":"not found"}
+
+import http
+import json
+import postgres
+import postgres.Db
+import api
+import cluster
+import customer
+import store
+
+# The file kept beside this one: from the repository's root, or from here.
+def data_path -> Str:
+  here = "corpus/m144/c01_dedup/data/customers.csv"
+  if File.exists?(here): here else: "data/customers.csv"
+
+def report(db: Db, n: Int) -> () or Error:
+  ms = store.all(db)?
+  puts "loaded #{n} customers into #{ms.len} master records"
+  for m in ms:
+    puts "  #{m.id}  #{m.name}, #{m.city.or("no city")}: #{m.customers.join(", ")}"
+
+async def serve(server: http.Server, db: Db) -> () or Error:
+  var answering: [Task[() or Error]] = []
+  for req in server.incoming:
+    answering.push(spawn: req.respond(api.answer(db, req)))
+  for t in answering:
+    await t?
+  ()
+
+# --- the client ------------------------------------------------------------
+
+def line(what: Str, r: http.Response or Error) -> Str:
+  match r:
+    Ok(resp) -> "#{what}\n  -> #{resp.status} #{resp.body}"
+    Error(e) -> "#{what}\n  -> #{e.message}"
+
+def visit(base: Str, server: http.Server) -> [Str]:
+  var seen: [Str] = []
+  seen.push(line("GET /health", http.get("#{base}/health")))
+  seen.push(line("GET /masters?limit=2", http.get("#{base}/masters?limit=2")))
+  seen.push(line("GET /masters?q=GRACE", http.get("#{base}/masters?q=GRACE")))
+  seen.push(line("GET /masters/4", http.get("#{base}/masters/4")))
+  seen.push(line("GET /masters/9", http.get("#{base}/masters/9")))
+  seen.push(line("GET /masters/x", http.get("#{base}/masters/x")))
+  ada = json.obj([("id", "W001".to_json), ("name", "lovelace, ada".to_json), ("email", "ADA@example.com".to_json)])
+  seen.push(line("POST /customers, Ada from the web", http.post_json("#{base}/customers", ada)))
+  seen.push(line("POST /customers, the same again", http.post_json("#{base}/customers", ada)))
+  barbara = json.obj([("id", "W002".to_json), ("name", "Barbara Liskov".to_json), ("phone", "617 555 0199".to_json)])
+  seen.push(line("POST /customers, somebody new", http.post_json("#{base}/customers", barbara)))
+  seen.push(line("POST /customers, no name", http.post_json("#{base}/customers", json.obj([("id", "W003".to_json)]))))
+  seen.push(line("GET /masters/1, after", http.get("#{base}/masters/1")))
+  seen.push(line("GET /masters/6", http.get("#{base}/masters/6")))
+  seen.push(line("DELETE /masters", http.delete("#{base}/masters")))
+  seen.push(line("GET /nowhere", http.get("#{base}/nowhere")))
+  server.close
+  seen
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.connect(url)?
+  people = customer.read(data_path())?
+  store.load(db, cluster.masters(people))?
+  report(db, people.len)?
+  server = http.listen("127.0.0.1:0")?
+  client = spawn: visit("http://#{server.address}", server)
+  await serve(server, db)?
+  seen = await client
+  for l in seen:
+    puts l
+  ()

@@ -1,0 +1,92 @@
+# b14: postgres arrays: empty ones of text, int and uuid; a list of
+# optionals as a parameter, its `None` a NULL item, read by `strs`, `ints`
+# and `list`; uuids written in capitals and without dashes, read back;
+# `strs` on an int array and `ints` on a text one; a NULL array; `= ANY($1)`
+# with an empty list, with a NULL in it, and with a uuid; a nested list as a
+# parameter, and a two-dimensional array read; and `copy` of arrays whose
+# items hold commas, quotes, braces, the word NULL, an empty string and a
+# NULL.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# 1 names []
+# 1 marks []
+# 1 ids []
+# 1 values []
+# 2 names error: column `names` has an item that is NULL, not text
+# 2 marks error: column `marks` has an item that is NULL, not an integer
+# 2 ids ["7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90", "0b9e3f40-1111-4a2b-8c3d-5e6f7a8b9c0d"]
+# 2 values [Text(s: "a"), Null, Text(s: "b")]
+# 3 names ["x"]
+# 3 marks [1, 2]
+# 3 ids error: column `ids` is NULL
+# 3 values [Text(s: "x")]
+# marks as text: error: column `marks` has an item that is an integer, not text
+# names as integers: error: column `names` has an item that is text, not an integer
+# ANY of none: 0
+# ANY with a NULL: 1
+# ANY of a uuid: [2]
+# a grid: `INSERT INTO r144_b14.t (id, marks) VALUES ($1, $2)`: $2: a list cannot go to a parameter of type `int4`
+# a grid read: `SELECT ARRAY[[1, 2], [3, 4]] AS g`: column `g`: error deserializing column 0: array contains too many dimensions
+# copied 2
+# 5 names ["a, b", "say \"hi\"", "{brace}", "NULL", ""]
+# 6 values [Text(s: "x"), Null]
+
+import postgres
+
+def shown[T](r: T or Error) -> Str:
+  match r:
+    Ok(v) -> "#{v}"
+    Error(e) -> "error: #{e.message}"
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("DROP SCHEMA IF EXISTS r144_b14 CASCADE; CREATE SCHEMA r144_b14;")?
+  db.batch("CREATE TABLE r144_b14.t (id int PRIMARY KEY, names text[], marks int[], ids uuid[])")?
+  add = "INSERT INTO r144_b14.t (id, names, marks, ids) VALUES ($1, $2, $3, $4)"
+  no_names: [Str] = []
+  no_marks: [Int] = []
+  no_ids: [Str] = []
+  db.execute(add, [1.sql, no_names.sql, no_marks.sql, no_ids.sql])?
+  holes: [Str?] = [Some("a"), None, Some("b")]
+  marks: [Int?] = [Some(7), None]
+  ids = ["7F1C0E2A-58B4-4B8E-9D55-0A3C2E6F1B90", "0b9e3f4011114a2b8c3d5e6f7a8b9c0d"]
+  db.execute(add, [2.sql, holes.sql, marks.sql, ids.sql])?
+  db.execute(add, [3.sql, ["x"].sql, [1, 2].sql, postgres.maybe(None)])?
+
+  for r in db.query("SELECT id, names, marks, ids FROM r144_b14.t ORDER BY id", [])?:
+    id = r.int("id")?
+    puts "#{id} names #{shown(r.strs("names"))}"
+    puts "#{id} marks #{shown(r.ints("marks"))}"
+    puts "#{id} ids #{shown(r.strs("ids"))}"
+    puts "#{id} values #{shown(r.list("names"))}"
+  three = db.query_one("SELECT names, marks FROM r144_b14.t WHERE id = 3", [])?
+  puts "marks as text: #{shown(three.strs("marks"))}"
+  puts "names as integers: #{shown(three.ints("names"))}"
+
+  count = "SELECT count(*)::int AS n FROM r144_b14.t WHERE id = ANY($1)"
+  puts "ANY of none: #{db.query_one(count, [no_marks.sql])?.int("n")?}"
+  some_ids: [Int?] = [Some(3), None, Some(9)]
+  puts "ANY with a NULL: #{db.query_one(count, [some_ids.sql])?.int("n")?}"
+  hits = db.query("SELECT id FROM r144_b14.t WHERE $1 = ANY(ids) ORDER BY id", ["0B9E3F40-1111-4A2B-8C3D-5E6F7A8B9C0D".sql])?
+  puts "ANY of a uuid: #{hits.map { |h| h.int("id").or(0) }.to_list}"
+
+  grid: [[Int]] = [[1, 2], [3, 4]]
+  match db.execute("INSERT INTO r144_b14.t (id, marks) VALUES ($1, $2)", [4.sql, grid.sql]):
+    Ok(n) -> puts "a grid went in: #{n}?"
+    Error(e) -> puts "a grid: #{e.message}"
+  match db.query("SELECT ARRAY[[1, 2], [3, 4]] AS g", []):
+    Ok(rows) -> puts "a grid read: #{rows.map { |g| shown(g.list("g")) }.to_list}"
+    Error(e) -> puts "a grid read: #{e.message}"
+
+  copied = db.copy("r144_b14.t (id, names)", [
+    [5.sql, ["a, b", "say \"hi\"", "{brace}", "NULL", ""].sql],
+    [6.sql, [Some("x"), None].sql],
+  ])?
+  puts "copied #{copied}"
+  five = db.query_one("SELECT names FROM r144_b14.t WHERE id = 5", [])?
+  puts "5 names #{shown(five.strs("names"))}"
+  six = db.query_one("SELECT names FROM r144_b14.t WHERE id = 6", [])?
+  puts "6 values #{shown(six.list("names"))}"
+  db.batch("DROP SCHEMA r144_b14 CASCADE")?
+  db.close

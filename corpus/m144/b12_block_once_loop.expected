@@ -1,0 +1,7 @@
+error: this block takes `xs`, an iterator, which can be walked only once, but it may be called more than once
+  --> corpus/m144/b12_block_once_loop.lume:30:21
+   |
+30 |   puts each_time(1) { |n| add_all(n, xs) }
+   |                     ^
+  help: keep the items first, `items = xs.to_list`, and use them in the block
+exit: 1

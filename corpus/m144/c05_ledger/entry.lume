@@ -1,0 +1,50 @@
+# entry.lume — the entries of a ledger, read from CSV.
+
+import csv
+import money
+import money.Money
+
+pub struct Entry:
+  day: Str
+  account: Str
+  amount: Money
+  memo: Str?
+
+pub SAMPLE = """
+  day,account,amount,memo
+  2026-01-02,bank,100.00,opening
+  2026-01-03,cash,-12.50,"lunch, with Bo"
+  2026-01-03,bank,-40.00,
+  2026-01-04,cash,7.25,found
+  """
+
+# The entries of CSV text with the columns day, account, amount and memo;
+# the first row that is wrong is the `Error`, named as `csv` names rows.
+pub def read(text: Str) -> [Entry] or Error:
+  sheet = csv.parse(text)?
+  sheet.rows.enumerate.to_list.try_map do |i, r|
+    amount = money.parse(sheet.value(r, "amount")?).map_error { |e| Error("row #{i + 2}: #{e.message}") }?
+    memo = sheet.value(r, "memo")?
+    Entry(day: sheet.value(r, "day")?, account: sheet.value(r, "account")?, amount: amount, memo: if memo.empty?: None else: Some(memo))
+
+# Every row whose amount is wrong, rather than only the first.
+pub def problems(text: Str) -> [Str] or Error:
+  sheet = csv.parse(text)?
+  var out: [Str] = []
+  for i, r in sheet.rows.enumerate:
+    match sheet.value(r, "amount").and_then { |a| money.parse(a) }:
+      Ok(_) -> ()
+      Error(e) -> out.push("row #{i + 2}: #{e.message}")
+  out
+
+test "a ledger is read, a memo left empty as none":
+  es = read(SAMPLE)!
+  assert es.len == 4
+  assert es.at(1).memo == Some("lunch, with Bo")
+  assert es.at(2).memo == None
+  assert es.at(1).amount == Money(-1250)
+
+test "the first wrong row is named, and every one can be":
+  bad = "day,account,amount,memo\n2026-01-02,bank,1.5,\n2026-01-03,cash,x,\n2026-01-04,cash,2.00,\n"
+  assert read(bad).error.map { |e| e.message } == Some("row 2: `1.5` needs two places after the point")
+  assert problems(bad)! == ["row 2: `1.5` needs two places after the point", "row 3: `x` is not an amount"]

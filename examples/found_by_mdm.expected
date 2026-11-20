@@ -1,0 +1,7 @@
+Ok("A1")
+Error("no `bo`; and the fallback: none")
+Error("broken")
+Error("no `bo`; and the fallback: plain")
+Error("later")
+Some("<title>mdm</title>")
+None

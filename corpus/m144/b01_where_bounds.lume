@@ -1,0 +1,55 @@
+# b01: `where` bounds on an optional and a tuple, met: an optional inside an
+# optional, a tuple holding an optional, a tuple holding a tuple and a list,
+# a list's bound written with `where`, and each through a generic function
+# bounded by the interface.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# 3
+# none
+# 5
+# none
+# <3>
+# <none>
+# (3 'x')
+# ((1 none) [3,none])
+# <(none [])>
+
+interface Show:
+  def show -> Str
+
+extend Int with Show:
+  def show -> Str = "#{self}"
+
+extend Str with Show:
+  def show -> Str = "'#{self}'"
+
+extend T? with Show where T: Show:
+  def show -> Str:
+    match self:
+      Some(v) -> v.show
+      None -> "none"
+
+extend (A, B) with Show where A: Show, B: Show:
+  def show -> Str = "(#{self.0.show} #{self.1.show})"
+
+extend [T] with Show where T: Show:
+  def show -> Str = "[" + self.map { |x| x.show }.join(",") + "]"
+
+def shown[T: Show](x: T) -> Str = "<#{x.show}>"
+
+def main:
+  a: Int? = Some(3)
+  b: Int? = None
+  puts a.show
+  puts b.show
+  puts Some(Some(5)).show
+  outer = Some(b)
+  puts outer.show
+  puts shown(a)
+  puts shown(b)
+  pair = (a, "x")
+  puts pair.show
+  nested = ((1, b), [a, b])
+  puts nested.show
+  empty: [Int?] = []
+  puts shown((b, empty))

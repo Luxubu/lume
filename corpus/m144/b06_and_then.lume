@@ -1,0 +1,49 @@
+# b06: `and_then` on a `T?` and on a `T or Error`: a step that gives `None`
+# or an `Error`, an absence or failure passing through, a chain of steps,
+# and `?` and `return` inside a `do` block on each kind.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# Some(8080)
+# None
+# Some(70000)
+# None
+# Ok(8081)
+# Error("`x` is not an integer")
+# Error("port 70001 is out of range")
+# Ok(43)
+# Error("123 is too big")
+# Error("`y` is not an integer")
+# Some("A")
+# None
+# None
+# Some("C")
+# None
+# None
+
+def parse_port(s: Str) -> Int or Error:
+  n = s.to_int?
+  return Error("port #{n} is out of range") if n < 1 or n > 65535
+  n
+
+def main:
+  ports = {"web": "8080", "db": "x", "big": "70000"}
+  for key in ["web", "db", "big", "none"]:
+    puts ports[key].and_then { |s| s.to_int.ok }
+  for s in ["8080", "x", "70000"]:
+    puts s.to_int.and_then { |n| parse_port("#{n + 1}") }
+  for s in ["4", "12", "y"]:
+    r = s.to_int.and_then do |n|
+      m = "#{n}3".to_int?
+      if m > 100:
+        return Error("#{m} is too big")
+      m
+    puts r
+  names = ["ada", "bo"]
+  for i in [0, 1, 5]:
+    puts names[i].and_then { |n| n[2] }.map { |c| c.to_s.upcase }
+  hops = {"a": "b", "b": "c"}
+  for start in ["a", "b", "z"]:
+    hop = hops[start].and_then do |mid|
+      last = hops[mid]?
+      last.upcase
+    puts hop

@@ -5,6 +5,7 @@
 import normalize
 
 pub enum Field:
+  SsnHash
   FirstName
   LastName
   BirthDate
@@ -14,6 +15,7 @@ pub enum Field:
 
   def name -> Str:
     match self:
+      SsnHash     -> "ssn_hash"
       FirstName   -> "first_name"
       LastName    -> "last_name"
       BirthDate   -> "dob"
@@ -23,6 +25,7 @@ pub enum Field:
 
 pub struct Person:
   id: Str
+  ssn_hash: Str?
   first_name: Str?
   last_name: Str?
   dob: Str?
@@ -32,6 +35,7 @@ pub struct Person:
 
   def field(f: Field) -> Str?:
     match f:
+      SsnHash     -> ssn_hash
       FirstName   -> first_name
       LastName    -> last_name
       BirthDate   -> dob
@@ -41,13 +45,17 @@ pub struct Person:
 
   # The keys a record is filed under: a record is only ever compared with
   # the records that share one of them. Each is `KIND:value`. These are the
-  # three Verity's server files a record under (crates/server/src/ingest.rs):
-  # every rule here wants the first name and birth date, or the address.
+  # keys Verity's server files a record under (crates/server/src/ingest.rs):
+  # the SSN's hash, and three that every rule here wants — the first name
+  # and birth date, or the address.
   # block_keys.rs has more — a phonetic name, a birth year, a swapped day
   # and month — which the server left out, since the rules turn down every
   # pair only they would find.
   def block_keys -> [Str]:
     var keys: [Str] = []
+    match ssn_hash:
+      Some(h) -> keys.push("SSN_FULL:#{h}")
+      None -> ()
     match (last_name, dob):
       (Some(l), Some(d)) -> keys.push("LAST_DOB:#{l}|#{d}")
       _ -> ()
@@ -59,10 +67,17 @@ pub struct Person:
       _ -> ()
     keys
 
+# The salt SSNs are hashed with: `MDM_SSN_SALT`, as Verity's `SSN_SALT` is.
+pub def salt -> Str = Env.get("MDM_SSN_SALT").or("lume-mdm-example-salt")
+
 # A record as a source sends it, normalized.
 pub def from_source(id: Str, first: Str, last: Str, dob: Str, addr_line1: Str, city: Str, state: Str, zip: Str) -> Person =
+  with_ssn(id, "", first, last, dob, addr_line1, city, state, zip)
+
+pub def with_ssn(id: Str, ssn: Str, first: Str, last: Str, dob: Str, addr_line1: Str, city: Str, state: Str, zip: Str) -> Person =
   Person(
     id: id,
+    ssn_hash: normalize.ssn_hash(ssn, salt()),
     first_name: normalize.first_name(first),
     last_name: normalize.last_name(last),
     dob: normalize.dob(dob),
@@ -78,6 +93,11 @@ test "block keys":
     "FIRST_DOB:john|1980-01-15",
     "ADDR_ZIP:123 main street|02134",
   ]
+
+test "an SSN is a key of its own, hashed":
+  p = with_ssn("A3", "123-45-6789", "John", "Smith", "1980-01-15", "", "", "", "")
+  assert p.block_keys.first.map { |k| k.starts_with?("SSN_FULL:") } == Some(true)
+  assert not p.block_keys.any? { |k| k.contains?("6789") }
 
 test "a field a record lacks gives no key":
   p = from_source("A2", "Ann", "", "1990-02-03", "", "Nowhere", "ZZ", "718")

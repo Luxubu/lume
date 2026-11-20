@@ -234,6 +234,38 @@ impl CrateInfo {
     }
 }
 
+/// Of the `name@version`s cargo lists as ambiguous, the one the project's
+/// own requirement for `krate` allows: `0.10` allows `0.10.9`, not `0.11.1`.
+fn own_version(toml: &Path, krate: &str, cargo_said: &str) -> Option<String> {
+    let text = std::fs::read_to_string(toml).ok()?;
+    let names = [krate.to_string(), krate.replace('_', "-")];
+    let req = text.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        if !names.iter().any(|n| n == k.trim()) {
+            return None;
+        }
+        // `"0.10"`, or `{ package = "native-tls", version = "0.2" }`
+        let v = v.trim();
+        let v = match v.find("version") {
+            Some(i) => v[i..].split('"').nth(1)?,
+            None => v.trim_matches('"'),
+        };
+        Some(v.trim_start_matches(['=', '^', '~', ' ']).to_string())
+    })?;
+    let parts: Vec<&str> = req.split('.').collect();
+    // what must agree under Cargo's default `^`: the major, or for 0.x the minor too
+    let fixed = if parts.first() == Some(&"0") { 2.min(parts.len()) } else { 1 };
+    let want = parts[..fixed].join(".");
+    cargo_said.split_whitespace().find_map(|w| {
+        let (n, ver) = w.split_once('@')?;
+        if !names.iter().any(|x| x == n) {
+            return None;
+        }
+        let got: Vec<&str> = ver.split('.').collect();
+        if got.len() >= fixed && got[..fixed].join(".") == want { Some(w.to_string()) } else { None }
+    })
+}
+
 /// Produces (or reuses) the rustdoc JSON for `krate` inside the cargo
 /// project at `proj`, and reads it.
 pub fn load_crate(proj: &Path, krate: &str, alias: &str, target_dir: &Path) -> Result<CrateInfo, String> {
@@ -267,6 +299,14 @@ pub fn load_crate(proj: &Path, krate: &str, alias: &str, target_dir: &Path) -> R
         // crates.io does
         if !out.status.success() && krate.contains('_') && String::from_utf8_lossy(&out.stderr).contains("did not match any packages") {
             out = rustdoc(&krate.replace('_', "-"))?;
+        }
+        // two versions of one crate in the build — the program's own, and
+        // another a package's crate depends on: the program's is read
+        if !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("is ambiguous") {
+            let err = String::from_utf8_lossy(&out.stderr).to_string();
+            if let Some(spec) = own_version(&toml, krate, &err) {
+                out = rustdoc(&spec)?;
+            }
         }
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);

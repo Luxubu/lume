@@ -1,0 +1,82 @@
+# c05_ledger — a library package, `ledger`, of four modules and `test`
+# blocks, run with `lume test`: the modules' tests first, in the order
+# lib.lume imports them (`show` has none), each named with its module, then
+# lib.lume's own. It reads a ledger from CSV with try_map (each failure named
+# by its row), adds it up with group_by, carries an opening balance through
+# a block called once that takes a generator it closes over, shows a memo
+# never given through `extend T? with Show where T: Show`, met by a `Str`
+# and by a struct with a `show` method of its own, swaps two `var`s with
+# `(a, b) = (b, a)`, passes `Error("...")` and a plain value where a
+# `Money or Error` is wanted, and has one test that fails on purpose, to see
+# how a failure in a package is told.
+#
+# Run with `lume test corpus/m144/c05_ledger/lib.lume`
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# test money: an amount is read to the cent ... ok
+# test money: what is not an amount says why ... ok
+# test money: shown with two places, and a sign ... ok
+# test entry: a ledger is read, a memo left empty as none ... ok
+# test entry: the first wrong row is named, and every one can be ... ok
+# test report: balances by account, by name ... ok
+# test report: the closing balance carries the opening once ... ok
+# test a ledger's closing balance, from its text ... ok
+# test a summary, an account a line ... ok
+# test a memo never given shows as none ... ok
+# test two accounts change places ... ok
+# test an amount that may have failed ... ok
+# test a total that is wrong on purpose ... FAILED
+#     corpus/m144/c05_ledger/lib.lume:82: assert close_text(entry.SAMPLE, Money(0))! == Money(5000)
+#       left:  Money(cents: 5475)
+#       right: Money(cents: 5000)
+#
+# 13 tests: 12 passed, 1 failed
+# EXPECTED EXIT: 1
+
+pub import money
+pub import money.Money
+pub import entry
+pub import entry.Entry
+pub import report
+import show
+
+# The closing balance of a ledger's CSV text, or why it cannot be read.
+pub def close_text(text: Str, opening: Money) -> Money or Error =
+  entry.read(text).map { |es| report.closing(es, opening) }
+
+# What the ledger says, an account a line.
+pub def summary(text: Str) -> [Str] or Error =
+  entry.read(text).and_then { |es| Ok(report.balances(es).map { |acct, m| "#{acct}: #{m.show}" }.to_list) }
+
+# The memo of each entry, `none` where there is none.
+pub def memos(es: [Entry]) -> [Str] = es.map { |e| e.memo.show }.to_list
+
+# An amount, or nothing where it could not be worked out.
+pub def or_zero(r: Money or Error) -> Money = r.or(Money(0))
+
+test "a ledger's closing balance, from its text":
+  assert close_text(entry.SAMPLE, Money(0))! == Money(5475)
+  assert close_text("day,account,amount,memo\n2026-01-02,bank,ten,\n", Money(0)).error.map { |e| e.message } == Some("row 2: `ten` is not an amount")
+
+test "a summary, an account a line":
+  assert summary(entry.SAMPLE)! == ["bank: 60.00", "cash: -5.25"]
+
+test "a memo never given shows as none":
+  assert memos(entry.read(entry.SAMPLE)!) == ["opening", "lunch, with Bo", "none", "found"]
+  bonus: Money? = Some(Money(-5))
+  assert bonus.show == "-0.05"
+
+test "two accounts change places":
+  var a = "bank"
+  var b = "cash"
+  (a, b) = (b, a)
+  assert "#{a} #{b}" == "cash bank"
+
+test "an amount that may have failed":
+  assert or_zero(Error("unreadable")) == Money(0)
+  assert or_zero(Money(5)) == Money(5)
+
+test "a total that is wrong on purpose":
+  assert close_text(entry.SAMPLE, Money(0))! == Money(5000)

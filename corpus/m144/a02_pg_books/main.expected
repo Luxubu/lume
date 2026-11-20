@@ -1,0 +1,15 @@
+copied 4 books
+by isbn: ["Dune", "Neuromancer"]
+by year: ["Emma", "Middlemarch"]
+tagged scifi: ["Dune", "Neuromancer"]
+1815 Emma: classic
+1871 Middlemarch: classic, novel
+1965 Dune: scifi, classic
+1984 Neuromancer: scifi, cyberpunk
+marked 2 favourites
+favourites: ["Dune", "Emma"]
+Dune's tags: ["scifi", "classic", "favourite"]
+text in an int[]: `SELECT title FROM r144_a02.book WHERE year = ANY($1)`: $1: text cannot go to a parameter of type `int4`
+a bad copy: `r144_a02.book (isbn, title, author, year, tags)`: invalid input syntax for type integer: "about 1000"
+books after the bad copy: 4
+exit: 0

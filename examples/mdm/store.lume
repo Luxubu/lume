@@ -1,36 +1,63 @@
-# store.lume — records and their block keys, kept in PostgreSQL.
+# store.lume — records, their block keys, the master records they are
+# joined into, and the pairs a steward is to decide, kept in PostgreSQL.
 
 import csv
-import json
 import postgres
 import postgres.Db
 import postgres.Row
 import person
 import person.Person
+import rules
+import cluster
+import cluster.Scored
 
 SCHEMA = """
   DROP SCHEMA IF EXISTS mdm CASCADE;
   CREATE SCHEMA mdm;
-  CREATE TABLE mdm.person (
-    id         text PRIMARY KEY,
+  CREATE TABLE mdm.master (
+    id         serial PRIMARY KEY,
     first_name text,
     last_name  text,
     dob        text,
     address    text,
     city_state text,
-    zip        text
+    zip        text,
+    records    int NOT NULL
   );
+  CREATE TABLE mdm.person (
+    id         text PRIMARY KEY,
+    ssn_hash   text,
+    first_name text,
+    last_name  text,
+    dob        text,
+    address    text,
+    city_state text,
+    zip        text,
+    master_id  int REFERENCES mdm.master (id),
+    joined_by  text
+  );
+  CREATE INDEX person_master ON mdm.person (master_id);
   CREATE TABLE mdm.block (
     key       text NOT NULL,
     person_id text NOT NULL REFERENCES mdm.person (id)
   );
   CREATE INDEX block_key ON mdm.block (key);
+  CREATE TABLE mdm.review (
+    id         serial PRIMARY KEY,
+    a          text NOT NULL REFERENCES mdm.person (id),
+    b          text NOT NULL REFERENCES mdm.person (id),
+    rule       text NOT NULL,
+    score      double precision NOT NULL,
+    state      text NOT NULL DEFAULT 'open',
+    decided_at timestamptz
+  );
   """
 
 # The records of a CSV file with Verity's columns, normalized.
 pub def read_csv(path: Str) -> [Person] or Error:
-  sheet = csv.parse(File.read(path)?)?
+  sheet = csv.read(path)?
   id = sheet.column("source_object_id")?
+  ssn = sheet.column("ssn")?
   first = sheet.column("first_name")?
   last = sheet.column("last_name")?
   dob = sheet.column("dob")?
@@ -38,20 +65,14 @@ pub def read_csv(path: Str) -> [Person] or Error:
   city = sheet.column("city")?
   state = sheet.column("state")?
   zip = sheet.column("zip")?
-  Ok(sheet.rows.map { |r| person.from_source(r.at(id), r.at(first), r.at(last), r.at(dob), r.at(addr), r.at(city), r.at(state), r.at(zip)) }.to_list)
+  Ok(sheet.rows.map { |r| person.with_ssn(r.at(id), r.at(ssn), r.at(first), r.at(last), r.at(dob), r.at(addr), r.at(city), r.at(state), r.at(zip)) }.to_list)
 
-# Starts afresh with these records: how many block keys went in.
-pub def load(db: Db, people: [Person]) -> Int or Error:
-  db.batch(SCHEMA)?
-  db.copy("mdm.person (id, first_name, last_name, dob, address, city_state, zip)", people.map { |p|
-    [p.id.sql, p.first_name.sql, p.last_name.sql, p.dob.sql,
-     p.address.sql, p.city_state.sql, p.zip.sql]
-  })?
-  db.copy("mdm.block (key, person_id)", people.flat_map { |p| p.block_keys.map { |k| [k.sql, p.id.sql] }.to_list })
+def fields(p: Person) -> [postgres.Value] = [p.first_name.sql, p.last_name.sql, p.dob.sql, p.address.sql, p.city_state.sql, p.zip.sql]
 
 def from_row(r: Row) -> Person or Error =
   Ok(Person(
     id: r.str("id")?,
+    ssn_hash: r.opt_str("ssn_hash")?,
     first_name: r.opt_str("first_name")?,
     last_name: r.opt_str("last_name")?,
     dob: r.opt_str("dob")?,
@@ -60,23 +81,63 @@ def from_row(r: Row) -> Person or Error =
     zip: r.opt_str("zip")?,
   ))
 
-COLUMNS = "p.id, p.first_name, p.last_name, p.dob, p.address, p.city_state, p.zip"
+COLUMNS = "p.id, p.ssn_hash, p.first_name, p.last_name, p.dob, p.address, p.city_state, p.zip"
 
-# The records filed under any of these keys.
-pub def candidates(db: Db, keys: [Str]) -> [Person] or Error:
-  rows = db.query("""
-    SELECT DISTINCT #{COLUMNS} FROM mdm.block b JOIN mdm.person p ON p.id = b.person_id
-    WHERE b.key IN (SELECT jsonb_array_elements_text($1)) ORDER BY p.id
-    """, [postgres.data(keys.to_json)])?
-  rows.try_map(from_row)
+# What a load made.
+pub struct Loaded:
+  records: Int
+  keys: Int
+  pairs: Int
+  masters: Int
+  reviews: Int
+  verdicts: {Str: Int}
 
-pub def find(db: Db, id: Str) -> Person? or Error:
-  match db.query_opt("SELECT #{COLUMNS} FROM mdm.person p WHERE p.id = $1", [id.sql])?:
-    Some(r) -> Ok(Some(from_row(r)?))
-    None -> Ok(None)
-
-pub def everyone(db: Db) -> [Person] or Error:
-  db.query("SELECT #{COLUMNS} FROM mdm.person p ORDER BY p.id", [])?.try_map(from_row)
+# Starts afresh with these records: files them under their keys, scores every
+# pair that shares one, joins what may be merged into master records, and
+# keeps the pairs a steward is to decide.
+pub def load(db: Db, people: [Person]) -> Loaded or Error:
+  db.batch(SCHEMA)?
+  db.copy("mdm.person (id, ssn_hash, first_name, last_name, dob, address, city_state, zip)", people.map { |p| [p.id.sql, p.ssn_hash.sql] + fields(p) })?
+  keys = db.copy("mdm.block (key, person_id)", people.flat_map { |p| p.block_keys.map { |k| [k.sql, p.id.sql] }.to_list })?
+  var by_id: {Str: Person} = {}
+  for p in people:
+    by_id[p.id] = p
+  var scored: [Scored] = []
+  var verdicts: {Str: Int} = {}
+  found = pairs(db)?
+  for a, b in found:
+    verdict = match rules.best(by_id[a].or_error("no #{a}")?, by_id[b].or_error("no #{b}")?):
+      Some(p) if p.matched ->
+        scored.push(Scored(a: a, b: b, pass: p))
+        "#{p.rule}#{if p.auto_merge: " (merge)" else: " (review)"}"
+      Some(_) -> "no rule met"
+      None -> "no rule could judge"
+    verdicts[verdict] = verdicts[verdict].or(0) + 1
+  plan = cluster.plan(people.map { |p| p.id }.to_list, scored)
+  # the masters, numbered in the order of their first records
+  masters = plan.masters.sort_by { |m| m.first.or("") }
+  var ids: [Str] = []
+  var nums: [Int] = []
+  var how: [Str] = []
+  var rows: [[postgres.Value]] = []
+  for i, m in masters.enumerate:
+    g = cluster.golden("", m.map { |id| by_id[id] }.to_list.try_map { |p| p.or_error("no record") }?)
+    rows.push([(i + 1).sql] + fields(g) + [m.len.sql])
+    for id in m:
+      ids.push(id)
+      nums.push(i + 1)
+      how.push(plan.joined_by[id].or(""))
+  kept = db.transaction do |tx|
+    tx.copy("mdm.master (id, first_name, last_name, dob, address, city_state, zip, records)", rows)?
+    tx.execute("SELECT setval('mdm.master_id_seq', $1)", [masters.len.max(1).sql])?
+    tx.execute("""
+      UPDATE mdm.person p SET master_id = m.master, joined_by = nullif(m.how, '')
+      FROM unnest($1::text[], $2::int[], $3::text[]) AS m (id, master, how)
+      WHERE p.id = m.id
+      """, [ids.sql, nums.sql, how.sql])?
+    tx.copy("mdm.review (a, b, rule, score)", plan.reviews.map { |s| [s.a.sql, s.b.sql, s.pass.rule.sql, s.pass.score.sql] })
+  kept?
+  Ok(Loaded(records: people.len, keys: keys, pairs: found.len, masters: masters.len, reviews: plan.reviews.len, verdicts: verdicts))
 
 # Every pair of records that share a block key, each pair once.
 pub def pairs(db: Db) -> [(Str, Str)] or Error:
@@ -86,3 +147,139 @@ pub def pairs(db: Db) -> [(Str, Str)] or Error:
     ORDER BY 1, 2
     """, [])?
   rows.try_map { |r| Ok((r.str("a")?, r.str("b")?)) }
+
+# The records filed under any of these keys, with their masters.
+pub def candidates(db: Db, keys: [Str]) -> [(Person, Int)] or Error:
+  rows = db.query("""
+    SELECT DISTINCT #{COLUMNS}, p.master_id FROM mdm.block b JOIN mdm.person p ON p.id = b.person_id
+    WHERE b.key = ANY($1) ORDER BY p.id
+    """, [keys.sql])?
+  rows.try_map { |r| Ok((from_row(r)?, r.int("master_id")?)) }
+
+pub def find(db: Db, id: Str) -> Person? or Error:
+  match db.query_opt("SELECT #{COLUMNS} FROM mdm.person p WHERE p.id = $1", [id.sql])?:
+    Some(r) -> Ok(Some(from_row(r)?))
+    None -> Ok(None)
+
+# Works out a master's record again from the records it has.
+def regild(tx: Db, master: Int) -> Int or Error:
+  members = tx.query("SELECT #{COLUMNS} FROM mdm.person p WHERE p.master_id = $1", [master.sql])?.try_map(from_row)?
+  g = cluster.golden("", members)
+  tx.execute("""
+    UPDATE mdm.master SET first_name = $2, last_name = $3, dob = $4, address = $5, city_state = $6, zip = $7, records = $8
+    WHERE id = $1
+    """, [master.sql] + fields(g) + [members.len.sql])
+
+# What became of a record that came in.
+pub struct Added:
+  master: Int
+  how: Str
+
+# One record more, as a source sends it: filed, scored against the records
+# it shares a key with, and merged into the best one's master if a rule may
+# merge it; or a master of its own, with a review if a steward should look.
+pub def add(db: Db, p: Person) -> Added or Error:
+  db.transaction do |tx|
+    if tx.query_opt("SELECT 1 FROM mdm.person WHERE id = $1", [p.id.sql])? != None:
+      return Error("there is a record `#{p.id}` already")
+    found = candidates(tx, p.block_keys)?
+    var scored: [(Person, Int, rules.Pass)] = []
+    for c, m in found:
+      match rules.best(p, c):
+        Some(v) if v.matched -> scored.push((c, m, v))
+        _ -> ()
+    merge = scored.filter { |s| s.2.auto_merge }.max_by { |s| s.2.score }
+    master = match merge:
+      Some(s) -> s.1
+      None -> tx.query_one("INSERT INTO mdm.master (records) VALUES (0) RETURNING id", [])?.int("id")?
+    tx.execute("INSERT INTO mdm.person (id, ssn_hash, first_name, last_name, dob, address, city_state, zip, master_id, joined_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+      [p.id.sql, p.ssn_hash.sql] + fields(p) + [master.sql, merge.map { |s| s.2.rule }.sql])?
+    tx.copy("mdm.block (key, person_id)", p.block_keys.map { |k| [k.sql, p.id.sql] }.to_list)?
+    regild(tx, master)?
+    match merge:
+      Some(s) -> Ok(Added(master: master, how: "merged by #{s.2.rule} with #{s.0.id}"))
+      None ->
+        match scored.filter { |s| s.1 != master }.max_by { |s| s.2.score }:
+          Some(s) ->
+            tx.execute("INSERT INTO mdm.review (a, b, rule, score) VALUES ($1, $2, $3, $4)", [s.0.id.sql, p.id.sql, s.2.rule.sql, s.2.score.sql])?
+            Ok(Added(master: master, how: "a master of its own, for a steward to compare with #{s.0.id} by #{s.2.rule}"))
+          None -> Ok(Added(master: master, how: "a master of its own"))
+
+# A steward's decision on a review: `merge` joins the two masters, the
+# smaller keeping its number; `separate` keeps them apart.
+pub def decide(db: Db, review: Int, merge: Bool) -> Str or Error:
+  db.transaction do |tx|
+    r = tx.query_opt("""
+      SELECT r.state, r.rule, pa.master_id AS ma, pb.master_id AS mb FROM mdm.review r
+      JOIN mdm.person pa ON pa.id = r.a JOIN mdm.person pb ON pb.id = r.b WHERE r.id = $1
+      """, [review.sql])?.or_error("no review #{review}")?
+    if r.str("state")? != "open":
+      return Error("review #{review} was decided already: #{r.str("state")?}")
+    (ma, mb) = (r.int("ma")?, r.int("mb")?)
+    tx.execute("UPDATE mdm.review SET state = $2, decided_at = now() WHERE id = $1", [review.sql, (if merge: "merged" else: "kept apart").sql])?
+    if not merge or ma == mb:
+      return Ok(if merge: "already one master" else: "kept apart")
+    (keep, gone) = (ma.min(mb), ma.max(mb))
+    tx.execute("UPDATE mdm.person SET master_id = $1, joined_by = coalesce(joined_by, $3) WHERE master_id = $2", [keep.sql, gone.sql, "a steward, by #{r.str("rule")?}".sql])?
+    tx.execute("DELETE FROM mdm.master WHERE id = $1", [gone.sql])?
+    regild(tx, keep)?
+    Ok("merged master #{gone} into #{keep}")
+
+# --- what the service shows ---------------------------------------------------
+
+pub struct Master:
+  id: Int
+  record: Person
+  records: Int
+
+def master_of(r: Row) -> Master or Error =
+  Ok(Master(
+    id: r.int("id")?,
+    record: Person(id: "", ssn_hash: None, first_name: r.opt_str("first_name")?, last_name: r.opt_str("last_name")?, dob: r.opt_str("dob")?,
+      address: r.opt_str("address")?, city_state: r.opt_str("city_state")?, zip: r.opt_str("zip")?),
+    records: r.int("records")?,
+  ))
+
+# Masters whose name holds `q`, the ones with the most records first.
+pub def masters(db: Db, q: Str, limit: Int) -> [Master] or Error =
+  db.query("""
+    SELECT * FROM mdm.master
+    WHERE $1 = '' OR coalesce(first_name, '') || ' ' || coalesce(last_name, '') LIKE '%' || $1 || '%'
+    ORDER BY records DESC, id LIMIT $2
+    """, [q.trim.downcase.sql, limit.sql])?.try_map(master_of)
+
+pub def master(db: Db, id: Int) -> (Master, [(Person, Str?)])? or Error:
+  match db.query_opt("SELECT * FROM mdm.master WHERE id = $1", [id.sql])?:
+    None -> Ok(None)
+    Some(r) ->
+      m = master_of(r)?
+      members = db.query("SELECT #{COLUMNS}, p.joined_by FROM mdm.person p WHERE p.master_id = $1 ORDER BY p.id", [id.sql])?
+      Ok(Some((m, members.try_map { |row| Ok((from_row(row)?, row.opt_str("joined_by")?)) }?)))
+
+pub struct Review:
+  id: Int
+  rule: Str
+  score: Float
+  a: Person
+  b: Person
+
+# The open reviews, between records that are still two masters apart.
+pub def reviews(db: Db, limit: Int) -> [Review] or Error:
+  rows = db.query("""
+    SELECT r.id, r.rule, r.score, r.a, r.b FROM mdm.review r
+    JOIN mdm.person pa ON pa.id = r.a JOIN mdm.person pb ON pb.id = r.b
+    WHERE r.state = 'open' AND pa.master_id <> pb.master_id
+    ORDER BY r.score DESC, r.id LIMIT $1
+    """, [limit.sql])?
+  rows.try_map do |r|
+    a = find(db, r.str("a")?)?.or_error("no record #{r.str("a")?}")?
+    b = find(db, r.str("b")?)?.or_error("no record #{r.str("b")?}")?
+    Review(id: r.int("id")?, rule: r.str("rule")?, score: r.float("score")?, a: a, b: b)
+
+pub def stats(db: Db) -> (Int, Int, Int) or Error:
+  r = db.query_one("""
+    SELECT (SELECT count(*)::int FROM mdm.person) AS records, (SELECT count(*)::int FROM mdm.master) AS masters,
+           (SELECT count(*)::int FROM mdm.review r JOIN mdm.person pa ON pa.id = r.a JOIN mdm.person pb ON pb.id = r.b
+             WHERE r.state = 'open' AND pa.master_id <> pb.master_id) AS reviews
+    """, [])?
+  Ok((r.int("records")?, r.int("masters")?, r.int("reviews")?))

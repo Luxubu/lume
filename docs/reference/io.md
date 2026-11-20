@@ -25,7 +25,11 @@ and working on a path as text (`Path`) cannot fail, and give a plain value.
 | `File.size(path)` | `Int or Error` | in bytes |
 | `File.modified(path)` | `Int or Error` | when it last changed, in seconds since 1970 |
 
-Every `path` and `text` is a `Str`.
+Every `path` and `text` is a `Str`. **A relative path starts from the folder
+the program was run in**, as a shell's does — not the folder its file is
+in. `lume run` inside a package runs it there, so a package's own files are
+named from its folder, as `examples/mdm/` names `data/people.csv`; run
+from elsewhere, `lume run path/to/main.lume` reads them from there.
 
 ```lume
 def main -> () or Error:

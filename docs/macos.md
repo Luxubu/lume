@@ -35,7 +35,7 @@ Take a release, not whatever `master` holds today:
 ```sh
 git clone https://github.com/Luxubu/lume ~/lume
 cd ~/lume
-git checkout v1.3.0
+git checkout v1.4.0
 ./install.sh
 ```
 
@@ -57,14 +57,14 @@ lume --version
 lume run ~/lume/examples/fib.lume
 ```
 
-**To move to a newer release later**, take its tag — `v1.4.0`, say, when
+**To move to a newer release later**, take its tag — `v1.5.0`, say, when
 there is one — and install again:
 
 ```sh
-cd ~/lume && git fetch --tags && git checkout v1.4.0 && ./install.sh
+cd ~/lume && git fetch --tags && git checkout v1.5.0 && ./install.sh
 ```
 
-[What is settled](stability.md) promises that a program that works on 1.3
+[What is settled](stability.md) promises that a program that works on 1.4
 keeps working on every 1.x, unless a release before warns about the form it
 uses.
 
@@ -77,7 +77,7 @@ go to definition and completion. It needs Node.js, for packaging it:
 cd ~/lume/editors/vscode
 npm install
 npx @vscode/vsce package
-code --install-extension lume-1.3.0.vsix
+code --install-extension lume-1.4.0.vsix
 ```
 
 It runs `lume lsp`, so `lume` must be on the `PATH` VS Code sees, or its
@@ -105,8 +105,8 @@ name = "todo_api"
 version = "0.1.0"
 
 [dependencies]
-http = { git = "https://github.com/Luxubu/lume", tag = "v1.3.0" }
-json = { git = "https://github.com/Luxubu/lume", tag = "v1.3.0" }
+http = { git = "https://github.com/Luxubu/lume", tag = "v1.4.0" }
+json = { git = "https://github.com/Luxubu/lume", tag = "v1.4.0" }
 ```
 
 The first build fetches them and writes **`lume.lock`**, the exact commit of
@@ -316,8 +316,8 @@ launchctl print gui/$(id -u)/dev.todo-api | grep state
   `http.get` and the rest, speaks both.
 - **What a service keeps**, it keeps itself: the to-dos above are gone when
   it stops. `examples/notes/` saves every change to a JSON file and reads
-  it back on start; for a database, the `postgres` package, a preview in
-  1.3, talks to PostgreSQL — [PostgreSQL](reference/postgres.md).
+  it back on start; for a database, the `postgres` package, settled in
+  1.4, talks to PostgreSQL — [PostgreSQL](reference/postgres.md).
 - **There is no package registry yet.** Packages are shared from git, at a
   tag, as `http` and `json` are.
 - **If the compiler says "the generated Rust did not compile"**, that is a

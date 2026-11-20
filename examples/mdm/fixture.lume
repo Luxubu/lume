@@ -1,0 +1,53 @@
+# fixture.lume — how data/people.csv is made from data/source.csv, the first
+# 2,000 records of Verity's test_10k.csv: each person is given an SSN, made
+# up, as Verity's file has only its last four digits, and some records are
+# given the faults sources have. Run `lume run -- fixture` to make it again.
+#
+# The SSNs are not anyone's: each is worked out from the person's name and
+# birth date, and ends in the four digits the source has.
+
+import csv
+
+# A number worked out from text, the same each time.
+def mix(text: Str) -> Int = text.chars.fold(17) { |h, c| (h * 31 + c.code) % 1000000007 }
+
+# A made-up SSN for a person: a block the SSA issues (001–665), and the
+# source's last four digits.
+def ssn_for(first: Str, last: Str, dob: Str, last4: Str) -> Str:
+  h = mix("#{first}|#{last}|#{dob}")
+  area = 1 + h % 665
+  group = 1 + (h / 665) % 99
+  "#{zeros(area, 3)}-#{zeros(group, 2)}-#{last4}"
+
+def zeros(n: Int, width: Int) -> Str:
+  s = n.to_s
+  "0".repeat((width - s.len).max(0)) + s
+
+# What each tenth record has gone through, chosen by its place in the file:
+# no SSN sent, an SSN with two digits swapped, or a first name missing its
+# last letter.
+pub def make(text: Str) -> Str or Error:
+  sheet = csv.parse(text)?
+  (first, last, dob, last4) = (sheet.column("first_name")?, sheet.column("last_name")?, sheet.column("dob")?, sheet.column("ssn_last4")?)
+  var rows: [[Str]] = []
+  for i, row in sheet.rows.enumerate:
+    var r = row
+    var ssn = ssn_for(r.at(first), r.at(last), r.at(dob), r.at(last4))
+    fault = (i * 7919) % 100
+    if fault < 4:
+      ssn = ""
+    elif fault < 7:
+      ssn = ssn.slice(0, 4) + ssn.slice(5, 1) + ssn.slice(4, 1) + ssn.slice(6, ssn.len - 6)
+    elif fault < 10 and r.at(first).len > 3:
+      r[first] = r.at(first).slice(0, r.at(first).len - 1)
+    r.push(ssn)
+    rows.push(r)
+  headers = sheet.headers + ["ssn"]
+  Ok(csv.write(headers, rows))
+
+test "an SSN is the same for one person, and the SSA issues its block":
+  a = ssn_for("Ada", "Lovelace", "1815-12-10", "1234")
+  assert a == ssn_for("Ada", "Lovelace", "1815-12-10", "1234")
+  assert a.ends_with?("-1234")
+  area = a.slice(0, 3).to_int!
+  assert area >= 1 and area <= 665

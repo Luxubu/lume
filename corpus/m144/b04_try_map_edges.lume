@@ -1,0 +1,67 @@
+# b04: `try_map` failing at the first item, at the last, at none, on an
+# empty list; `?` and `return` (an `Error`, and a value) inside its block;
+# on a chain; with a function's name; and its result passed on with `?`.
+# A counter in the block shows that no item after a failure is tried.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# Error("`x` is not an integer") after 1
+# Error("-3 is below zero") after 3
+# Ok([1, 2, 3]) after 3
+# Ok([]) after 0
+# Error("zero at 0")
+# Ok([50, 1])
+# Ok([1, 2])
+# Ok([10, 20])
+# Error("`x` is not an integer")
+# Ok(3)
+# Error("-1 is below zero")
+# Ok(0)
+
+def check(s: Str) -> Int or Error:
+  n = s.to_int?
+  return Error("#{n} is below zero") if n < 0
+  n
+
+def total(xs: [Str]) -> Int or Error:
+  ns = xs.try_map(check)?
+  ns.sum
+
+def main:
+  var tried = 0
+  at_first = ["x", "1", "2"].try_map do |s|
+    tried += 1
+    check(s)
+  puts "#{at_first} after #{tried}"
+  tried = 0
+  at_last = ["1", "2", "-3"].try_map do |s|
+    tried += 1
+    check(s)
+  puts "#{at_last} after #{tried}"
+  tried = 0
+  at_none = ["1", "2", "3"].try_map do |s|
+    tried += 1
+    check(s)
+  puts "#{at_none} after #{tried}"
+  tried = 0
+  nothing: [Str] = []
+  empty = nothing.try_map do |s|
+    tried += 1
+    check(s)
+  puts "#{empty} after #{tried}"
+  zero = ["4", "0", "2"].try_map do |s|
+    n = s.to_int?
+    if n == 0:
+      return Error("zero at #{s}")
+    100 / n
+  puts zero
+  big = ["5", "1"].try_map do |s|
+    n = s.to_int?
+    return n * 10 if n > 3
+    n
+  puts big
+  puts [" 1", "2 "].map { |s| s.trim }.try_map { |s| s.to_int }
+  puts ["1", "2"].map { |s| s + "0" }.try_map(check)
+  puts ["1", "", "x"].filter { |s| not s.empty? }.try_map(check)
+  puts total(["1", "2"])
+  puts total(["1", "-1"])
+  puts total([])

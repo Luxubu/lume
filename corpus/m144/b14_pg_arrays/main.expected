@@ -1,0 +1,23 @@
+1 names []
+1 marks []
+1 ids []
+1 values []
+2 names error: column `names` has an item that is NULL, not text
+2 marks error: column `marks` has an item that is NULL, not an integer
+2 ids ["7f1c0e2a-58b4-4b8e-9d55-0a3c2e6f1b90", "0b9e3f40-1111-4a2b-8c3d-5e6f7a8b9c0d"]
+2 values [Text(s: "a"), Null, Text(s: "b")]
+3 names ["x"]
+3 marks [1, 2]
+3 ids error: column `ids` is NULL
+3 values [Text(s: "x")]
+marks as text: error: column `marks` has an item that is an integer, not text
+names as integers: error: column `names` has an item that is text, not an integer
+ANY of none: 0
+ANY with a NULL: 1
+ANY of a uuid: [2]
+a grid: `INSERT INTO r144_b14.t (id, marks) VALUES ($1, $2)`: $2: a list cannot go to a parameter of type `int4`
+a grid read: `SELECT ARRAY[[1, 2], [3, 4]] AS g`: column `g`: error deserializing column 0: array contains too many dimensions
+copied 2
+5 names ["a, b", "say \"hi\"", "{brace}", "NULL", ""]
+6 values [Text(s: "x"), Null]
+exit: 0

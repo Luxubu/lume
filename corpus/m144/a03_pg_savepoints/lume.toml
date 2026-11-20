@@ -1,0 +1,6 @@
+[package]
+name = "a03_pg_savepoints"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

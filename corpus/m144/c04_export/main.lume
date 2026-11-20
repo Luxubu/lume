@@ -1,0 +1,128 @@
+# c04_export — a CSV export endpoint: products in PostgreSQL (a numeric
+# price, a `text[]` of tags, a note that may be NULL) written by
+# `csv.write` at GET /export.csv, with a comma, quotes, a line break and a
+# leading space to quote, and read back by the program's own client with
+# `csv.parse`, `headers`, `records`, `column` and `value`; written again,
+# the same text; saved to a file and read with `csv.read`, the same rows.
+# Then CSV sent to POST /import, checked row by row with try_map before any
+# of it goes in with `copy`: a price that is no number, a good file, a quote
+# never closed, a short row, and a name that is only a space.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# loaded 4 products
+# GET /export.csv -> 200 text/csv; charset=utf-8
+#   | code,name,price,tags,note
+#   | P1,Widget,2.50,blue,
+#   | P2,"Gadget, large",10.00,red;big,"say ""hi"""
+#   | P3," Spacer",0.05,,"two
+#   | lines"
+#   | P4,Bolt,1234.50,steel,
+# read back: ["code", "name", "price", "tags", "note"], 4 rows
+#   code=P1, name=Widget, price=2.50, tags=blue, note=
+#   code=P2, name=Gadget, large, price=10.00, tags=red;big, note=say "hi"
+#   code=P3, name= Spacer, price=0.05, tags=, note=two\nlines
+#   code=P4, name=Bolt, price=1234.50, tags=steel, note=
+# written again, the same text: true
+# saved and read from a file, the same rows: true
+# POST /import, a price that is no number
+#   -> 400 row 3: `cheap` is not a number
+# POST /import, a good file
+#   -> 201 imported 2 products
+# POST /import, a quote never closed
+#   -> 400 line 2: a quote is never closed
+# POST /import, a short row
+#   -> 400 row 2 has 2 fields, and the header has 3
+# POST /import, a name that is only a space
+#   -> 400 row 2: `P9` has no name
+# after: 6 products, P1, P2, P3, P4, P5, P6
+# P6 is Washer, flat at 0.20
+# GET /nothing
+#   -> 404 no /nothing here
+
+import csv
+import http
+import postgres
+import postgres.Db
+import catalog
+import web
+
+async def serve(server: http.Server, db: Db) -> () or Error:
+  var answering: [Task[() or Error]] = []
+  for req in server.incoming:
+    answering.push(spawn: req.respond(web.answer(db, req)))
+  for t in answering:
+    await t?
+  ()
+
+# --- the client ------------------------------------------------------------
+
+def line(what: Str, r: http.Response or Error) -> Str:
+  match r:
+    Ok(resp) -> "#{what}\n  -> #{resp.status} #{resp.body}"
+    Error(e) -> "#{what}\n  -> #{e.message}"
+
+# A field on one line: a line break written as `\n`.
+def shown(v: Str) -> Str = v.replace("\n", "\\n")
+
+# What the client makes of the export.
+def read_back(r: http.Response) -> [Str] or Error:
+  var seen: [Str] = []
+  seen.push("GET /export.csv -> #{r.status} #{r.header("content-type").or("no type")}")
+  for l in r.body.lines:
+    seen.push("  | #{l}")
+  sheet = csv.parse(r.body)?
+  seen.push("read back: #{sheet.headers}, #{sheet.rows.len} rows")
+  for rec in sheet.records:
+    seen.push("  " + rec.map { |k, v| "#{k}=#{shown(v)}" }.join(", "))
+  seen.push("written again, the same text: #{csv.write(sheet.headers, sheet.rows) == r.body}")
+  Dir.make("/tmp/lume-review-c")?
+  File.write("/tmp/lume-review-c/products.csv", r.body)?
+  saved = csv.read("/tmp/lume-review-c/products.csv")?
+  seen.push("saved and read from a file, the same rows: #{saved.rows == sheet.rows}")
+  seen
+
+# The codes, and one product, of the export as it is now.
+def after(r: http.Response) -> [Str] or Error:
+  sheet = csv.parse(r.body)?
+  code = sheet.column("code")?
+  codes = sheet.rows.map { |row| row.at(code) }.to_list
+  six = sheet.rows.find { |row| row.at(code) == "P6" }.or_error("no P6")?
+  Ok([
+    "after: #{codes.len} products, #{codes.join(", ")}",
+    "P6 is #{sheet.value(six, "name")?} at #{sheet.value(six, "price")?}",
+  ])
+
+def visit(base: Str, server: http.Server) -> [Str]:
+  var seen: [Str] = []
+  match http.get("#{base}/export.csv").and_then { |r| read_back(r) }:
+    Ok(lines) -> seen = seen + lines
+    Error(e) -> seen.push("the export: #{e.message}")
+  for what, body in [
+    ("a price that is no number", "code,name,price\nP5,Nut,0.10\nP6,Washer,cheap\n"),
+    ("a good file", "code,name,price\nP5,Nut,0.10\nP6,\"Washer, flat\",0.20\n"),
+    ("a quote never closed", "code,name,price\nP7,\"Pin,0.01\n"),
+    ("a short row", "code,name,price\nP8,Clip\n"),
+    ("a name that is only a space", "code,name,price\nP9, ,1.00\n"),
+  ]:
+    seen.push(line("POST /import, #{what}", http.post("#{base}/import", body, "text/csv")))
+  match http.get("#{base}/export.csv").and_then { |r| after(r) }:
+    Ok(lines) -> seen = seen + lines
+    Error(e) -> seen.push("the export after: #{e.message}")
+  seen.push(line("GET /nothing", http.get("#{base}/nothing")))
+  server.close
+  seen
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.connect(url)?
+  n = catalog.fill(db)?
+  puts "loaded #{n} products"
+  server = http.listen("127.0.0.1:0")?
+  client = spawn: visit("http://#{server.address}", server)
+  await serve(server, db)?
+  seen = await client
+  for l in seen:
+    puts l
+  ()

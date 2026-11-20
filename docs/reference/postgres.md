@@ -1,9 +1,9 @@
 # PostgreSQL
 
 > A first-party package, not part of the language: `packages/postgres/` in
-> this repository, built on the Rust crate postgres. **A preview**, new in
-> 1.3: its shape may change in a 1.x release, each change listed in
-> `CHANGELOG.md` under **Preview:** ([what is settled](../stability.md#previews)).
+> this repository, built on the Rust crate postgres. **Settled in 1.4**, after
+> a preview in 1.3: a program that works with it keeps working across 1.x
+> ([what is settled](../stability.md)).
 > `examples/postgres_demo/` tries every part of it against a real server, and
 > `examples/mdm/` uses it for a service that matches records.
 
@@ -67,6 +67,8 @@ and is never written into the SQL by hand.
 | `"7f1c…".sql` | `Text` | `uuid` too: its text, with or without dashes |
 | `postgres.decimal("12.50")` | `Decimal` | `numeric`, exactly; an `Int` or a `Float` goes there too |
 | `postgres.time(seconds)` | `Time` | `timestamp`, `timestamptz` and `date`: seconds since 1970, as `Time.now` and `Time.parse` give them |
+| `postgres.time_ms(ms)` | `Time` | the same in milliseconds, as `Time.now_ms` gives them, to keep a fraction of a second |
+| `["a", "b"].sql`, `ids.sql` | `List` | an array, `text[]` or `int[]`, and so for `= ANY($1)`: each item as the array's item type asks |
 | `postgres.data(doc)` | `Data` | `json`, `jsonb`: a `json.Json` document |
 | `nickname.sql` | the value, or `Null` | an optional value of any of these, a `Str?` or an `Int?`: `None` is SQL's `NULL` |
 | `postgres.maybe(v)` | the value, or `Null` | a `Value?`; `postgres.maybe(None)` is `NULL` alone, where `None.sql` would not say of what |
@@ -90,6 +92,9 @@ an `Error`, for a column that is never `NULL`:
 | `bool(name)`, `opt_bool(name)` | `Bool` |
 | `json(name)`, `opt_json(name)` | `json.Json`, from `json` or `jsonb` |
 | `time(name)`, `opt_time(name)` | seconds since 1970, in UTC, from `timestamp`, `timestamptz` or `date` — `Time.format` shows them |
+| `time_ms(name)`, `opt_time_ms(name)` | the same in milliseconds |
+| `strs(name)`, `ints(name)` | an array — `text[]`, `uuid[]`, `int[]` — as a `[Str]` or an `[Int]`: an item that is `NULL` is an `Error` |
+| `list(name)`, `opt_list(name)` | an array's items as `Value`s, `NULL` among them |
 | `str(name)` on a `uuid` | its text, `7f1c0e2a-58b4-…` |
 | `str(name)`, `float(name)` on a `numeric` | its exact digits, `"1234.50"`, or the nearest `Float`; `int` if it is whole, `"5.00"` among them |
 | `get(name)` | the `Value` as it came |
@@ -99,11 +104,11 @@ A column not there, or of another kind, is an `Error` that says so:
 ``no column `nmae`: the row has `name`, `age` `` and ``column `age` is
 NULL``.
 
-**Other column types** — `time`, `interval`, arrays and the rest — are not
+**Other column types** — `time`, `interval` and the rest — are not
 read yet: the query says so, and how to read one as text meanwhile:
 ``column `t` is of type `time`, which this package does not read yet:
-write `t::text` in the query``. A time is kept to the second: a `timestamp`'s
-fractions of a second are dropped.
+write `t::text` in the query``. PostgreSQL keeps a time to the microsecond;
+`time` gives it to the second, and `time_ms` to the millisecond.
 
 ## When it fails
 
@@ -138,7 +143,9 @@ ends it: `db.transaction { |tx| transfer(tx, 1, 2, 10) }`.
 it, even if the block goes on past its `Error`: the server will keep
 nothing more of it. So the block's value is not given back; the
 transaction is undone, and gives
-`` `COMMIT`: a statement in it failed, so all of it was undone ``.
+``a statement in the transaction failed, so all of it was undone``. Inside
+another transaction, only its own part is undone:
+``a statement in the transaction inside failed, so that part was undone``.
 
 **Inside a transaction, use `tx`.** `transaction` and `copy` on `tx` are
 parts of it, each kept or undone on its own — an `Error` in one undoes only
@@ -193,10 +200,6 @@ check, `examples/postgres_demo/check.sh`, uses that server, or the one
 
 Each of these could come in a later release without changing what is here:
 
-- **The types above** that are read as text for now, and fractions of a
-  second.
-- **Lists as parameters**, a `[Str]` as a `text[]` for `= ANY($1)`. Until
-  then a JSON array does it: `key IN (SELECT jsonb_array_elements_text($1))`,
-  with `postgres.data(keys.to_json)`.
+- **The types above** that are read as text for now.
 - **`LISTEN` and `NOTIFY`**, and reading a large answer as it arrives
   rather than whole.

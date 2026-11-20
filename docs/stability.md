@@ -1,6 +1,6 @@
 # What is settled, and what may change
 
-Lume is at 1.3, and still growing. This page says which parts of it you can
+Lume is at 1.4, and still growing. This page says which parts of it you can
 build on — write programs in, teach, write tutorials about — and
 what the promise does not cover. It also says how a settled part is allowed
 to change, so that what you write keeps working.
@@ -59,16 +59,18 @@ a release says so; from then on the promise above covers it.
 | Rust crates: `import rust.<crate>`, `[rust]` in `lume.toml`, how a crate's types are read, builders, `lume crate` — settled in 0.8 | [Rust crates](reference/crates.md) |
 | Serving HTTP: `http.listen`, `Server`, `Incoming`, `Reply` — settled in 1.2. An `Incoming` and a `Reply` may gain fields, as a `Request` may: build a reply with `http.reply` and its steps; `answer_id` and `server_id` are Lume's own | [HTTP](reference/http.md#serving), lunch 27 |
 | For editors and tools: the fields of `lume check --json`, and the protocol `lume lsp` speaks — settled in 0.8; what a hover or a completion says is not, as no message's words are | [Install](install.md#editors) |
+| The `postgres` package: `connect`, `pool`, `Db` and its statements, `transaction`, `copy`, `Row` and its readers, the parameters, `Value` — settled in 1.4. A `Value` may gain variants as the package reads more of PostgreSQL's types: a `match` on one keeps a `_` arm. What an `Error` says is the server's words, and not promised, as no message's are. `Db.begin`, `Db.finish` and `db_id` are the package's own | [PostgreSQL](reference/postgres.md) |
 
 ## Previews
 
 A part added before it has been used enough to be sure of its shape is a
 preview, listed here; its changes are listed under **Preview:**. Serving
-HTTP, a preview in 1.1, is settled since 1.2.
+HTTP, a preview in 1.1, is settled since 1.2, and the `postgres` package, a
+preview in 1.3, since 1.4.
 
 | part | since | where it is described |
 |---|---|---|
-| The `postgres` package: `postgres.connect`, `Db`, `Row`, `Value` | 1.3 | [PostgreSQL](reference/postgres.md) |
+| The `csv` package: `csv.read`, `parse`, `rows`, `Sheet`, `write` | 1.4 | [CSV](reference/csv.md) |
 
 ## Not covered by the promise
 

@@ -1,0 +1,19 @@
+test money: an amount is read to the cent ... ok
+test money: what is not an amount says why ... ok
+test money: shown with two places, and a sign ... ok
+test entry: a ledger is read, a memo left empty as none ... ok
+test entry: the first wrong row is named, and every one can be ... ok
+test report: balances by account, by name ... ok
+test report: the closing balance carries the opening once ... ok
+test a ledger's closing balance, from its text ... ok
+test a summary, an account a line ... ok
+test a memo never given shows as none ... ok
+test two accounts change places ... ok
+test an amount that may have failed ... ok
+test a total that is wrong on purpose ... FAILED
+    corpus/m144/c05_ledger/lib.lume:82: assert close_text(entry.SAMPLE, Money(0))! == Money(5000)
+      left:  Money(cents: 5475)
+      right: Money(cents: 5000)
+
+13 tests: 12 passed, 1 failed
+exit: 1

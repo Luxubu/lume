@@ -1,0 +1,20 @@
+# show.lume — a value as the audit log writes it, with `-` for nothing: an
+# optional value is `Show` when what it holds is, and so is a pair.
+
+pub interface Show:
+  def show -> Str
+
+extend Int with Show:
+  def show -> Str = "#{self}"
+
+extend Str with Show:
+  def show -> Str = self
+
+extend T? with Show where T: Show:
+  def show -> Str:
+    match self:
+      Some(v) -> v.show
+      None -> "-"
+
+extend (A, B) with Show where A: Show, B: Show:
+  def show -> Str = "#{self.0.show}/#{self.1.show}"

@@ -1,0 +1,38 @@
+# b08: `(a, b) = ...` assigning to `var`s: a swap, a function's tuple, in a
+# loop, three at once in a rotation, new names beside it, and `_` for a
+# part beside a `var`.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# 2 1
+# 2..9
+# 55 89
+# cab
+# 20 1
+
+def fib_pair(n: Int) -> (Int, Int):
+  var a = 0
+  var b = 1
+  for _ in 1..n:
+    (a, b) = (b, a + b)
+  (a, b)
+
+def min_max(xs: [Int]) -> (Int, Int) = (xs.min.or(0), xs.max.or(0))
+
+def main:
+  var x = 1
+  var y = 2
+  (x, y) = (y, x)
+  puts "#{x} #{y}"
+  var lo = 0
+  var hi = 0
+  (lo, hi) = min_max([4, 9, 2])
+  puts "#{lo}..#{hi}"
+  (f, g) = fib_pair(10)
+  puts "#{f} #{g}"
+  var p = "a"
+  var q = "b"
+  var r = "c"
+  (p, q, r) = (r, p, q)
+  puts p + q + r
+  (x, _) = (x * 10, y)
+  puts "#{x} #{y}"

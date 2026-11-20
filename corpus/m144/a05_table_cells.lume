@@ -1,0 +1,76 @@
+# a05_table_cells — an interface of my own, `Cell`, for the cells of a
+# printed table, extended to `Int` and `Str`, to `T?` with
+# `where T: Cell` (None is "-"), to a pair with `where A: Cell, B: Cell`,
+# and to a list with `[T: Cell]`; a struct that is a `Cell` by its own
+# method; the interface's default method on each; an optional of an
+# optional; and a generic function bounded `[T: Cell]` given `Int?` items.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# $12.50
+# -
+# [-]
+# [$12.50]
+# stock: [3] [-] [12]
+# 3, -, 12
+# $12.50, -
+# tea x $12.50
+# 3, -, 12 x 4
+# 7
+# -
+# | Ada | 36 | - |
+# | Bo | - | Leeds |
+
+interface Cell:
+  def cell -> Str
+
+  def boxed -> Str = "[" + cell + "]"
+
+struct Money:
+  cents: Int
+
+  def cell -> Str = "$" + (cents.to_float / 100.0).decimals(2)
+
+extend Int with Cell:
+  def cell -> Str = "#{self}"
+
+extend Str with Cell:
+  def cell -> Str = self
+
+extend T? with Cell where T: Cell:
+  def cell -> Str:
+    match self:
+      Some(v) -> v.cell
+      None -> "-"
+
+extend (A, B) with Cell where A: Cell, B: Cell:
+  def cell -> Str = "#{self.0.cell} x #{self.1.cell}"
+
+extend [T: Cell] with Cell:
+  def cell -> Str = self.map { |x| x.cell }.join(", ")
+
+def row[T: Cell](label: Str, items: [T]) -> Str = "#{label}: " + items.map { |x| x.boxed }.join(" ")
+
+def line(name: Str, age: Int?, town: Str?) -> Str = "| #{name.cell} | #{age.cell} | #{town.cell} |"
+
+def main:
+  price: Money? = Some(Money(cents: 1250))
+  gone: Money? = None
+  puts price.cell
+  puts gone.cell
+  puts gone.boxed
+  puts price.boxed
+  stock: [Int?] = [Some(3), None, Some(12)]
+  puts row("stock", stock)
+  puts stock.cell
+  wallet: [Money?] = [price, gone]
+  puts wallet.cell
+  pair = ("tea", price)
+  puts pair.cell
+  counted = (stock, 4)
+  puts counted.cell
+  deep = Some(Some(7))
+  puts deep.cell
+  empty: Int?? = Some(None)
+  puts empty.cell
+  puts line("Ada", 36, None)
+  puts line("Bo", None, "Leeds")

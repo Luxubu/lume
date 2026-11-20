@@ -59,6 +59,8 @@ program is built.
   `WHERE key IN (SELECT jsonb_array_elements_text($1))`. That works, and
   PostgreSQL plans it well, but a `[Str]` sent as a `text[]`, for `= ANY($1)`,
   is what a reader expects. It goes in the reference's "Not in it yet".
+  (**Since milestone 142, `keys.sql` is a `text[]`, and the query is
+  `key = ANY($1)`.**)
 
 Everything else did what `postgres.md` says, the first time:
 
@@ -124,6 +126,74 @@ Everything else did what `postgres.md` says, the first time:
   (`ALT|MN`) were compared and, rightly, matched by no rule.
 - **A key's text.** Verity separates a key's kind from its value with
   `\0`, which PostgreSQL's `text` cannot hold. This port writes `KIND:value`.
+
+## Milestone 143: the rest of a service
+
+Milestone 143 grew the slice into a service a steward could use:
+
+- **SSNs**, hashed as Verity hashes them (SHA-256 of a salt and the nine
+  digits, through a `rust:` block over the crate sha2), and Verity's own
+  SSN tests ported;
+- **rules 1–3**, the ones an SSN anchors, which merge with no steward;
+- **master records**, kept in PostgreSQL: the pairs a rule may merge are
+  joined (`cluster.lume`), and each master shows what most of its records
+  say;
+- **a steward's queue**: the pairs a rule finds alike but may not merge,
+  decided with `POST /reviews/<id>`, a merge done in one transaction;
+- **a record at a time**, `POST /records`, scored against what it shares a
+  key with, merged or made a master of its own;
+- **a web page**, `web/index.html`, served at `/`: find a person, see their
+  master and its records, and decide what waits.
+
+Verity's file has only the last four digits of an SSN. `data/people.csv` is
+`data/source.csv` with an SSN made up for each person, and some faults as
+sources have them: `fixture.lume` says how.
+
+### What it does
+
+```text
+loaded 2000 records, under 6549 block keys
+1929 pairs share a key, of 1999000 pairs in all:
+   1583  SOW_01_FIRST_LAST_DOB_SSN (merge)
+     32  SOW_03_FUZZY_FIRST_DOB_SSN (merge)
+     75  SOW_05_FIRST_LAST_DOB_ADDR (review)
+    165  SOW_06_FIRST_DOB_FUZZY_ADDR_CITY (review)
+     21  SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR (review)
+     53  no rule met
+2000 records are 964 master records; 126 pairs wait for a steward
+```
+
+Against the truth the fixture knows: no master holds two people, and 148 of
+the 815 people are split over more than one master. Those are records with
+no SSN or a mistyped one, which only a steward may join, and a few with a
+first name too short for rule 3 to forgive (below). A release build is a
+5.5 MB binary, and loads, scores and joins the 2,000 records in 0.65
+seconds.
+
+### Fixed on the way
+
+- **A `?` in `or_error`'s message** reached rustc: the message is worked out
+  in a closure, where `?` has nowhere to go. A message that uses `?` is
+  worked out first now.
+- **`find` on a text's `lines`** reached rustc.
+- **`Error("...")` where a `T or Error` is wanted** — an argument, a typed
+  binding — was refused, though a function may give it. It is the failure
+  now, as a plain value is `Ok`. And a plain value passed for a non-`Copy`
+  `T or Error` or `T?` parameter reached rustc.
+- **Two versions of one crate in a build** — this program's sha2 0.10, and
+  the one `postgres`'s crates use — stopped the bridge from reading the
+  program's: Cargo found the name ambiguous. The version the program asks
+  for is read.
+
+`examples/found_by_mdm.lume` keeps the first three.
+
+### For Verity
+
+- **Rule 3 forgives a typo only in a long name.** Its first name weighs 0.34
+  of a 0.95 minimum, so the name's similarity must be 0.86 or more: one
+  letter wrong in seven. "Jon" for "John" is 0.75, and goes to a steward by
+  the address, if the address can; with no ZIP, rule 16 cannot judge it, and
+  the pair is left apart. Here 53 pairs met no rule, most of them so.
 
 ## Size
 

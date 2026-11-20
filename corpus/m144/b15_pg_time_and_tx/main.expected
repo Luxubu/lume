@@ -1,0 +1,23 @@
+1: -1500 ms, -2 s, 1969-12-31 23:59:58.500, 1969-12-31 23:59:58
+2: -1 ms, -1 s, 1969-12-31 23:59:59.999, 1969-12-31 23:59:59
+3: 0 ms, 0 s, 1970-01-01 00:00:00.000, 1970-01-01 00:00:00
+4: 1 ms, 0 s, 1970-01-01 00:00:00.001, 1970-01-01 00:00:00
+5: 999 ms, 0 s, 1970-01-01 00:00:00.999, 1970-01-01 00:00:00
+6: -86400000 ms, -86400 s, 1969-12-31 00:00:00.000, 1969-12-31 00:00:00
+7: 1 ms, 0 s, 1970-01-01 00:00:00.001, 1970-01-01 00:00:00
+8: -1 ms, -1 s, 1969-12-31 23:59:59.999, 1969-12-31 23:59:59
+a date: -86400, 1969-12-31
+inner: `UPDATE r144_b15.acct SET cents = cents - 500 WHERE name = $1`: new row for relation "acct" violates check constraint "acct_cents_check"
+kept inner: 1
+outer: 1
+ada 103, bo 20
+kept inside: 1
+undone: changed my mind
+ada 103, bo 20
+ignored: a statement in the transaction inside failed, so that part was undone
+third: 1
+ada 103, bo 23
+third level: the third level is undone
+deep: 1
+ada 203, bo 23
+exit: 0

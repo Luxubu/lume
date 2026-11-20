@@ -1,0 +1,64 @@
+# c06_importer — a command-line importer: members read from a CSV file kept
+# in this folder (one name quoted for its comma), each row checked by a chain
+# of `and_then`s, first all at once with try_map (which stops at the first
+# refusal), then row by row, each refused line told on standard error with
+# its line and why: an email with no `@`, an age that is no number, a date
+# written with `/`, a plan that is not one, a month 13. The good rows go into
+# PostgreSQL with `copy`, a day as the text a `date` column reads, and are
+# read back with `time`, and found by a `date` parameter. The program ends
+# with an `Error` from `main`, so it exits with 1.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# all at once, the first refusal: line 3: `bo.example.com` is not an email address
+# imported 2 of 7 rows:
+#   Ada <ada@example.com>, 36, joined 2026-01-05, pro
+#   Gus <gus@example.com>, 58, joined 2026-03-01, basic
+# joined before February: ["Ada"]
+# EXPECTED STDERR:
+# line 3: `bo.example.com` is not an email address
+# line 4: age: `x` is not an integer
+# line 5: joined: `2026/01/08` does not match `%Y-%m-%d`: expected `-` at position 4
+# line 6: plan: `gold` is not basic or pro
+# line 7: joined: `2026-13-01` does not match `%Y-%m-%d`: month 13 is not 1 to 12
+# error: 5 of 7 lines were refused
+# EXPECTED EXIT: 1
+
+import csv
+import postgres
+import members
+import rules
+import rules.Member
+
+# The file kept beside this one: from the repository's root, or from here.
+def data_path -> Str:
+  here = "corpus/m144/c06_importer/data/members.csv"
+  if File.exists?(here): here else: "data/members.csv"
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.connect(url)?
+  sheet = csv.read(data_path())?
+  # a row's line is its place under the header: no field here runs over a line
+  numbered = sheet.rows.enumerate.to_list
+  at_once = numbered.try_map { |i, r| rules.check(sheet, i + 2, r) }
+  match at_once:
+    Ok(ms) -> puts "all #{ms.len} rows are members"
+    Error(e) -> puts "all at once, the first refusal: #{e.message}"
+  var good: [Member] = []
+  var refused = 0
+  for i, r in numbered:
+    match rules.check(sheet, i + 2, r):
+      Ok(m) -> good.push(m)
+      Error(e) ->
+        warn e.message
+        refused += 1
+  n = members.save(db, good)?
+  puts "imported #{n} of #{numbered.len} rows:"
+  for l in members.listed(db)?:
+    puts "  #{l}"
+  early = members.before(db, Time.date(2026, 2, 1)?)?
+  puts "joined before February: #{early}"
+  return Error("#{refused} of #{numbered.len} lines were refused") if refused > 0
+  ()

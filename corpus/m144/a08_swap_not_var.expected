@@ -1,0 +1,7 @@
+error: `lo` is not a `var` (line 15), so `(a, b) = ...` cannot assign to it
+  --> corpus/m144/a08_swap_not_var.lume:17:3
+   |
+17 |   (lo, hi) = (hi, lo)
+   |   ^
+  help: declare it `var lo`, or pick new names
+exit: 1

@@ -1,0 +1,7 @@
+error: `T` is bounded twice
+  --> corpus/m144/b02_where_twice_optional.lume:16:36
+   |
+16 | extend T? with Show where T: Show, T: Show:
+   |                                    ^
+  help: give each type parameter one bound, in the target or after `where`
+exit: 1

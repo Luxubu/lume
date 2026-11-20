@@ -1,0 +1,106 @@
+# a03_pg_savepoints — transactions inside transactions, as a ledger does
+# them: `tx.transaction` kept, or undone on its own while the outer one goes
+# on (by our own `return Error(...)`, and by the server refusing a NULL sent
+# as a `Str?`'s `.sql`); an outer `return Error(...)` undoing a part that
+# was kept; a block that goes on past a failed statement, which COMMIT then
+# undoes; and times kept to the millisecond with `postgres.time_ms`, read
+# back with `time_ms` and `time`.
+# Run with LUME_PG_URL set; works only in the schema r144_a03.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# start: Ada 100, Bo 50
+# inside: first Ok(1), second Error("Bo has 80, not 500")
+# outer: Ok(1)
+# after the outer: Ada 70, Bo 80
+# a nameless account: `INSERT INTO r144_a03.account (name) VALUES ($1)`: null value in column "name" of relation "account" violates not-null constraint
+# third: Ok(1)
+# accounts: 2
+# fourth: Error("moved 1, then changed my mind")
+# after the fourth: Ada 70, Bo 80
+# fifth: Error("`COMMIT`: a statement in it failed, so all of it was undone")
+# after the fifth: Ada 70, Bo 80
+# 1767225600123 = 2026-01-01 00:00:00.123 (2026-01-01 00:00:00): Ada paid Bo 30
+# 1767225600999 = 2026-01-01 00:00:00.999 (2026-01-01 00:00:00): no account for nobody
+
+import postgres
+import postgres.Db
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r144_a03 CASCADE;
+  CREATE SCHEMA r144_a03;
+  CREATE TABLE r144_a03.account (
+    id      serial PRIMARY KEY,
+    name    text NOT NULL,
+    balance int NOT NULL DEFAULT 0
+  );
+  CREATE TABLE r144_a03.ledger (
+    id   serial PRIMARY KEY,
+    at   timestamptz NOT NULL,
+    note text NOT NULL
+  );
+  """
+
+def transfer(tx: Db, payer: Str, payee: Str, amount: Int) -> Int or Error:
+  have = tx.query_one("SELECT balance FROM r144_a03.account WHERE name = $1", [payer.sql])?.int("balance")?
+  if have < amount:
+    return Error("#{payer} has #{have}, not #{amount}")
+  tx.execute("UPDATE r144_a03.account SET balance = balance - $1 WHERE name = $2", [amount.sql, payer.sql])?
+  tx.execute("UPDATE r144_a03.account SET balance = balance + $1 WHERE name = $2", [amount.sql, payee.sql])
+
+def note(tx: Db, ms: Int, text: Str) -> Int or Error =
+  tx.execute("INSERT INTO r144_a03.ledger (at, note) VALUES ($1, $2)", [postgres.time_ms(ms), text.sql])
+
+def balances(db: Db) -> Str or Error:
+  rows = db.query("SELECT name, balance FROM r144_a03.account ORDER BY id", [])?
+  shown = rows.try_map { |r| Ok("#{r.str("name")?} #{r.int("balance")?}") }?
+  shown.join(", ")
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch(SCHEMA)?
+  for name, balance in [("Ada", 100), ("Bo", 50)]:
+    db.execute("INSERT INTO r144_a03.account (name, balance) VALUES ($1, $2)", [name.sql, balance.sql])?
+  puts "start: #{balances(db)?}"
+
+  # one transfer kept and one refused, inside one transaction that is kept
+  outer = db.transaction do |tx|
+    first = tx.transaction { |t| transfer(t, "Ada", "Bo", 30) }
+    second = tx.transaction { |t| transfer(t, "Bo", "Ada", 500) }
+    puts "inside: first #{first}, second #{second}"
+    note(tx, 1767225600123, "Ada paid Bo 30")
+  puts "outer: #{outer}"
+  puts "after the outer: #{balances(db)?}"
+
+  # the server refuses a part; the rest goes on, and is kept
+  third = db.transaction do |tx|
+    nobody: Str? = None
+    added = tx.transaction { |t| t.execute("INSERT INTO r144_a03.account (name) VALUES ($1)", [nobody.sql]) }
+    puts "a nameless account: #{added.error.map { |e| e.message }.or("added?")}"
+    note(tx, 1767225600999, "no account for nobody")
+  puts "third: #{third}"
+  accounts = db.query_one("SELECT count(*)::int AS n FROM r144_a03.account", [])?
+  puts "accounts: #{accounts.int("n")?}"
+
+  # a part kept, then the whole given up: the part goes with it
+  fourth = db.transaction do |tx|
+    moved = tx.transaction { |t| transfer(t, "Ada", "Bo", 10) }?
+    if moved == 1:
+      return Error("moved #{moved}, then changed my mind")
+    moved
+  puts "fourth: #{fourth}"
+  puts "after the fourth: #{balances(db)?}"
+
+  # a statement fails, the block goes on past it, and gives a value
+  fifth = db.transaction do |tx|
+    _ = tx.execute("UPDATE r144_a03.account SET balance = balance / 0 WHERE name = $1", ["Ada".sql])
+    "went on"
+  puts "fifth: #{fifth}"
+  puts "after the fifth: #{balances(db)?}"
+
+  for r in db.query("SELECT at, note FROM r144_a03.ledger ORDER BY id", [])?:
+    shown = db.query_one("SELECT to_char($1::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.MS') AS s", [postgres.time_ms(r.time_ms("at")?)])?
+    puts "#{r.time_ms("at")?} = #{shown.str("s")?} (#{Time.format(r.time("at")?, "%Y-%m-%d %H:%M:%S")}): #{r.str("note")?}"
+
+  db.batch("DROP SCHEMA r144_a03 CASCADE")?
+  db.close

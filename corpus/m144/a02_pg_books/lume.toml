@@ -1,0 +1,7 @@
+[package]
+name = "a02_pg_books"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }
+csv = { path = "../../../packages/csv" }

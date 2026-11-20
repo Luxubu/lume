@@ -1,0 +1,30 @@
+# b12: a block that gives away an iterator, handed to a function that calls
+# its block in a loop: refused even when the loop is to run once.
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: this block takes `xs`, an iterator, which can be walked only once, but it may be called more than once
+#   --> corpus/m144/b12_block_once_loop.lume:30:21
+#    |
+# 30 |   puts each_time(1) { |n| add_all(n, xs) }
+#    |                     ^
+#   help: keep the items first, `items = xs.to_list`, and use them in the block
+
+def each_time(n: Int, work: (Int) -> Int) -> Int:
+  var total = 0
+  for i in 1..n:
+    total += work(i)
+  total
+
+def add_all(start: Int, xs: Iterator[Int]) -> Int:
+  var t = start
+  for x in xs:
+    t += x
+  t
+
+def nums -> Iterator[Int]:
+  for i in 1..3:
+    yield i
+
+def main:
+  xs = nums()
+  puts each_time(1) { |n| add_all(n, xs) }

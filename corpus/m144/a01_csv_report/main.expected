@@ -1,0 +1,28 @@
+headers: ["region", "customer", "amount", "note"]
+rows: 5
+Ada 120 [first order]
+Smith, Jane 75 []
+Bo 30 [said "thanks"]
+Cy 200 [ padded]
+Di 25 []
+report> region,orders,cents
+report> East,1,200
+report> North,2,150
+report> South,2,100
+notes> customer,note
+notes> Ada,first order
+notes> "Smith, Jane",
+notes> Bo,"said ""thanks"""
+notes> Cy," padded"
+notes> Di,
+read back the same: true
+[("customer", "Bo"), ("note", "said \"thanks\"")]
+Ok(" padded")
+Error("no column `zip`; the columns are region, customer, amount, note")
+a word for an amount: `lots` is not an integer
+a zero: Fy: an amount must be above zero, not 0
+a short row: line 2 has 2 fields, and the header has 4
+an open quote: line 2: a quote is never closed
+nothing at all: there is no header: the text is empty
+a broken file: corpus/m144/a01_csv_report/broken.csv: line 3 has 3 fields, and the header has 2
+exit: 0

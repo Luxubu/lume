@@ -1,0 +1,98 @@
+# store.lume — the customers and their master records, kept in PostgreSQL,
+# in the schema r144_c01.
+
+import json
+import json.Json
+import postgres
+import postgres.Db
+import postgres.Row
+import customer.Customer
+import cluster.Master
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r144_c01 CASCADE;
+  CREATE SCHEMA r144_c01;
+  CREATE TABLE r144_c01.master (
+    id      int PRIMARY KEY,
+    name    text NOT NULL,
+    email   text,
+    phone   text,
+    city    text,
+    records int NOT NULL
+  );
+  CREATE TABLE r144_c01.customer (
+    id        text PRIMARY KEY,
+    name      text NOT NULL,
+    email     text,
+    phone     text,
+    city      text,
+    master_id int NOT NULL REFERENCES r144_c01.master (id)
+  );
+  """
+
+# Starts afresh: the masters, then the customers joined into them, all of
+# it or none. Gives how many customers went in.
+pub def load(db: Db, masters: [Master]) -> Int or Error:
+  db.batch(SCHEMA)?
+  db.transaction do |tx|
+    tx.copy("r144_c01.master (id, name, email, phone, city, records)",
+      masters.map { |m| [m.number.sql, m.name.sql, m.email.sql, m.phone.sql, m.city.sql, m.members.len.sql] })?
+    tx.copy("r144_c01.customer (id, name, email, phone, city, master_id)",
+      masters.flat_map { |m| m.members.map { |c| [c.id.sql, c.name.sql, c.email.sql, c.phone.sql, c.city.sql, m.number.sql] }.to_list })
+
+# A master record as it is kept, with its customers' ids.
+pub struct Kept:
+  id: Int
+  name: Str
+  email: Str?
+  phone: Str?
+  city: Str?
+  records: Int
+  customers: [Str]
+
+  def to_json -> Json =
+    json.obj([
+      ("id", id.to_json), ("name", name.to_json), ("email", email.to_json), ("phone", phone.to_json),
+      ("city", city.to_json), ("records", records.to_json), ("customers", customers.to_json),
+    ])
+
+def kept_of(r: Row) -> Kept or Error =
+  Ok(Kept(id: r.int("id")?, name: r.str("name")?, email: r.opt_str("email")?, phone: r.opt_str("phone")?,
+    city: r.opt_str("city")?, records: r.int("records")?, customers: r.strs("customers")?))
+
+QUERY = """
+  SELECT m.id, m.name, m.email, m.phone, m.city, m.records, array_agg(c.id ORDER BY c.id) AS customers
+  FROM r144_c01.master m JOIN r144_c01.customer c ON c.master_id = m.id
+  """
+
+# Every master, by number.
+pub def all(db: Db) -> [Kept] or Error =
+  db.query("#{QUERY} GROUP BY m.id ORDER BY m.id", [])?.try_map(kept_of)
+
+# The masters whose name holds `q`, the ones with the most customers first.
+pub def find(db: Db, q: Str, limit: Int) -> [Kept] or Error =
+  db.query("#{QUERY} WHERE lower(m.name) LIKE '%' || $1::text || '%' GROUP BY m.id ORDER BY m.records DESC, m.id LIMIT $2",
+    [q.downcase.sql, limit.sql])?.try_map(kept_of)
+
+pub def one(db: Db, id: Int) -> Kept? or Error:
+  match db.query_opt("#{QUERY} WHERE m.id = $1 GROUP BY m.id", [id.sql])?:
+    Some(r) -> Ok(Some(kept_of(r)?))
+    None -> Ok(None)
+
+# One customer more: joined to the master its email or phone leads to, or
+# a master of its own. Gives the master, and whether it was joined.
+pub def add(db: Db, c: Customer) -> (Int, Bool) or Error:
+  db.transaction do |tx|
+    if tx.query_opt("SELECT id FROM r144_c01.customer WHERE id = $1", [c.id.sql])? != None:
+      return Error("customer #{c.id} is there already")
+    found = tx.query_one("SELECT min(master_id) AS m FROM r144_c01.customer WHERE email = $1 OR phone = $2",
+      [c.email.sql, c.phone.sql])?.opt_int("m")?
+    master = match found:
+      Some(m) -> m
+      None ->
+        tx.query_one("INSERT INTO r144_c01.master VALUES ((SELECT coalesce(max(id), 0) + 1 FROM r144_c01.master), $1, $2, $3, $4, 0) RETURNING id",
+          [c.name.sql, c.email.sql, c.phone.sql, c.city.sql])?.int("id")?
+    tx.execute("INSERT INTO r144_c01.customer VALUES ($1, $2, $3, $4, $5, $6)",
+      [c.id.sql, c.name.sql, c.email.sql, c.phone.sql, c.city.sql, master.sql])?
+    tx.execute("UPDATE r144_c01.master SET records = records + 1 WHERE id = $1", [master.sql])?
+    Ok((master, found.some?))

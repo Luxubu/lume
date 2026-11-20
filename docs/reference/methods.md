@@ -42,8 +42,9 @@ Three types answer differently:
   `(key, value)` pairs (`map`, `sort_by`, `max_by`, `min_by`, `fold`,
   `flat_map`, `group_by`, `partition`). They work. The [map](#k-v-maps)
   table has them all.
-- A tuple has no methods: ``a tuple has no method `len` ``, with its parts
-  `.0`, `.1` and so on offered instead.
+- A tuple has no methods of its own: ``a tuple has no method `len` ``,
+  with its parts `.0`, `.1` and so on offered instead. An `extend` may give
+  it some, as [generics](generics.md) shows.
 
 ## `Str`
 
@@ -468,6 +469,19 @@ puts first                          #=> Some(7)
 
 An `Error` has one field, `message`, a `Str`.
 
+**`r.ok?` is the method `ok?`**, which asks whether `r` succeeded, not `?`
+on `r.ok`; a name may end in `?`, and the longer reading wins. To pass on
+`r.ok`'s `None`, write it in parentheses, `(r.ok)?`:
+
+```lume
+def ms(s: Str) -> Int? = (s.to_int.ok)? * 1000
+
+def main:
+  puts ms("3")              #=> Some(3000)
+  puts ms("x")              #=> None
+  puts "3".to_int.ok?       #=> true
+```
+
 ```lume
 good = "42".to_int
 bad = "x".to_int
@@ -480,7 +494,8 @@ puts bad.error                 #=> Some(Error("`x` is not an integer"))
 
 ## Tuples
 
-A tuple has no methods. Its parts are `.0`, `.1` and so on. It prints, it
+A tuple has no methods of its own — an `extend (A, B) with I` may give it
+some ([generics](generics.md)). Its parts are `.0`, `.1` and so on. It prints, it
 compares with `==`, and it can be a map key or a set item when its parts can.
 
 **A list of tuples sorts lexicographically**: by the first part, then the

@@ -1,0 +1,7 @@
+error: `shown` needs `T: Show`, and `Float?` is not Show
+  --> corpus/m144/b03_where_through_generic.lume:31:8
+   |
+31 |   puts shown(price)
+   |        ^
+  help: `show` is there for `T?` where `T` is `Show`, and `Float` is not
+exit: 1

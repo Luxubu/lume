@@ -1,42 +1,127 @@
 # Changes
 
-## Unreleased
+## 1.4.0 — PostgreSQL, settled
 
-- **A block a function calls at most once may give away what it closes
-  over** — an iterator, say — as Rust's `FnOnce` may; it reached rustc. One
-  handed to a function that may call it more than once is refused, saying
-  so. `postgres`'s `copy` is a `transaction` around its rows now.
-- **A module named as one of Rust's words** — `box`, `type`, `std` — reached
-  rustc; it goes by another name in the Rust Lume writes.
-- **What a block gives is the generic function's `T`**, as in
-  `kept = db.transaction do |tx| ...`, with no type written on the binding.
-  This has worked since 1.3.0; the pages said to write one, and now do not.
-- **`xs.try_map { |x| ... }`**: each item through a block that may fail,
-  giving every value or the first failure, as Rust's `collect` into a
-  `Result`. Its block may use `?`, and `return`, and a bare value at its
-  end is the implied `Ok`: `rows.try_map { |r| r.int("n")? * 2 }`.
-- **`and_then`** on a `T?` and on a `T or Error`: the next step, with a
-  block that may itself give `None` or fail.
-- **`(a, b) = (b, a)`**: when every name is a `var` already, the parts are
-  assigned to them, as Rust's destructuring assignment. A mix of names old
-  and new, or one that is not a `var`, is refused, saying which.
-- **`return` in a block that gives back a `T or Error` or a `T?`** — a
-  parameter declared so, or `try_map`'s — leaves it with its value, as in a
-  function; `return Error(...)` there reached rustc.
+Seven milestones after 1.3.0 (139–145). The `postgres` package, a preview
+in 1.3, is settled, with what a whole service built on it found missing:
+lists, milliseconds, transactions inside transactions, optional values as
+parameters. The `csv` package is new, as a preview. The language grows
+what that service wanted: `where` bounds on an `extend`, `try_map`,
+`and_then`, assigning a tuple's parts, and blocks that may give away what
+they close over. `examples/mdm/` is the service: a slice of Verity, with a
+steward's web page.
+
+### Install
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.4.0
+./install.sh
+lume run examples/fib.lume
+```
+
+It needs a Rust toolchain (<https://rustup.rs>). On Windows, run it from
+Git's bash. See `docs/install.md`, and on a Mac `docs/macos.md`. Take the
+packages with `tag = "v1.4.0"`; `http`, `json`, `postgres` and `csv` are at
+1.4.0.
+
+### Settled in this release
+
+- **The `postgres` package**: `connect`, `pool`, `Db` and its statements,
+  `transaction`, `copy`, `Row` and its readers, the parameters, `Value`. A
+  `Value` may gain variants as more of PostgreSQL's types are read; the
+  words of an `Error` are not promised. Its changes since 1.3.0, each
+  listed here under **Preview:**, are the last.
+
+### Preview: the `csv` package
+
+Its shape may change in a 1.x release ([what is settled](docs/stability.md#previews)).
+[CSV](docs/reference/csv.md) describes it.
+
+- `csv.read(path)` and `csv.parse(text)` give a header and rows, as RFC 4180
+  has CSV: quoted fields keep their commas, quotes and line breaks, `\r\n`
+  and a byte-order mark are read, and what is not CSV, or a row of the wrong
+  length, says on which line.
+- `csv.write`, `csv.line` and `csv.field` write it back, quoting only where
+  they must, so what `write` writes `parse` reads back as it was.
+
+### What is new
+
 - **`where` bounds on an `extend`**: `extend T? with Show where T: Show:`,
   and `extend (A, B) with Show where A: Show, B: Show:`, for targets with no
   brackets to write a bound in, as Rust's `impl<T: Show> Show for
   Option<T>`. Where a bound is not met, the method is not there, and the
-  message says which bound: on an optional, a tuple, or a list, of a
-  built-in type or of a struct or enum of the program's own. A list of a
-  program's own type that did not meet the bound reached rustc.
-- **`json`: an optional value is `ToJson`**, `None` as `null`, so a `Str?`
-  field is `name.to_json`. A program with an `extend` of its own of
-  optionals with `json.ToJson` now overlaps it, and is refused, as two
-  Rust impls would be; none of the 880 review programs has one.
-- **Preview: `postgres`: an optional value is a parameter**, `None` as
-  `NULL`: `nickname.sql` for a `Str?`. `postgres.maybe` stays, for a
-  `Value?` and for `NULL` alone.
+  message — at a call, or at a generic function's bound — says which.
+- **`json`: an optional value is `ToJson`**, `None` as `null`. A program
+  with an `extend` of its own of optionals with `json.ToJson` now overlaps
+  it, and is refused, as two Rust impls would be; none of the 880 review
+  programs of 1.3 has one.
+- **`xs.try_map { |x| ... }`**: each item through a block that may fail,
+  giving every value or the first failure, as Rust's `collect` into a
+  `Result`. Its block may use `?` and `return`, and a plain value at its end
+  is the implied `Ok`.
+- **`and_then`** on a `T?` and on a `T or Error`: the next step, with a
+  block that may itself give `None` or fail, `?` in it as in `try_map`'s.
+- **`(a, b) = (b, a)`**: when every name is a `var` already, the parts are
+  assigned to them, as Rust's destructuring assignment. A mix of names old
+  and new, or one that is not a `var`, is refused, saying which.
+- **`return` in a block that gives back a `T or Error` or a `T?`** leaves
+  it with its value, as in a function.
+- **`Error("...")` wherever a `T or Error` is wanted** — an argument, a
+  typed binding, a list's item — is the failure, as a plain value is `Ok`.
+- **A block a function calls at most once may give away what it closes
+  over**, an iterator say, as Rust's `FnOnce` may. Handed to a function that
+  may call it more than once, it is refused, saying so.
+- **`s[i] == Some("-")`**: a one-character literal is a `Char` inside `Some`
+  too, on either side.
+- **`examples/mdm/`**: a slice of Verity, a master-data service — SSNs
+  hashed, records matched under Verity's rules, joined into master records
+  in PostgreSQL, a steward's review queue, records added one at a time, and
+  a web page. Its `FINDINGS.md` says what building it found.
+
+### Preview: `postgres`, before it settled
+
+- **Lists**: `["a", "b"].sql` and `ids.sql` are arrays, for `= ANY($1)` and
+  for array columns, in parameters and in `copy`; `row.strs`, `row.ints`
+  and `row.list` read them back.
+- **A fraction of a second**: `postgres.time_ms` and `row.time_ms`; `time`
+  stays in seconds. A `Value.Time` holds microseconds, as PostgreSQL does.
+- **An optional value is a parameter**, `None` as `NULL`: `nickname.sql`.
+  `postgres.maybe` stays, for a `Value?` and for `NULL` alone.
+- **A transaction undone at its end for a failed statement** says so,
+  ``a statement in the transaction failed, so all of it was undone``, or,
+  inside another, ``... the transaction inside failed, so that part was
+  undone``; both began `` `COMMIT`: ``.
+- `copy` is a `transaction` around its rows, so inside a transaction it is
+  a part of it, as `transaction` is.
+
+### Fixed
+
+- Each of these reached rustc:
+  - a `?` in `or_error`'s message;
+  - `find` on a text's `lines`;
+  - a plain value passed for a `T or Error` or `T?` parameter that is not
+    `Copy`, or to a generic function's;
+  - a plain value bound to a typed `T or Error`;
+  - a module named as one of Rust's words, `box`, `type`, `std`;
+  - a list of a program's own type, where an `extend`'s bound was not met.
+- A program using one version of a crate, while a package's crates use
+  another, could not read its own.
+- `{ |(k, v)| ... }` now says to write `{ |k, v| ... }`.
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, 1519 checks and 716 docs
+  examples, byte for byte, on Linux, macOS and Windows (where ten that drive
+  Unix programs as Unix has them are left out). PostgreSQL's checks run
+  where there is a server: on Linux in CI, and in Docker on a Mac.
+- **Review round twenty-eight** (`corpus/m144/`): thirty programs by three
+  reviewers from the docs alone; 52 guesses, 20 of 23 right on the first
+  run, no leak to rustc, and every PostgreSQL program right as worked out
+  by hand.
+- **`examples/mdm/`'s page**, tried in a browser at a desk's width and a
+  phone's.
+- **The benchmarks**, all within budget.
+- Installed from a clean checkout and run.
 
 ## 1.3.0 — PostgreSQL, as a preview
 

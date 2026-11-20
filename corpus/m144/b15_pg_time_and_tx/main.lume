@@ -1,0 +1,108 @@
+# b15: postgres times to the millisecond before and after 1970 — `time_ms`
+# of a negative count, `time` rounding it down, a fraction finer than a
+# millisecond, a date from the last second of 1969 — and transactions
+# inside transactions: one undone alone by its `Error` while the outer is
+# kept, one kept while the outer is undone, one whose statement failed but
+# whose block went on, and one three deep.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# 1: -1500 ms, -2 s, 1969-12-31 23:59:58.500, 1969-12-31 23:59:58
+# 2: -1 ms, -1 s, 1969-12-31 23:59:59.999, 1969-12-31 23:59:59
+# 3: 0 ms, 0 s, 1970-01-01 00:00:00.000, 1970-01-01 00:00:00
+# 4: 1 ms, 0 s, 1970-01-01 00:00:00.001, 1970-01-01 00:00:00
+# 5: 999 ms, 0 s, 1970-01-01 00:00:00.999, 1970-01-01 00:00:00
+# 6: -86400000 ms, -86400 s, 1969-12-31 00:00:00.000, 1969-12-31 00:00:00
+# 7: 1 ms, 0 s, 1970-01-01 00:00:00.001, 1970-01-01 00:00:00
+# 8: -1 ms, -1 s, 1969-12-31 23:59:59.999, 1969-12-31 23:59:59
+# a date: -86400, 1969-12-31
+# inner: `UPDATE r144_b15.acct SET cents = cents - 500 WHERE name = $1`: new row for relation "acct" violates check constraint "acct_cents_check"
+# kept inner: 1
+# outer: 1
+# ada 103, bo 20
+# kept inside: 1
+# undone: changed my mind
+# ada 103, bo 20
+# ignored: `COMMIT`: a statement in it failed, so all of it was undone
+# third: 1
+# ada 103, bo 23
+# third level: the third level is undone
+# deep: 1
+# ada 203, bo 23
+
+import postgres
+
+def say(what: Str, r: Int or Error):
+  match r:
+    Ok(n) -> puts "#{what}: #{n}"
+    Error(e) -> puts "#{what}: #{e.message}"
+
+def balances(db: postgres.Db) -> Str or Error:
+  rows = db.query("SELECT name, cents FROM r144_b15.acct ORDER BY name", [])?
+  rows.try_map { |r| Ok("#{r.str("name")?} #{r.int("cents")?}") }?.join(", ")
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch("DROP SCHEMA IF EXISTS r144_b15 CASCADE; CREATE SCHEMA r144_b15;")?
+
+  db.batch("CREATE TABLE r144_b15.ticks (n int PRIMARY KEY, at timestamptz, day date)")?
+  for n, ms in [(1, -1500), (2, -1), (3, 0), (4, 1), (5, 999), (6, -86400000)]:
+    db.execute("INSERT INTO r144_b15.ticks (n, at) VALUES ($1, $2)", [n.sql, postgres.time_ms(ms)])?
+  db.execute("INSERT INTO r144_b15.ticks (n, at) VALUES (7, '1970-01-01 00:00:00.0015+00'), (8, '1969-12-31 23:59:59.9995+00')", [])?
+  shown = "to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.MS') AS shown"
+  for r in db.query("SELECT n, at, #{shown} FROM r144_b15.ticks ORDER BY n", [])?:
+    s = r.time("at")?
+    puts "#{r.int("n")?}: #{r.time_ms("at")?} ms, #{s} s, #{r.str("shown")?}, #{Time.format(s, "%Y-%m-%d %H:%M:%S")}"
+  db.execute("UPDATE r144_b15.ticks SET day = $1 WHERE n = 2", [postgres.time(-1)])?
+  day = db.query_one("SELECT day FROM r144_b15.ticks WHERE n = 2", [])?.time("day")?
+  puts "a date: #{day}, #{Time.format(day, "%Y-%m-%d")}"
+
+  db.batch("CREATE TABLE r144_b15.acct (name text PRIMARY KEY, cents int NOT NULL CHECK (cents >= 0))")?
+  db.execute("INSERT INTO r144_b15.acct VALUES ('ada', 100), ('bo', 0)", [])?
+
+  outer = db.transaction do |tx|
+    tx.execute("UPDATE r144_b15.acct SET cents = cents + 1 WHERE name = $1", ["ada".sql])?
+    inner = tx.transaction do |t2|
+      t2.execute("UPDATE r144_b15.acct SET cents = cents + 10 WHERE name = $1", ["bo".sql])?
+      t2.execute("UPDATE r144_b15.acct SET cents = cents - 500 WHERE name = $1", ["ada".sql])
+    say("inner", inner)
+    kept_inner = tx.transaction do |t2|
+      t2.execute("UPDATE r144_b15.acct SET cents = cents + 20 WHERE name = $1", ["bo".sql])
+    say("kept inner", kept_inner)
+    tx.execute("UPDATE r144_b15.acct SET cents = cents + 2 WHERE name = $1", ["ada".sql])
+  say("outer", outer)
+  puts balances(db)?
+
+  undone = db.transaction do |tx|
+    kept = tx.transaction do |t2|
+      t2.execute("UPDATE r144_b15.acct SET cents = cents + 1000 WHERE name = $1", ["bo".sql])
+    say("kept inside", kept)
+    if kept.ok?:
+      return Error("changed my mind")
+    0
+  say("undone", undone)
+  puts balances(db)?
+
+  third = db.transaction do |tx|
+    ignored = tx.transaction do |t2|
+      _ = t2.execute("UPDATE r144_b15.acct SET cents = -1 WHERE name = $1", ["bo".sql])
+      7
+    say("ignored", ignored)
+    tx.execute("UPDATE r144_b15.acct SET cents = cents + 3 WHERE name = $1", ["bo".sql])
+  say("third", third)
+  puts balances(db)?
+
+  deep = db.transaction do |tx|
+    tx.transaction do |t2|
+      gone = t2.transaction do |t3|
+        n = t3.execute("UPDATE r144_b15.acct SET cents = cents + 1 WHERE name = $1", ["ada".sql])?
+        if n > 0:
+          return Error("the third level is undone")
+        n
+      say("third level", gone)
+      t2.execute("UPDATE r144_b15.acct SET cents = cents + 100 WHERE name = $1", ["ada".sql])
+  say("deep", deep)
+  puts balances(db)?
+
+  db.batch("DROP SCHEMA r144_b15 CASCADE")?
+  db.close

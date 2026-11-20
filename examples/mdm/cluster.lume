@@ -1,0 +1,121 @@
+# cluster.lume — records joined into master records: the pairs a rule may
+# merge with no steward are joined, the ones a steward must decide wait for
+# one, and each master shows the values most of its records agree on.
+# Verity does the same in crates/match-rules/src/cluster.rs and its server.
+
+import person
+import person.Person
+import rules
+import rules.Pass
+
+# Two records and how they did under the rules.
+pub struct Scored:
+  a: Str
+  b: Str
+  pass: Pass
+
+# What becomes of a load: the records of each master, and the pairs a
+# steward is to decide, each between two masters.
+pub struct Plan:
+  masters: [[Str]]
+  joined_by: {Str: Str}
+  reviews: [Scored]
+
+# The record each one is joined to, followed to the end.
+def root(parent: {Str: Str}, id: Str) -> Str:
+  var at = id
+  while parent[at].or(at) != at:
+    at = parent[at].or(at)
+  at
+
+# Joins what may be merged, and keeps the best pair a steward should see
+# between each two masters that are left apart. `ids` are every record, so
+# one matched by nothing is a master of its own.
+pub def plan(ids: [Str], scored: [Scored]) -> Plan:
+  var parent: {Str: Str} = {}
+  var joined_by: {Str: Str} = {}
+  for s in scored:
+    if s.pass.auto_merge:
+      (ra, rb) = (root(parent, s.a), root(parent, s.b))
+      if ra != rb:
+        # the smaller id stays the root, so the plan is the same each time
+        if ra < rb:
+          parent[rb] = ra
+        else:
+          parent[ra] = rb
+        joined_by[s.b] = s.pass.rule if not joined_by.contains?(s.b)
+  var groups: {Str: [Str]} = {}
+  for id in ids.sort:
+    groups[root(parent, id)].push(id)
+  var best: {Str: Scored} = {}
+  for s in scored:
+    if s.pass.matched and not s.pass.auto_merge:
+      (ra, rb) = (root(parent, s.a), root(parent, s.b))
+      if ra != rb:
+        key = if ra < rb: "#{ra}|#{rb}" else: "#{rb}|#{ra}"
+        if best[key].map { |was| was.pass.score < s.pass.score }.or(true):
+          best[key] = s
+  reviews = best.values.sort_by { |s| (s.a, s.b) }
+  Plan(masters: groups.values.to_list, joined_by: joined_by, reviews: reviews)
+
+# What most of the values say: the most common, and of those the first.
+def most(values: [Str?]) -> Str?:
+  var counts: {Str: Int} = {}
+  for v in values:
+    match v:
+      Some(x) -> counts[x] = counts[x].or(0) + 1
+      None -> ()
+  var pick: Str? = None
+  var top = 0
+  for v in values:
+    match v:
+      Some(x) if counts[x].or(0) > top ->
+        pick = Some(x)
+        top = counts[x].or(0)
+      _ -> ()
+  pick
+
+# A master's record: field by field, what most of its records say, the
+# records taken in the order of their ids.
+pub def golden(id: Str, members: [Person]) -> Person:
+  ms = members.sort_by { |p| p.id }
+  Person(
+    id: id,
+    ssn_hash: most(ms.map { |p| p.ssn_hash }.to_list),
+    first_name: most(ms.map { |p| p.first_name }.to_list),
+    last_name: most(ms.map { |p| p.last_name }.to_list),
+    dob: most(ms.map { |p| p.dob }.to_list),
+    address: most(ms.map { |p| p.address }.to_list),
+    city_state: most(ms.map { |p| p.city_state }.to_list),
+    zip: most(ms.map { |p| p.zip }.to_list),
+  )
+
+def merge(rule: Str) -> Pass = Pass(rule: rule, score: 1.0, matched: true, auto_merge: true)
+def review(rule: Str, score: Float) -> Pass = Pass(rule: rule, score: score, matched: true, auto_merge: false)
+
+test "merged pairs join, and the smallest id leads":
+  p = plan(["c", "b", "a", "d"], [Scored(a: "b", b: "c", pass: merge("SOW_01")), Scored(a: "a", b: "c", pass: merge("SOW_02"))])
+  assert p.masters.sort == [["a", "b", "c"], ["d"]]
+  assert p.joined_by["c"] == Some("SOW_01")
+
+test "a steward sees one pair between two masters, the best":
+  p = plan(["a", "b", "c"], [
+    Scored(a: "a", b: "b", pass: merge("SOW_01")),
+    Scored(a: "a", b: "c", pass: review("SOW_05", 0.96)),
+    Scored(a: "b", b: "c", pass: review("SOW_06", 0.99)),
+  ])
+  assert p.reviews.map { |s| s.pass.rule }.to_list == ["SOW_06"]
+
+test "a review inside one master is no review":
+  p = plan(["a", "b"], [Scored(a: "a", b: "b", pass: merge("SOW_01")), Scored(a: "a", b: "b", pass: review("SOW_05", 0.96))])
+  assert p.reviews.empty?
+
+test "the golden record is what most records say":
+  a = person.from_source("A", "Jon", "Smith", "1980-01-15", "12 Elm St", "Boston", "MA", "02134")
+  b = person.from_source("B", "John", "Smith", "1980-01-15", "", "Boston", "MA", "02134")
+  c = person.from_source("C", "John", "Smyth", "1980-01-15", "12 Elm Street", "Boston", "MA", "")
+  g = golden("M1", [c, b, a])
+  assert g.first_name == Some("john")
+  assert g.last_name == Some("smith")
+  assert g.address == Some("12 elm street")
+  assert g.zip == Some("02134")

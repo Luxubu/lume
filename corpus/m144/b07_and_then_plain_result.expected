@@ -1,0 +1,7 @@
+error: the block of `and_then` gives an `Int`, but on a `T or Error` it must give a `T or Error`
+  --> corpus/m144/b07_and_then_plain_result.lume:14:22
+   |
+14 |   puts port.and_then { |n| n + 1 }
+   |                      ^
+  help: for a block that always gives a value, use `map`
+exit: 1

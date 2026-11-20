@@ -1,0 +1,8 @@
+[package]
+name = "a07_tasks_service"
+version = "0.1.0"
+
+[dependencies]
+http = { path = "../../../packages/http" }
+json = { path = "../../../packages/json" }
+postgres = { path = "../../../packages/postgres" }

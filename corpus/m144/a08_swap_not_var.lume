@@ -1,0 +1,18 @@
+# a08_swap_not_var — a newcomer's swap: the two bounds are bound without
+# `var`, as most names are, and then swapped with `(lo, hi) = (hi, lo)`,
+# which assigns only to `var`s. The first name that is not one is named.
+# Run with `lume check corpus/m144/a08_swap_not_var.lume`.
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: `lo` is not a `var` (line 15), so `(a, b) = ...` cannot assign to it
+#   --> corpus/m144/a08_swap_not_var.lume:17:3
+#    |
+# 17 |   (lo, hi) = (hi, lo)
+#    |   ^
+#   help: declare it `var lo`, or pick new names
+
+def main:
+  lo = 9
+  hi = 3
+  (lo, hi) = (hi, lo)
+  puts "#{lo}..#{hi}"

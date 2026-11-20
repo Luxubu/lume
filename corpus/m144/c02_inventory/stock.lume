@@ -1,0 +1,59 @@
+# stock.lume — the items in stock, each with a list of tags kept as a
+# PostgreSQL `text[]`, in the schema r144_c02.
+
+import postgres
+import postgres.Db
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r144_c02 CASCADE;
+  CREATE SCHEMA r144_c02;
+  CREATE TABLE r144_c02.item (
+    sku  text PRIMARY KEY,
+    name text NOT NULL,
+    qty  int NOT NULL,
+    tags text[] NOT NULL
+  );
+  CREATE TABLE r144_c02.orders (
+    id       serial PRIMARY KEY,
+    customer text NOT NULL
+  );
+  CREATE TABLE r144_c02.line (
+    order_id int NOT NULL REFERENCES r144_c02.orders (id),
+    sku      text NOT NULL,
+    qty      int NOT NULL
+  );
+  CREATE TABLE r144_c02.note (
+    customer text NOT NULL,
+    result   text NOT NULL
+  );
+  """
+
+ITEMS = [
+  ("A1", "anchor bolt", 10, ["hardware", "steel"]),
+  ("B2", "brass hinge", 4, ["hardware", "brass"]),
+  ("C3", "cedar plank", 0, ["wood"]),
+  ("D4", "dowel, oak", 25, ["wood", "oak, white"]),
+]
+
+# Starts afresh, and copies the items in: how many went in.
+pub def fill(db: Db) -> Int or Error:
+  db.batch(SCHEMA)?
+  db.copy("r144_c02.item (sku, name, qty, tags)", ITEMS.map { |sku, name, qty, tags| [sku.sql, name.sql, qty.sql, tags.sql] })
+
+# The skus a query finds, joined with commas.
+pub def skus(db: Db, sql: Str, params: [postgres.Value]) -> Str or Error =
+  db.query(sql, params)?.try_map { |r| r.str("sku") }.map { |xs| xs.join(", ") }
+
+# One tag more on an item: its tags after.
+pub def tag(db: Db, sku: Str, label: Str) -> [Str] or Error:
+  db.execute("UPDATE r144_c02.item SET tags = array_append(tags, $1::text) WHERE sku = $2", [label.sql, sku.sql])?
+  db.query_one("SELECT tags FROM r144_c02.item WHERE sku = $1", [sku.sql])?.strs("tags")
+
+# Every item, a line each.
+pub def lines(db: Db) -> [Str] or Error:
+  db.query("SELECT sku, name, qty, tags FROM r144_c02.item ORDER BY sku", [])?.try_map do |r|
+    sku = r.str("sku")?
+    name = r.str("name")?
+    qty = r.int("qty")?
+    tags = r.strs("tags")?
+    "#{sku} #{name}: #{qty} #{tags}"

@@ -1,0 +1,8 @@
+[package]
+name = "c04_export"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }
+http = { path = "../../../packages/http" }
+csv = { path = "../../../packages/csv" }

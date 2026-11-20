@@ -1,0 +1,20 @@
+# b02: an optional's `extend` whose one type parameter is bounded twice,
+# both times after `where` (generics.md's example bounds a list in the
+# target and again after `where`).
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: `T` is bounded twice
+#   --> corpus/m144/b02_where_twice_optional.lume:16:36
+#    |
+# 16 | extend T? with Show where T: Show, T: Show:
+#    |                                    ^
+#   help: give each type parameter one bound, in the target or after `where`
+
+interface Show:
+  def show -> Str
+
+extend T? with Show where T: Show, T: Show:
+  def show -> Str = "maybe"
+
+def main:
+  puts 1

@@ -1,0 +1,21 @@
+stocked 4 items
+tagged hardware: A1, B2
+tagged brass or "oak, white": B2, D4
+A1, D4 or Z9: A1, D4
+B2 tagged: ["hardware", "brass", "sale"]
+order 1 for Ada: kept, 2 lines
+order 2 for Bo: undone: only 4 of B2 in stock, and 6 wanted
+order 3 for Cy: undone: `INSERT INTO r144_c02.line VALUES ($1, $2, $3)`: null value in column "sku" of relation "line" violates not-null constraint
+order 4 for Di: kept, 2 lines
+the batch: Ok(2)
+orders kept, of ids 1 to 4: 2
+  1 Ada: ["A1 x3", "D4 x5"]
+  4 Di: ["B2 x4", "D4 x2"]
+restock: Error("a statement in the transaction failed, so all of it was undone")
+stock:
+  A1 anchor bolt: 7 ["hardware", "steel"]
+  B2 brass hinge: 0 ["hardware", "brass", "sale"]
+  C3 cedar plank: 0 ["wood"]
+  D4 dowel, oak: 18 ["wood", "oak, white"]
+notes: ["Ada: kept", "Bo: undone", "Cy: undone", "Di: kept"]
+exit: 0

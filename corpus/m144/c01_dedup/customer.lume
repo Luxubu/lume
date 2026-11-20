@@ -1,0 +1,53 @@
+# customer.lume — a customer as a source sends it, its fields made alike,
+# and the keys two records of one person share.
+
+import csv
+
+pub struct Customer:
+  id: Str
+  name: Str
+  email: Str?
+  phone: Str?
+  city: Str?
+
+  # The keys a customer is matched by: its email, and its phone.
+  def keys -> [Str]:
+    var out: [Str] = []
+    match email:
+      Some(e) -> out.push("email:#{e}")
+      None -> ()
+    match phone:
+      Some(p) -> out.push("phone:#{p}")
+      None -> ()
+    out
+
+# The text of a field, trimmed; `None` for a blank one.
+def present(raw: Str) -> Str?:
+  t = raw.trim
+  return None if t.empty?
+  t
+
+# "Babbage, Charles" and "CHARLES  BABBAGE" are both "Charles Babbage".
+pub def name_of(raw: Str) -> Str:
+  t = raw.trim
+  parts = t.split(",").map { |p| p.trim }.to_list
+  whole = if parts.len == 2: "#{parts.at(1)} #{parts.at(0)}" else: t
+  whole.split.map { |w| w.capitalize }.join(" ")
+
+# An email, in lower case.
+pub def email_of(raw: Str) -> Str? = present(raw).map { |e| e.downcase }
+
+# A phone's digits, when there are enough of them to be one.
+pub def phone_of(raw: Str) -> Str?:
+  digits = raw.chars.filter { |c| c.digit? }.join("")
+  return None if digits.len < 7
+  digits
+
+pub def make(id: Str, name: Str, email: Str, phone: Str, city: Str) -> Customer =
+  Customer(id: id.trim, name: name_of(name), email: email_of(email), phone: phone_of(phone), city: present(city))
+
+# Every customer of a CSV file with the columns id, name, email, phone, city.
+pub def read(path: Str) -> [Customer] or Error:
+  sheet = csv.read(path)?
+  sheet.rows.try_map do |r|
+    make(sheet.value(r, "id")?, sheet.value(r, "name")?, sheet.value(r, "email")?, sheet.value(r, "phone")?, sheet.value(r, "city")?)

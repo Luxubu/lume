@@ -1,0 +1,101 @@
+# a01_csv_report — everyday CSV: `csv.read` of a file kept in this folder
+# (named from the repository root, where `lume run` is run), `Sheet.column`,
+# `try_map` over the rows with `?` and `return Error(...)` in its `do` block,
+# a report grouped by region written back with `csv.write` (quoting a comma,
+# a quote, and a leading space), `csv.parse` reading it back, `records`,
+# `value`, `and_then` on a `Sheet or Error`, and the package's own errors.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# headers: ["region", "customer", "amount", "note"]
+# rows: 5
+# Ada 120 [first order]
+# Smith, Jane 75 []
+# Bo 30 [said "thanks"]
+# Cy 200 [ padded]
+# Di 25 []
+# report> region,orders,cents
+# report> East,1,200
+# report> North,2,150
+# report> South,2,100
+# notes> customer,note
+# notes> Ada,first order
+# notes> "Smith, Jane",
+# notes> Bo,"said ""thanks"""
+# notes> Cy," padded"
+# notes> Di,
+# read back the same: true
+# [("customer", "Bo"), ("note", "said \"thanks\"")]
+# Ok(" padded")
+# Error("no column `zip`; the columns are region, customer, amount, note")
+# a word for an amount: `lots` is not an integer
+# a zero: Fy: an amount must be above zero, not 0
+# a short row: row 2 has 2 fields, and the header has 4
+# an open quote: line 2: a quote is never closed
+# nothing at all: there is no header: the text is empty
+# a broken file: corpus/m144/a01_csv_report/broken.csv: row 3 has 3 fields, and the header has 2
+
+import csv
+
+HERE = "corpus/m144/a01_csv_report"
+OUT = "/tmp/lume-review-a"
+
+struct Order:
+  region: Str
+  customer: Str
+  cents: Int
+  note: Str
+
+def orders_of(sheet: csv.Sheet) -> [Order] or Error:
+  region = sheet.column("region")?
+  customer = sheet.column("customer")?
+  amount = sheet.column("amount")?
+  note = sheet.column("note")?
+  sheet.rows.try_map do |r|
+    cents = r.at(amount).to_int?
+    if cents <= 0:
+      return Error("#{r.at(customer)}: an amount must be above zero, not #{cents}")
+    Order(region: r.at(region), customer: r.at(customer), cents: cents, note: r.at(note))
+
+def tell(what: Str, r: [Order] or Error):
+  match r:
+    Ok(os) -> puts "#{what}: #{os.len} orders"
+    Error(e) -> puts "#{what}: #{e.message}"
+
+def main -> () or Error:
+  sheet = csv.read(Path.join(HERE, "orders.csv"))?
+  puts "headers: #{sheet.headers}"
+  puts "rows: #{sheet.rows.len}"
+  orders = orders_of(sheet)?
+  for o in orders:
+    puts "#{o.customer} #{o.cents} [#{o.note}]"
+
+  # a report, one row a region, in the region's order
+  groups = orders.group_by { |o| o.region }
+  rows = groups.map { |region, os| [region, os.len.to_s, os.sum { |o| o.cents }.to_s] }.sort_by { |r| r.at(0) }
+  Dir.make(OUT)?
+  report = Path.join(OUT, "a01_report.csv")
+  File.write(report, csv.write(["region", "orders", "cents"], rows))?
+  for line in File.read(report)?.lines:
+    puts "report> #{line}"
+
+  # the notes, which need quoting, written and read back
+  pairs = orders.map { |o| [o.customer, o.note] }.to_list
+  notes = csv.write(["customer", "note"], pairs)
+  File.write(Path.join(OUT, "a01_notes.csv"), notes)?
+  for line in notes.lines:
+    puts "notes> #{line}"
+  back = csv.parse(notes)?
+  puts "read back the same: #{back.rows == pairs}"
+  puts back.records.at(2)
+  puts back.value(back.rows.at(3), "note")
+
+  # what goes wrong says so
+  puts sheet.column("zip")
+  tell("a word for an amount", csv.parse("region,customer,amount,note\nWest,Ed,lots,\n").and_then { |s| orders_of(s) })
+  tell("a zero", csv.parse("region,customer,amount,note\nWest,Fy,0,\nWest,Gus,x,\n").and_then { |s| orders_of(s) })
+  tell("a short row", csv.parse("region,customer,amount,note\nWest,Hal\n").and_then { |s| orders_of(s) })
+  tell("an open quote", csv.parse("region,customer,amount,note\nWest,\"Ivy,5,\n").and_then { |s| orders_of(s) })
+  tell("nothing at all", csv.parse("").and_then { |s| orders_of(s) })
+  match csv.read(Path.join(HERE, "broken.csv")):
+    Ok(s) -> puts "a broken file read? #{s.rows.len}"
+    Error(e) -> puts "a broken file: #{e.message}"

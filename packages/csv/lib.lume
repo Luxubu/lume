@@ -1,0 +1,162 @@
+# csv — comma-separated text, as RFC 4180 has it: read into a header and
+# rows, and written back. A preview: its shape may change in a 1.x release.
+#
+#   sheet = csv.read("people.csv")?
+#   name = sheet.column("name")?
+#   for row in sheet.rows:
+#     puts row.at(name)
+#   File.write("out.csv", csv.write(["name", "age"], [["Ada", "36"]]))?
+#
+# A field may be quoted: "Smith, Jane" keeps its comma, "" inside quotes is
+# one quote, and a quoted field may run over more than one line. Spaces are
+# part of a field, as they are in the RFC and in Python's `csv`. Lines may
+# end in `\n` or `\r\n`, and a byte-order mark at the start is dropped.
+
+pub struct Sheet:
+  headers: [Str]
+  rows: [[Str]]
+
+  # The position of a column, by name.
+  def column(name: Str) -> Int or Error:
+    headers.index_of(name).or_error("no column `#{name}`; the columns are #{headers.join(", ")}")
+
+  # A row's value in a column, by name.
+  def value(row: [Str], name: Str) -> Str or Error:
+    i = column(name)?
+    row[i].or_error("the row has #{row.len} fields, and no `#{name}`")
+
+  # Each row as names and values, in the header's order.
+  def records -> [[(Str, Str)]] = rows.map { |r| headers.zip(r) }.to_list
+
+# Every row of `text`, each a list of fields: the header is a row like any
+# other here. A blank line is no row.
+pub def rows(text: Str) -> [[Str]] or Error = numbered(text).map { |rs| rs.map { |_, row| row }.to_list }
+
+# Every row, with the line it starts on.
+def numbered(text: Str) -> [(Int, [Str])] or Error:
+  var out: [(Int, [Str])] = []
+  var row: [Str] = []
+  var field = ""
+  var quoted = false
+  var was_quoted = false
+  var line = 1
+  var start = 1
+  var cs = text.chars.to_list
+  if cs.first == Some("\u{feff}"):
+    cs = cs.skip(1).to_list
+  var i = 0
+  while i < cs.len:
+    c = cs.at(i)
+    if quoted:
+      if c == "\"":
+        if cs[i + 1] == Some("\""):
+          field += "\""
+          i += 1
+        else:
+          quoted = false
+      else:
+        field += c
+        line += 1 if c == "\n"
+    elif c == "\"":
+      if field != "":
+        return Error("line #{line}: a quote inside a field that is not quoted; quote the whole field, and write a quote as \"\"")
+      quoted = true
+      was_quoted = true
+    elif c == ",":
+      row.push(field)
+      field = ""
+      was_quoted = false
+    elif c == "\n" or c == "\r":
+      if c == "\r" and cs[i + 1] == Some("\n"):
+        i += 1
+      if not (row.empty? and field == "" and not was_quoted):
+        row.push(field)
+        out.push((start, row))
+      row = []
+      field = ""
+      was_quoted = false
+      line += 1
+      start = line
+    elif was_quoted:
+      return Error("line #{line}: `#{c}` after a quoted field's closing quote")
+    else:
+      field += c
+    i += 1
+  if quoted:
+    return Error("line #{start}: a quote is never closed")
+  if not (row.empty? and field == "" and not was_quoted):
+    row.push(field)
+    out.push((start, row))
+  Ok(out)
+
+# A header and the rows under it; every row must have as many fields as the
+# header, and an `Error` names the line the first that does not starts on.
+pub def parse(text: Str) -> Sheet or Error:
+  all = numbered(text)?
+  (_, headers) = all.first.or_error("there is no header: the text is empty")?
+  for line, row in all.skip(1):
+    if row.len != headers.len:
+      return Error("line #{line} has #{row.len} fields, and the header has #{headers.len}")
+  Ok(Sheet(headers: headers, rows: all.skip(1).map { |_, row| row }.to_list))
+
+# A file's sheet.
+pub def read(path: Str) -> Sheet or Error:
+  text = File.read(path)?
+  parse(text).map_error { |e| Error("#{path}: #{e.message}") }
+
+# One field as CSV writes it: quoted when it holds a comma, a quote, a line
+# break, or space at either end.
+pub def field(text: Str) -> Str:
+  plain = not (text.contains?(",") or text.contains?("\"") or text.contains?("\n") or text.contains?("\r") or text.trim != text)
+  if plain: text else: "\"" + text.replace("\"", "\"\"") + "\""
+
+# One row, its fields quoted as needed, with no line ending. A row of one
+# empty field is `""`, so it is not read back as a blank line, which is no
+# row at all.
+pub def line(fields: [Str]) -> Str:
+  if fields == [""]:
+    return "\"\""
+  fields.map { |f| field(f) }.join(",")
+
+# A whole file: the header, then each row, each line ended with `\n`.
+pub def write(headers: [Str], rows: [[Str]]) -> Str:
+  var out = line(headers) + "\n"
+  for r in rows:
+    out += line(r) + "\n"
+  out
+
+test "plain fields, kept as written":
+  assert rows("a,b, c\n")! == [["a", "b", " c"]]
+
+test "quotes keep commas, quotes and line breaks":
+  assert rows("\"Smith, Jane\",\"say \"\"hi\"\"\"\n\"two\nlines\",x\n")! == [["Smith, Jane", "say \"hi\""], ["two\nlines", "x"]]
+
+test "an empty field, quoted or not":
+  assert rows("a,,\"\"\n")! == [["a", "", ""]]
+  assert rows("\"\"\n")! == [[""]]
+
+test "CRLF, a last line with no ending, blank lines and a byte-order mark":
+  assert rows("\u{feff}a,b\r\n\r\n1,2")! == [["a", "b"], ["1", "2"]]
+
+test "what is not CSV says where":
+  assert rows("a\n\"open, x\n").error.map { |e| e.message } == Some("line 2: a quote is never closed")
+  assert rows("ab\"c\n").error.map { |e| e.message } == Some("line 1: a quote inside a field that is not quoted; quote the whole field, and write a quote as \"\"")
+  assert rows("\"a\"b\n").error.map { |e| e.message } == Some("line 1: `b` after a quoted field's closing quote")
+
+test "a sheet, and a short row":
+  s = parse("name,age\nAda,36\nBo,7\n")!
+  assert s.column("age")! == 1
+  assert s.value(s.rows.at(1), "name")! == "Bo"
+  assert s.records.at(0) == [("name", "Ada"), ("age", "36")]
+  assert s.column("zip").error.map { |e| e.message } == Some("no column `zip`; the columns are name, age")
+  assert parse("a,b\n1\n").error.map { |e| e.message } == Some("line 2 has 1 fields, and the header has 2")
+  assert parse("a,b\n\"x\ny\",1\n2\n").error.map { |e| e.message } == Some("line 4 has 1 fields, and the header has 2")
+
+test "written back, quoted only where needed":
+  assert line(["Ada", "Smith, Jane", "say \"hi\"", " pad", "two\nlines"]) == "Ada,\"Smith, Jane\",\"say \"\"hi\"\"\",\" pad\",\"two\nlines\""
+  text = write(["name", "note"], [["Ada", "a, b"], ["Bo", ""]])
+  assert text == "name,note\nAda,\"a, b\"\nBo,\n"
+  assert rows(text)! == [["name", "note"], ["Ada", "a, b"], ["Bo", ""]]
+  one = write(["only"], [[""], ["x"]])
+  assert one == "only\n\"\"\nx\n"
+  assert parse(one)!.rows == [[""], ["x"]]

@@ -1,0 +1,91 @@
+# a04_settings — reading settings the everyday way with what 1.4 added:
+# `and_then` on a `Str?` (a block giving a `T?`, with `?` on an optional
+# inside it and its implied `Some`), `and_then` on a `Str or Error` (inline,
+# and a `do` block with `?` and `return Error(...)`), `try_map` with `?` and
+# `return`, `Error("...")` and a plain value passed for a `T or Error`
+# parameter, a plain value and `None` for a `T?` one, and typed bindings.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# Some(8080)
+# None
+# None
+# Some(30000)
+# None
+# Ok(8080)
+# Error("retries: `three` is not an integer")
+# Error("no `user` in the config")
+# Ok(30)
+# Error("workers must be above zero, not 0")
+# Error("`three` is not an integer")
+# port = 8080
+# fixed = 5
+# given up: not asked
+# hi Ada
+# hi stranger
+# Ok([80, 443])
+# Error("`x` is not an integer")
+# Error("99999 is not a port")
+# Error("not yet")
+# Some(3)
+
+CONFIG = ["port=8080", "host=example.test", "retries=three", "timeout=30", "workers=0"]
+
+def setting(key: Str) -> Str? =
+  CONFIG.find { |l| l.starts_with?(key + "=") }.map { |l| l.slice(key.len + 1, l.len - key.len - 1) }
+
+def port -> Int? = setting("port").and_then { |s| s.to_int.ok }
+
+def need(key: Str) -> Str or Error = setting(key).or_error("no `#{key}` in the config")
+
+def need_int(key: Str) -> Int or Error =
+  need(key).and_then { |s| s.to_int.map_error { |e| Error("#{key}: #{e.message}") } }
+
+def positive(key: Str) -> Int or Error:
+  need(key).and_then do |s|
+    n = s.to_int?
+    if n <= 0:
+      return Error("#{key} must be above zero, not #{n}")
+    n
+
+def describe(what: Str, r: Int or Error) -> Str:
+  match r:
+    Ok(n) -> "#{what} = #{n}"
+    Error(e) -> "#{what}: #{e.message}"
+
+def greet(name: Str?) -> Str = name.map { |n| "hi #{n}" }.or("hi stranger")
+
+def ports(texts: [Str]) -> [Int] or Error:
+  texts.try_map do |t|
+    n = t.trim.to_int?
+    if n < 1 or n > 65535:
+      return Error("#{n} is not a port")
+    n
+
+def main:
+  puts port()
+  puts setting("retries").and_then { |s| s.to_int.ok }
+  puts setting("missing").and_then { |s| s.to_int.ok }
+  puts setting("timeout").and_then { |s| s.to_int.ok? * 1000 }
+  puts setting("host").and_then { |s| s.to_int.ok? * 1000 }
+
+  puts need_int("port")
+  puts need_int("retries")
+  puts need_int("user")
+  puts positive("timeout")
+  puts positive("workers")
+  puts positive("retries")
+
+  puts describe("port", need_int("port"))
+  puts describe("fixed", 5)
+  puts describe("given up", Error("not asked"))
+  puts greet("Ada")
+  puts greet(None)
+
+  puts ports(["80", " 443"])
+  puts ports(["80", "x", "99999"])
+  puts ports(["99999", "x"])
+
+  later: Int or Error = Error("not yet")
+  puts later
+  soon: Int? = 3
+  puts soon

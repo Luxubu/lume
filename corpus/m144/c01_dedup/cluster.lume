@@ -1,0 +1,49 @@
+# cluster.lume — customers joined into master records: two customers that
+# share a key are one person, and so is a chain of them.
+
+import customer.Customer
+
+pub struct Master:
+  number: Int
+  name: Str
+  email: Str?
+  phone: Str?
+  city: Str?
+  members: [Customer]
+
+# The first value that is there, of the members' values in order.
+def first_of(values: [Str?]) -> Str? = values.find { |v| v.some? }.and_then { |v| v }
+
+# What most members call the person; the first of those names on a tie.
+def name_of(members: [Customer]) -> Str =
+  members.map { |c| c.name }.to_list.group_by { |n| n }.max_by { |_, ns| ns.len }.map { |p| p.0 }.or("")
+
+def golden(number: Int, members: [Customer]) -> Master =
+  Master(number: number, name: name_of(members), email: first_of(members.map { |c| c.email }.to_list),
+    phone: first_of(members.map { |c| c.phone }.to_list), city: first_of(members.map { |c| c.city }.to_list), members: members)
+
+# The masters, numbered in the order of their first customers.
+pub def masters(people: [Customer]) -> [Master]:
+  var by_key: {Str: Int} = {}
+  var group_of: {Str: Int} = {}
+  var made = 0
+  for c in people:
+    found = c.keys.map { |k| by_key[k] }.filter { |g| g.some? }.map { |g| g.or(0) }.to_list
+    g = match found.min:
+      Some(m) -> m
+      None ->
+        made += 1
+        made
+    # a customer two groups lead to joins them into the first
+    for other in found.uniq where other != g:
+      for id, h in group_of.to_list:
+        if h == other:
+          group_of[id] = g
+      for k, h in by_key.to_list:
+        if h == other:
+          by_key[k] = g
+    group_of[c.id] = g
+    for k in c.keys:
+      by_key[k] = g
+  groups = people.group_by { |c| group_of[c.id].or(0) }.values
+  groups.enumerate.map { |i, members| golden(i + 1, members) }.to_list

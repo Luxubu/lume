@@ -120,6 +120,26 @@ async def main -> () or Error:
   eds = db.query("SELECT name FROM lume_demo.people WHERE name = 'Ed'", [])?
   puts "after the bad copy, Ed is there: #{not eds.empty?}"
 
+  # lists, as arrays: a parameter for `= ANY($1)`, a column, and a copy
+  some = db.query("SELECT name FROM lume_demo.people WHERE name = ANY($1) ORDER BY name", [["Bo", "Di", "nobody"].sql])?
+  puts "ANY of a list: #{some.map { |r| r.str("name")! }.to_list}"
+  db.batch("CREATE TABLE lume_demo.tagged (name text, tags text[], marks int[])")?
+  say("tags", db.execute("INSERT INTO lume_demo.tagged VALUES ($1, $2, $3)", ["Ada".sql, ["math", "a \"quote\""].sql, [1, 2].sql]))
+  say("copied with tags", db.copy("lume_demo.tagged (name, tags, marks)", [["Bo".sql, ["x, y", "back\\slash"].sql, postgres.maybe(None)]]))
+  for r in db.query("SELECT name, tags, marks FROM lume_demo.tagged ORDER BY name", [])?:
+    marks = if r.get("marks")?.null?: "none" else: "#{r.ints("marks")?}"
+    puts "#{r.str("name")?}: tags #{r.strs("tags")?}, marks #{marks}"
+  match db.query("SELECT 1 WHERE 1 = ANY($1)", [["one"].sql]):
+    Ok(_)    -> puts "text for int[]?"
+    Error(e) -> puts "text in an int[]: #{e.message}"
+
+  # a fraction of a second, kept to the millisecond
+  db.batch("CREATE TABLE lume_demo.ticks (at timestamptz)")?
+  say("a tick", db.execute("INSERT INTO lume_demo.ticks VALUES ($1)", [postgres.time_ms(1700000000250)]))
+  say("copied ticks", db.copy("lume_demo.ticks (at)", [[postgres.time_ms(1700000000999)]]))
+  for r in db.query("SELECT at, to_char(at AT TIME ZONE 'UTC', 'HH24:MI:SS.MS') AS shown FROM lume_demo.ticks ORDER BY at", [])?:
+    puts "tick #{r.time_ms("at")?} (#{r.str("shown")?}), in seconds #{r.time("at")?}"
+
   db.batch("DROP SCHEMA lume_demo CASCADE")?
   db.close
   match db.query("SELECT 1", []):

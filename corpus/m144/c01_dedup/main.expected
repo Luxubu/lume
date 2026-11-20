@@ -1,0 +1,35 @@
+loaded 9 customers into 5 master records
+  1  Ada Lovelace, London: C001, C002
+  2  Charles Babbage, London: C003, C004
+  3  Grace Hopper, Arlington: C005, C007, C008
+  4  Alan Turing, Wilmslow: C006
+  5  Edsger Dijkstra, Nuenen: C009
+GET /health
+  -> 200 ok
+GET /masters?limit=2
+  -> 200 [{"id":3,"name":"Grace Hopper","email":"grace@navy.example","phone":"555010099","city":"Arlington","records":3,"customers":["C005","C007","C008"]},{"id":1,"name":"Ada Lovelace","email":"ada@example.com","phone":"442079460001","city":"London","records":2,"customers":["C001","C002"]}]
+GET /masters?q=GRACE
+  -> 200 [{"id":3,"name":"Grace Hopper","email":"grace@navy.example","phone":"555010099","city":"Arlington","records":3,"customers":["C005","C007","C008"]}]
+GET /masters/4
+  -> 200 {"id":4,"name":"Alan Turing","email":null,"phone":null,"city":"Wilmslow","records":1,"customers":["C006"]}
+GET /masters/9
+  -> 404 {"error":"no master 9"}
+GET /masters/x
+  -> 404 {"error":"no master x"}
+POST /customers, Ada from the web
+  -> 201 {"id":"W001","master":1,"joined":true}
+POST /customers, the same again
+  -> 409 {"error":"customer W001 is there already"}
+POST /customers, somebody new
+  -> 201 {"id":"W002","master":6,"joined":false}
+POST /customers, no name
+  -> 400 {"error":"`name` is missing"}
+GET /masters/1, after
+  -> 200 {"id":1,"name":"Ada Lovelace","email":"ada@example.com","phone":"442079460001","city":"London","records":3,"customers":["C001","C002","W001"]}
+GET /masters/6
+  -> 200 {"id":6,"name":"Barbara Liskov","email":null,"phone":"6175550199","city":null,"records":1,"customers":["W002"]}
+DELETE /masters
+  -> 405 {"error":"DELETE is not allowed here"}
+GET /nowhere
+  -> 404 {"error":"not found"}
+exit: 0

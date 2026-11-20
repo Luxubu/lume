@@ -1,0 +1,21 @@
+server: POST /tasks
+server: POST /tasks
+server: POST /tasks
+server: POST /tasks
+server: POST /tasks/2/done
+server: POST /tasks/9/done
+server: GET /tasks?ids=3%2C2%2C7
+server: GET /tasks?ids=1%2Cx
+server: GET /tasks
+server: DELETE /tasks
+client: POST /tasks {"title":"milk"} -> 201 {"id":1,"title":"milk","note":null,"done":false}
+client: POST /tasks {"title":"bread","note":"rye"} -> 201 {"id":2,"title":"bread","note":"rye","done":false}
+client: POST /tasks {"title":"eggs","note":null} -> 201 {"id":3,"title":"eggs","note":null,"done":false}
+client: POST /tasks {"note":"no title"} -> 400 `title` is missing
+client: POST /tasks/2/done -> 200 task 2 is done
+client: POST /tasks/9/done -> 404 no task 9
+client: GET /tasks?ids=3,2,7 -> 200 [{"id":2,"title":"bread","note":"rye","done":true},{"id":3,"title":"eggs","note":null,"done":false}]
+client: GET /tasks?ids=1,x -> 400 `x` is not an integer
+client: GET /tasks -> 200 [{"id":1,"title":"milk","note":null,"done":false},{"id":2,"title":"bread","note":"rye","done":true},{"id":3,"title":"eggs","note":null,"done":false}]
+client: DELETE /tasks -> 404 no DELETE /tasks here
+exit: 0

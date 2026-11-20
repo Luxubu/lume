@@ -1,0 +1,19 @@
+warning: `!` stops the program if the value is missing or an error
+  --> corpus/m144/b05_try_map_stop.lume:33:14
+   |
+33 |   puts firsts!
+   |              ^
+  help: fine in tests and quick scripts; elsewhere use `match`, `?` or `.or(default)`
+warning: `!` stops the program if the value is missing or an error
+  --> corpus/m144/b05_try_map_stop.lume:38:11
+   |
+38 |   puts all!
+   |           ^
+  help: fine in tests and quick scripts; elsewhere use `match`, `?` or `.or(default)`
+[10, 20]
+tried 5
+error: `thirty` is not an integer
+  --> corpus/m144/b05_try_map_stop.lume:38
+   |
+38 |   puts all!
+exit: 101

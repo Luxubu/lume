@@ -1,0 +1,6 @@
+[package]
+name = "a09_csv_question_in_map"
+version = "0.1.0"
+
+[dependencies]
+csv = { path = "../../../packages/csv" }

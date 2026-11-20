@@ -42,6 +42,16 @@ bulk rows: 12000, scores adding up to 72006000
 Cy's name kept its tab and line: true
 a bad copy: `lume_demo.people (name, age)`: invalid input syntax for type integer: "forty"
 after the bad copy, Ed is there: false
+ANY of a list: ["Bo", "Di"]
+tags: 1
+copied with tags: 1
+Ada: tags ["math", "a \"quote\""], marks [1, 2]
+Bo: tags ["x, y", "back\\slash"], marks none
+text in an int[]: `SELECT 1 WHERE 1 = ANY($1)`: $1: text cannot go to a parameter of type `int4`
+a tick: 1
+copied ticks: 1
+tick 1700000000250 (22:13:20.250), in seconds 1700000000
+tick 1700000000999 (22:13:20.999), in seconds 1700000000
 after close: `SELECT 1`: this Db is closed
 a pool of 4 ran 8 statements of a quarter second: numbers adding up to 36, together: true
 a pool of none: a pool needs at least one connection, not 0

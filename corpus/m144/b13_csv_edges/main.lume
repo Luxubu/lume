@@ -1,0 +1,110 @@
+# b13: the `csv` package at its edges: quotes and `""`, a line break inside
+# quotes, CRLF, a byte-order mark, blank lines, empty fields quoted and not,
+# spaces kept; a stray quote, a quote never closed (named by the line it
+# opened on), a character after a closing quote (named by the line it is
+# on); short and long rows counted as rows, not lines; an empty text;
+# `value` on a short row; writing back what was read, and a row of one
+# empty field, which is written as a blank line and so not read back; a
+# CRLF inside quotes kept; a file's error naming its path; and `!` on text
+# that is not CSV.
+# Meant to STOP.
+# EXPECTED OUTPUT:
+# <Smith, Jane><say "hi"><plain>
+# <a><two|lines> / <b><c>
+# <x><y> / <1><2>
+# <><><> / <> / <><>
+# < a >< b >
+# error: line 2: a quote inside a field that is not quoted; quote the whole field, and write a quote as ""
+# error: line 2: a quote is never closed
+# error: line 3: `z` after a quoted field's closing quote
+#
+# Ok("36,7")
+# Error("no column `age`; the columns are name, zip")
+# Error("row 3 has 1 fields, and the header has 2")
+# Error("row 2 has 2 fields, and the header has 1")
+# Error("there is no header: the text is empty")
+# Ok("5")
+# [[("k", "1"), ("v", "a, b")]]
+# Ok("a, b")
+# Error("the row has 1 fields, and no `v`")
+# plain,"Smith, Jane","say ""hi"""," pad","two|lines",
+# true
+# true
+# h||x|
+# [["x"]]
+# ["name", "note"]
+# true
+# /tmp/lume-review-b/b13_bad.csv: row 2 has 1 fields, and the header has 2
+# EXPECTED STDERR:
+# warning: `!` stops the program if the value is missing or an error
+#   --> corpus/m144/b13_csv_edges/main.lume:109:40
+#     |
+# 109 |   broken = csv.parse("a,b\n\"open,1\n")!
+#     |                                        ^
+#   help: fine in tests and quick scripts; elsewhere use `match`, `?` or `.or(default)`
+# error: line 2: a quote is never closed
+#   --> corpus/m144/b13_csv_edges/main.lume:109
+#     |
+# 109 |   broken = csv.parse("a,b\n\"open,1\n")!
+# EXPECTED EXIT: 101
+
+import csv
+
+def show(r: [[Str]] or Error) -> Str:
+  match r:
+    Ok(rows) -> rows.map { |row| row.map { |f| "<#{f.replace("\n", "|")}>" }.join("") }.join(" / ")
+    Error(e) -> "error: #{e.message}"
+
+def ages(text: Str) -> Str or Error:
+  sheet = csv.parse(text)?
+  age = sheet.column("age")?
+  sheet.rows.map { |r| r.at(age) }.join(",")
+
+def main -> () or Error:
+  puts show(csv.rows("\"Smith, Jane\",\"say \"\"hi\"\"\",plain\n"))
+  puts show(csv.rows("a,\"two\nlines\"\r\nb,c\r\n"))
+  puts show(csv.rows("\u{feff}x,y\n\n\r\n1,2"))
+  puts show(csv.rows(",,\"\"\n\"\"\n,\n"))
+  puts show(csv.rows(" a , b \n"))
+  puts show(csv.rows("ok\nab,c\"d\n"))
+  puts show(csv.rows("a\n\"one\ntwo\n"))
+  puts show(csv.rows("x\n\"multi\nline\"z\n"))
+  puts show(csv.rows(""))
+
+  puts ages("name,age\nAda,36\nBo,7\n")
+  puts ages("name,zip\nAda,1\n")
+  puts ages("name,age\n\"Ada\nLovelace\",36\nBo\n")
+  puts ages("age\n1,2\n")
+  puts ages("\n\n")
+  puts ages("\u{feff}age\r\n5\r\n")
+
+  sheet = csv.parse("k,v\n1,\"a, b\"\n")?
+  puts sheet.records
+  puts sheet.value(sheet.rows.at(0), "v")
+  puts sheet.value(["only"], "v")
+
+  fields = ["plain", "Smith, Jane", "say \"hi\"", " pad", "two\nlines", ""]
+  puts csv.line(fields).replace("\n", "|")
+  heads = ["a", "b", "c", "d", "e", "f"]
+  back = csv.parse(csv.write(heads, [fields, fields]))?
+  puts back.rows == [fields, fields]
+  puts back.headers == heads
+  lone = csv.write(["h"], [[""], ["x"]])
+  puts lone.replace("\n", "|")
+  puts csv.parse(lone)?.rows
+
+  dir = "/tmp/lume-review-b"
+  Dir.make(dir)?
+  path = Path.join(dir, "b13.csv")
+  File.write(path, "\u{feff}name,note\r\n\"Ada\",\"x\r\ny\"\r\n")?
+  loaded = csv.read(path)?
+  puts loaded.headers
+  puts loaded.value(loaded.rows.at(0), "note")?.contains?("\r\n")
+  bad = Path.join(dir, "b13_bad.csv")
+  File.write(bad, "a,b\n1\n")?
+  match csv.read(bad):
+    Ok(_) -> puts "a short row was read?"
+    Error(e) -> puts e.message
+
+  broken = csv.parse("a,b\n\"open,1\n")!
+  puts broken.headers

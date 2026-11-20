@@ -1,0 +1,61 @@
+# b10: `Error("...")` and plain values wherever a `T or Error` is wanted: an
+# argument (of a list's result, and of a generic function's), a typed
+# binding, a struct's field, a list's item, and beside a `T?` parameter.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# unknown: not given
+# 36 years
+# none: no list
+# first Some(4)
+# Error("not yet")
+# now
+# Ok(6)
+# Ok(7)
+# Error("b failed")
+# Error("no name")
+# Ok("Ada")
+# Ok("anon")
+# [Ok(1), Error("two")]
+# Slot(value: Error("empty"))
+
+struct Slot:
+  value: Int or Error
+
+def described(age: Int or Error) -> Str:
+  match age:
+    Ok(n) -> "#{n} years"
+    Error(e) -> "unknown: #{e.message}"
+
+def first_of(xs: [Int] or Error) -> Str:
+  match xs:
+    Ok(items) -> "first #{items.first}"
+    Error(e) -> "none: #{e.message}"
+
+def pick[T](a: T or Error, b: T or Error) -> T or Error:
+  match a:
+    Ok(v) -> v
+    Error(_) -> b
+
+def labeled(name: Str?, fallback: Str or Error) -> Str or Error:
+  match name:
+    Some(n) -> n
+    None -> fallback
+
+def main:
+  puts described(Error("not given"))
+  puts described(36)
+  puts first_of(Error("no list"))
+  puts first_of([4, 5])
+  later: Str or Error = Error("not yet")
+  puts later
+  puts later.or("now")
+  count: Int or Error = 3
+  puts count.map { |n| n * 2 }
+  puts pick(Error("a failed"), 7)
+  puts pick("x".to_int, Error("b failed"))
+  puts labeled(None, Error("no name"))
+  puts labeled("Ada", Error("unused"))
+  puts labeled(None, "anon")
+  results: [Int or Error] = [1, Error("two")]
+  puts results
+  puts Slot(value: Error("empty"))

@@ -17,5 +17,5 @@ fractions: 1 -1
 shown: 2026-11-13 09:30, 2026-12-01
 an interval: `SELECT interval '1 day' AS i`: column `i` is of type `interval`, which this package does not read yet: write `i::text` in the query
 as text: 1 day
-an array: `SELECT ARRAY[1, 2] AS xs`: column `xs` is of type `_int4`, which this package does not read yet: write `xs::text` in the query
+an array: read?
 exit: 0

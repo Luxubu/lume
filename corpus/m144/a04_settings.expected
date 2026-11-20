@@ -1,0 +1,6 @@
+error: `*` cannot combine a `Bool` and an `Int`
+  --> corpus/m144/a04_settings.lume:68:55
+   |
+68 |   puts setting("timeout").and_then { |s| s.to_int.ok? * 1000 }
+   |                                                       ^
+exit: 1

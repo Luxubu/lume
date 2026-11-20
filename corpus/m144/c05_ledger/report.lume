@@ -1,0 +1,37 @@
+# report.lume — what a ledger adds up to.
+
+import entry
+import entry.Entry
+import money.Money
+
+# Each account and what is in it, by the account's name.
+pub def balances(es: [Entry]) -> [(Str, Money)] =
+  es.group_by { |e| e.account }.map { |acct, xs| (acct, Money(xs.map { |e| e.amount.cents }.sum)) }.sort_by { |a, _| a }
+
+# The amounts in cents, one at a time.
+def cents(es: [Entry]) -> Iterator[Int]:
+  for e in es:
+    yield e.amount.cents
+
+def add_all(start: Int, xs: Iterator[Int]) -> Int:
+  var t = start
+  for x in xs:
+    t += x
+  t
+
+# `work`, given the opening balance: it is called once, so it may take an
+# iterator it closes over.
+def from_opening(opening: Int, work: (Int) -> Int) -> Int = work(opening)
+
+# The closing balance of every account together.
+pub def closing(es: [Entry], opening: Money) -> Money:
+  xs = cents(es)
+  Money(from_opening(opening.cents) { |o| add_all(o, xs) })
+
+test "balances by account, by name":
+  es = entry.read(entry.SAMPLE)!
+  assert balances(es) == [("bank", Money(6000)), ("cash", Money(-525))]
+
+test "the closing balance carries the opening once":
+  es = entry.read(entry.SAMPLE)!
+  assert closing(es, Money(1000)) == Money(6475)

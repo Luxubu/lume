@@ -1,0 +1,57 @@
+# api.lume — the service's routes, each answered from the store.
+#
+#   GET  /health             "ok"
+#   GET  /masters?q=&limit=  masters whose name holds q, the largest first
+#   GET  /masters/<id>       one master, with its customers
+#   POST /customers          a customer as JSON: joined, or a master of its own
+
+import http
+import json
+import json.Json
+import postgres.Db
+import customer
+import customer.Customer
+import store
+
+def problem(status: Int, why: Str) -> http.Reply =
+  http.reply_json(status, json.obj([("error", why.to_json)]))
+
+def listed(found: [store.Kept] or Error) -> http.Reply:
+  match found:
+    Ok(ms) -> http.reply_json(200, ms.map { |m| m.to_json }.to_list.to_json)
+    Error(e) -> problem(500, e.message)
+
+def one(db: Db, id: Str) -> http.Reply:
+  match id.to_int:
+    Error(_) -> problem(404, "no master #{id}")
+    Ok(n) ->
+      match store.one(db, n):
+        Ok(Some(m)) -> http.reply_json(200, m.to_json)
+        Ok(None) -> problem(404, "no master #{id}")
+        Error(e) -> problem(500, e.message)
+
+# A customer as a client sends it: an id and a name, and the rest if known.
+def incoming(doc: Json) -> Customer or Error =
+  Ok(customer.make(doc.need_str("id")?, doc.need_str("name")?, doc.opt_str("email")?.or(""),
+    doc.opt_str("phone")?.or(""), doc.opt_str("city")?.or("")))
+
+def add(db: Db, req: http.Incoming) -> http.Reply:
+  match req.json.and_then { |doc| incoming(doc) }:
+    Error(e) -> problem(400, e.message)
+    Ok(c) ->
+      match store.add(db, c):
+        Ok((master, joined)) -> http.reply_json(201, json.obj([("id", c.id.to_json), ("master", master.to_json), ("joined", joined.to_json)]))
+        Error(e) -> problem(409, e.message)
+
+pub def answer(db: Db, req: http.Incoming) -> http.Reply:
+  match (req.method, req.path.split("/").reject(_.empty?).to_list):
+    ("GET", ["health"]) -> http.reply(200, "ok")
+    ("GET", ["masters"]) ->
+      params = req.params.or([])
+      q = http.value(params, "q").or("")
+      limit = http.value(params, "limit").and_then { |s| s.to_int.ok }.or(20)
+      listed(store.find(db, q, limit))
+    ("GET", ["masters", id]) -> one(db, id)
+    ("POST", ["customers"]) -> add(db, req)
+    (_, ["masters"] | ["customers"]) -> problem(405, "#{req.method} is not allowed here")
+    _ -> problem(404, "not found")

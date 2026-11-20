@@ -1,9 +1,11 @@
 # rules.lume — Verity's match rules and how a pair is scored under one
 # (crates/match-rules/src/score.rs, and the rules in sql/reference_data.sql).
 #
-# These are the five SOW rules whose fields Verity's test data has; the
-# rest want an SSN, an MBI, a HICN or a carrier's ids. As Verity does,
-# a rule's `city` and `state` weights are one `city_state` field.
+# These are the eight SOW rules whose fields these records have: the three
+# that an SSN anchors, which merge with no steward, and the five that an
+# address does, which a steward decides. The rest want an MBI, a HICN or a
+# carrier's ids. As Verity does, a rule's `city` and `state` weights are one
+# `city_state` field, and an SSN is compared by its hash.
 
 import fuzzy
 import fuzzy.Matcher
@@ -25,6 +27,15 @@ pub struct Rule:
 def exact(f: Field, w: Float) -> Part = Part(field: f, matcher: Matcher.Exact, weight: w)
 
 pub RULES = [
+  Rule(code: "SOW_01_FIRST_LAST_DOB_SSN", auto_merge: true, min_score: 0.95, parts: [
+    exact(Field.FirstName, 0.25), exact(Field.LastName, 0.25), exact(Field.BirthDate, 0.25), exact(Field.SsnHash, 0.25),
+  ]),
+  Rule(code: "SOW_02_FIRST_DOB_SSN", auto_merge: true, min_score: 0.95, parts: [
+    exact(Field.FirstName, 0.34), exact(Field.BirthDate, 0.33), exact(Field.SsnHash, 0.33),
+  ]),
+  Rule(code: "SOW_03_FUZZY_FIRST_DOB_SSN", auto_merge: true, min_score: 0.95, parts: [
+    Part(field: Field.FirstName, matcher: Matcher.Typical, weight: 0.34), exact(Field.BirthDate, 0.33), exact(Field.SsnHash, 0.33),
+  ]),
   Rule(code: "SOW_05_FIRST_LAST_DOB_ADDR", auto_merge: false, min_score: 0.95, parts: [
     exact(Field.FirstName, 0.17), exact(Field.LastName, 0.17), exact(Field.BirthDate, 0.17),
     exact(Field.AddressLine, 0.17), exact(Field.CityState, 0.16), exact(Field.Zip, 0.16),
@@ -82,19 +93,39 @@ def john(zip: Str) -> Person = person.from_source("A", "John", "Smith", "1980-01
 
 test "a field missing on either side gives no score":
   b = person.from_source("B", "John", "Smith", "1980-01-15", "12 Elm St", "Boston", "MA", "")
-  assert score(john("02134"), b, RULES.at(0)) == None
-  assert score(john("02134"), b, RULES.at(1)) != None
+  assert score(john("02134"), b, RULES.at(3)) == None
+  assert score(john("02134"), b, RULES.at(4)) != None
 
-test "the same person matches every rule":
+def johnny(ssn: Str, first: Str) -> Person = person.with_ssn("S", ssn, first, "Smith", "1980-01-15", "12 Elm St", "Boston", "MA", "02134")
+
+test "the same person matches every rule, and only an SSN's merge alone":
   for r in RULES:
-    p = score(john("02134"), john("02134"), r).or_error("no score")!
+    p = score(johnny("123-45-6789", "John"), johnny("123-45-6789", "John"), r).or_error("no score")!
     assert p.matched
-    assert not p.auto_merge
+    assert p.auto_merge == (r.code < "SOW_04")
+
+test "with no SSN, the SSN rules cannot judge":
+  assert score(john("02134"), john("02134"), RULES.at(0)) == None
+
+test "a typo in the first name, with the SSN, merges by rule 3":
+  p = best(johnny("123-45-6789", "Jonathan"), johnny("123-45-6789", "Johnathan")).or_error("no score")!
+  assert p.rule == "SOW_03_FUZZY_FIRST_DOB_SSN" and p.auto_merge
+
+# Rule 3's first name weighs 0.34 of a 0.95 minimum, so its similarity must
+# be 0.86 or more: one letter wrong in seven. "Jon" for "John" is 0.75, and
+# goes to a steward by the address instead.
+test "in a short name, one typo is too many for rule 3":
+  p = best(johnny("123-45-6789", "John"), johnny("123-45-6789", "Jon")).or_error("no score")!
+  assert p.rule == "SOW_16_REVIEW_LOOSE_FIRST_DOB_ADDR" and not p.auto_merge
+
+test "another SSN is no merge, but the address still goes to a steward":
+  p = best(johnny("123-45-6789", "John"), johnny("123-45-6780", "John")).or_error("no score")!
+  assert p.rule == "SOW_05_FIRST_LAST_DOB_ADDR" and p.matched and not p.auto_merge
 
 test "a typo in the street is fuzzy for rule 6 and not for rule 5":
   b = person.from_source("B", "John", "Smith", "1980-01-15", "12 Elmm St", "Boston", "MA", "02134")
-  assert not score(john("02134"), b, RULES.at(0)).or_error("no score")!.matched
-  six = score(john("02134"), b, RULES.at(1)).or_error("no score")!
+  assert not score(john("02134"), b, RULES.at(3)).or_error("no score")!.matched
+  six = score(john("02134"), b, RULES.at(4)).or_error("no score")!
   assert six.score > 0.95 and six.score < 1.0
   assert best(john("02134"), b).map { |p| p.rule } == Some("SOW_06_FIRST_DOB_FUZZY_ADDR_CITY")
 

@@ -1,0 +1,6 @@
+error: `count` is an `Int`, but this part is a `Str`
+  --> corpus/m144/b09_tuple_assign_wrong_type.lume:14:3
+   |
+14 |   (count, label) = (label, count)
+   |   ^
+exit: 1

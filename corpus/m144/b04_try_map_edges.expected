@@ -1,0 +1,13 @@
+Error("`x` is not an integer") after 1
+Error("-3 is below zero") after 3
+Ok([1, 2, 3]) after 3
+Ok([]) after 0
+Error("zero at 0")
+Ok([50, 1])
+Ok([1, 2])
+Ok([10, 20])
+Error("`x` is not an integer")
+Ok(3)
+Error("-1 is below zero")
+Ok(0)
+exit: 0

@@ -1,0 +1,138 @@
+# a07_tasks_service — a small to-do service with PostgreSQL behind it,
+# answering its own client task on a port the system picks: a JSON body
+# decoded with `need_str` and `opt_str`, a `Str?` sent as a parameter with
+# `.sql` (None as NULL) and written back with `.to_json` (None as null), a
+# `[Task]` written as JSON by its own `to_json`, `?ids=` read with
+# `try_map` and looked up with `= ANY($1)`, `RETURNING`, and each failure
+# answered with its message.
+# Run with LUME_PG_URL set; works only in the schema r144_a07.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# server: POST /tasks
+# server: POST /tasks
+# server: POST /tasks
+# server: POST /tasks
+# server: POST /tasks/2/done
+# server: POST /tasks/9/done
+# server: GET /tasks?ids=3%2C2%2C7
+# server: GET /tasks?ids=1%2Cx
+# server: GET /tasks
+# server: DELETE /tasks
+# client: POST /tasks {"title":"milk"} -> 201 {"id":1,"title":"milk","note":null,"done":false}
+# client: POST /tasks {"title":"bread","note":"rye"} -> 201 {"id":2,"title":"bread","note":"rye","done":false}
+# client: POST /tasks {"title":"eggs","note":null} -> 201 {"id":3,"title":"eggs","note":null,"done":false}
+# client: POST /tasks {"note":"no title"} -> 400 `title` is missing
+# client: POST /tasks/2/done -> 200 task 2 is done
+# client: POST /tasks/9/done -> 404 no task 9
+# client: GET /tasks?ids=3,2,7 -> 200 [{"id":2,"title":"bread","note":"rye","done":true},{"id":3,"title":"eggs","note":null,"done":false}]
+# client: GET /tasks?ids=1,x -> 400 `x` is not an integer
+# client: GET /tasks -> 200 [{"id":1,"title":"milk","note":null,"done":false},{"id":2,"title":"bread","note":"rye","done":true},{"id":3,"title":"eggs","note":null,"done":false}]
+# client: DELETE /tasks -> 404 no DELETE /tasks here
+
+import http
+import json
+import json.Json
+import postgres
+import postgres.Db
+import postgres.Row
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r144_a07 CASCADE;
+  CREATE SCHEMA r144_a07;
+  CREATE TABLE r144_a07.task (
+    id    serial PRIMARY KEY,
+    title text NOT NULL,
+    note  text,
+    done  boolean NOT NULL DEFAULT false
+  );
+  """
+
+COLUMNS = "id, title, note, done"
+
+struct Task:
+  id: Int
+  title: Str
+  note: Str?
+  done: Bool
+
+  def to_json -> Json = json.obj([("id", id.to_json), ("title", title.to_json), ("note", note.to_json), ("done", done.to_json)])
+
+def from_row(r: Row) -> Task or Error =
+  Ok(Task(id: r.int("id")?, title: r.str("title")?, note: r.opt_str("note")?, done: r.bool("done")?))
+
+# --- the service ---------------------------------------------------------------
+
+def created(db: Db, req: http.Incoming) -> http.Reply or Error:
+  doc = req.json?
+  title = doc.need_str("title")?
+  note = doc.opt_str("note")?
+  row = db.query_one("INSERT INTO r144_a07.task (title, note) VALUES ($1, $2) RETURNING #{COLUMNS}", [title.sql, note.sql])?
+  http.reply_json(201, from_row(row)?.to_json)
+
+def listed(db: Db, req: http.Incoming) -> http.Reply or Error:
+  params = req.params?
+  rows = match http.value(params, "ids"):
+    None -> db.query("SELECT #{COLUMNS} FROM r144_a07.task ORDER BY id", [])?
+    Some(text) ->
+      ids = text.split(",").to_list.try_map { |s| s.trim.to_int }?
+      db.query("SELECT #{COLUMNS} FROM r144_a07.task WHERE id = ANY($1) ORDER BY id", [ids.sql])?
+  tasks = rows.try_map { |r| from_row(r) }?
+  http.reply_json(200, tasks.to_json)
+
+def finished(db: Db, id_text: Str) -> http.Reply or Error:
+  id = id_text.to_int?
+  n = db.execute("UPDATE r144_a07.task SET done = true WHERE id = $1", [id.sql])?
+  if n == 0:
+    return http.reply(404, "no task #{id}")
+  http.reply(200, "task #{id} is done")
+
+def missing(req: http.Incoming) -> http.Reply or Error = http.reply(404, "no #{req.method} #{req.path} here")
+
+def answer(db: Db, req: http.Incoming) -> http.Reply:
+  result = match (req.method, req.path.split("/").reject(_.empty?).to_list):
+    ("POST", ["tasks"]) -> created(db, req)
+    ("GET", ["tasks"]) -> listed(db, req)
+    ("POST", ["tasks", id, "done"]) -> finished(db, id)
+    _ -> missing(req)
+  match result:
+    Ok(reply) -> reply
+    Error(e) -> http.reply(400, e.message)
+
+# --- its client -----------------------------------------------------------------
+
+def said(what: Str, r: http.Response) -> Str = "#{what} -> #{r.status} #{r.body}"
+
+def visit(base: Str) -> [Str] or Error:
+  var seen: [Str] = []
+  adds = [
+    json.obj([("title", "milk".to_json)]),
+    json.obj([("title", "bread".to_json), ("note", "rye".to_json)]),
+    json.obj([("title", "eggs".to_json), ("note", Json.Null)]),
+    json.obj([("note", "no title".to_json)]),
+  ]
+  for doc in adds:
+    seen.push(said("POST /tasks #{json.show(doc)}", http.post_json(base + "/tasks", doc)?))
+  seen.push(said("POST /tasks/2/done", http.post(base + "/tasks/2/done", "", "text/plain")?))
+  seen.push(said("POST /tasks/9/done", http.post(base + "/tasks/9/done", "", "text/plain")?))
+  seen.push(said("GET /tasks?ids=3,2,7", http.request("GET", base + "/tasks").with_query([("ids", "3,2,7")]).send?))
+  seen.push(said("GET /tasks?ids=1,x", http.request("GET", base + "/tasks").with_query([("ids", "1,x")]).send?))
+  seen.push(said("GET /tasks", http.get(base + "/tasks")?))
+  seen.push(said("DELETE /tasks", http.delete(base + "/tasks")?))
+  Ok(seen)
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch(SCHEMA)?
+  server = http.listen("127.0.0.1:0")?
+  client = spawn: visit("http://#{server.address}")
+  for req in server.requests.take(10):
+    asked = if req.query.empty?: req.path else: "#{req.path}?#{req.query}"
+    puts "server: #{req.method} #{asked}"
+    req.respond(answer(db, req))?
+  for line in await client?:
+    puts "client: #{line}"
+  server.close
+  db.batch("DROP SCHEMA r144_a07 CASCADE")?
+  db.close
+  ()

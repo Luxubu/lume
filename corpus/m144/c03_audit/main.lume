@@ -1,0 +1,110 @@
+# c03_audit — an audit log with times to the millisecond, in PostgreSQL:
+# events parsed from text with try_map (a 4-tuple taken apart in its
+# block), four written one at a time with `postgres.time_ms` and two with
+# `copy`, two of them in one second and written out of order; read back in
+# order with `time_ms`, beside the server's own `to_char`; a window of time
+# as two `time_ms` parameters; `time` dropping the fraction; the gaps
+# worked out with `(prev, cur) = (cur, ...)`; `Show` on a `T?` and on a pair
+# through `where` bounds; `and_then` on a `Str?`; an `interval` the package
+# does not read; and a stamp refused with `return Error(...) if`.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# a short stamp: Error("`2026-03-14 09:26:53.5` needs three digits after the point")
+# recorded 4 events one at a time, and 2 with copy
+# in time order:
+#   2 2026-03-14 09:26:53.041 bo login from 10.0.0.7 (09:26:53.041)
+#   1 2026-03-14 09:26:53.589 ada login - (09:26:53.589)
+#   3 2026-03-14 09:27:00.000 ada edit page 7 (09:27:00.000)
+#   4 2026-03-14 09:27:00.999 bo export - (09:27:00.999)
+#   5 2026-03-14 23:59:59.999 cy login - (23:59:59.999)
+#   6 2026-03-15 00:00:00.001 cy logout timeout (00:00:00.001)
+# gaps in ms: 548, 6411, 999, 52379000, 2
+# longest gap: 52379000 ms, before event 5
+# from 09:26:53.500 to before 09:27:00.999: [1, 3]
+# event 5 in seconds: 23:59:59, in ms: 1773532799999
+# every millisecond came back: true
+# by actor:
+#   ada/2 last at 2026-03-14 09:27:00.000
+#   bo/2 last at 2026-03-14 09:27:00.999
+#   cy/2 last at 2026-03-15 00:00:00.001
+# nobody's last: -
+# ada's last: 1773480420000
+# bo came from 10.0.0.7
+# a span: `SELECT max(at) - min(at) AS span FROM r144_c03.event`: column `span` is of type `interval`, which this package does not read yet: write `span::text` in the query
+# the span, worked out here: 14:33:06.960
+
+import postgres
+import audit
+import show
+
+PLAN: [(Str, Str, Str, Str?)] = [
+  ("ada", "login", "2026-03-14 09:26:53.589", None),
+  ("bo", "login", "2026-03-14 09:26:53.041", Some("from 10.0.0.7")),
+  ("ada", "edit", "2026-03-14 09:27:00.000", Some("page 7")),
+  ("bo", "export", "2026-03-14 09:27:00.999", None),
+  ("cy", "login", "2026-03-14 23:59:59.999", None),
+  ("cy", "logout", "2026-03-15 00:00:00.001", Some("timeout")),
+]
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.connect(url)?
+  audit.start(db)?
+  puts "a short stamp: #{audit.parse_ms("2026-03-14 09:26:53.5")}"
+  planned = PLAN.try_map do |actor, action, text, detail|
+    at = audit.parse_ms(text)?
+    Ok((actor, action, at, detail))
+  events = planned?
+  for actor, action, at, detail in events.take(4):
+    audit.record(db, actor, action, at, detail)?
+  copied = audit.record_all(db, events.skip(4).to_list)?
+  puts "recorded 4 events one at a time, and #{copied} with copy"
+
+  puts "in time order:"
+  timed = audit.in_order(db)?
+  for e, shown in timed:
+    puts "  #{e.line} (#{shown})"
+  var prev = 0
+  var cur = 0
+  var gaps: [Int] = []
+  for i, pair in timed.enumerate:
+    (prev, cur) = (cur, pair.0.at_ms)
+    if i > 0:
+      gaps.push(cur - prev)
+  puts "gaps in ms: #{gaps.join(", ")}"
+  match gaps.enumerate.max_by { |_, g| g }:
+    Some((i, g)) -> puts "longest gap: #{g} ms, before event #{timed.at(i + 1).0.id}"
+    None -> puts "no gaps"
+
+  from_ms = audit.parse_ms("2026-03-14 09:26:53.500")?
+  to_ms = audit.parse_ms("2026-03-14 09:27:00.999")?
+  ids = audit.between(db, from_ms, to_ms)?
+  puts "from 09:26:53.500 to before 09:27:00.999: #{ids}"
+  late = timed.at(4).0
+  row = db.query_one("SELECT at FROM r144_c03.event WHERE id = $1", [late.id.sql])?
+  puts "event #{late.id} in seconds: #{Time.format(row.time("at")?, "%H:%M:%S")}, in ms: #{row.time_ms("at")?}"
+  back = timed.map { |e, _| e }.to_list.sort_by { |e| e.id }.map { |e| e.at_ms }.to_list
+  puts "every millisecond came back: #{back == events.map { |_, _, at, _| at }.to_list}"
+
+  puts "by actor:"
+  for who, last in audit.by_actor(db)?:
+    puts "  #{who.show} last at #{audit.stamp(last)}"
+  nobody = audit.last_of(db, "nobody")?
+  puts "nobody's last: #{nobody.show}"
+  ada_last = audit.last_of(db, "ada")?
+  puts "ada's last: #{ada_last.show}"
+  for e, _ in timed:
+    source = e.detail.and_then { |d| if d.starts_with?("from "): Some(d.slice(5, d.len)) else: None }
+    match source:
+      Some(s) -> puts "#{e.actor} came from #{s}"
+      None -> ()
+
+  match db.query("SELECT max(at) - min(at) AS span FROM r144_c03.event", []):
+    Ok(_) -> puts "a span was read?"
+    Error(e) -> puts "a span: #{e.message}"
+  times = timed.map { |e, _| e.at_ms }.to_list
+  span = times.max.or(0) - times.min.or(0)
+  puts "the span, worked out here: #{Time.format(span / 1000, "%H:%M:%S")}.#{(1000 + span % 1000).to_s.slice(1, 3)}"
+  db.close

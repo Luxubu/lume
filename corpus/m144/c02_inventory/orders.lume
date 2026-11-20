@@ -1,0 +1,48 @@
+# orders.lume — orders placed in a batch: the batch is one transaction, and
+# each order a transaction inside it, kept or undone on its own.
+
+import postgres
+import postgres.Db
+
+pub struct Line:
+  # `None` for a line whose item was never named
+  sku: Str?
+  qty: Int
+
+pub struct Order:
+  customer: Str
+  lines: [Line]
+
+# One order: its lines kept, then the stock taken for each; an `Error` when
+# there is not enough, which undoes all of the order.
+def place(tx: Db, o: Order) -> Int or Error:
+  id = tx.query_one("INSERT INTO r144_c02.orders (customer) VALUES ($1) RETURNING id", [o.customer.sql])?.int("id")?
+  for l in o.lines:
+    tx.execute("INSERT INTO r144_c02.line VALUES ($1, $2, $3)", [id.sql, l.sku.sql, l.qty.sql])?
+  for l in o.lines:
+    sku = l.sku.or("")
+    have = tx.query_one("SELECT qty FROM r144_c02.item WHERE sku = $1", [sku.sql])?.int("qty")?
+    if have < l.qty:
+      return Error("only #{have} of #{sku} in stock, and #{l.qty} wanted")
+    tx.execute("UPDATE r144_c02.item SET qty = qty - $1 WHERE sku = $2", [l.qty.sql, sku.sql])?
+  o.lines.len
+
+# The orders in one transaction: an order that fails is undone alone, the
+# rest are kept, and a note of each goes in with `copy`. Gives how many
+# were kept.
+pub def batch(db: Db, all: [Order]) -> Int or Error:
+  db.transaction do |tx|
+    var kept = 0
+    var notes: [[postgres.Value]] = []
+    for i, o in all.enumerate:
+      result = tx.transaction { |inner| place(inner, o) }
+      match result:
+        Ok(n) ->
+          puts "order #{i + 1} for #{o.customer}: kept, #{n} lines"
+          kept += 1
+          notes.push([o.customer.sql, "kept".sql])
+        Error(e) ->
+          puts "order #{i + 1} for #{o.customer}: undone: #{e.message}"
+          notes.push([o.customer.sql, "undone".sql])
+    tx.copy("r144_c02.note (customer, result)", notes)?
+    kept

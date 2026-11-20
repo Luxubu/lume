@@ -1,0 +1,39 @@
+# members.lume — the members taken in, kept in PostgreSQL in the schema
+# r144_c06.
+
+import postgres
+import postgres.Db
+import rules.Member
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r144_c06 CASCADE;
+  CREATE SCHEMA r144_c06;
+  CREATE TABLE r144_c06.member (
+    email  text PRIMARY KEY,
+    name   text NOT NULL,
+    age    int NOT NULL,
+    joined date NOT NULL,
+    plan   text NOT NULL
+  );
+  """
+
+# Starts afresh with these members, copied in; the day each joined goes as
+# its text, which a `date` column reads.
+pub def save(db: Db, ms: [Member]) -> Int or Error:
+  db.batch(SCHEMA)?
+  db.copy("r144_c06.member (email, name, age, joined, plan)", ms.map { |m| [m.email.sql, m.name.sql, m.age.sql, m.joined.sql, m.plan.name.sql] })
+
+# Every member, a line each, the earliest to join first.
+pub def listed(db: Db) -> [Str] or Error:
+  rows = db.query("SELECT email, name, age, joined, plan FROM r144_c06.member ORDER BY joined", [])?
+  rows.try_map do |r|
+    name = r.str("name")?
+    email = r.str("email")?
+    age = r.int("age")?
+    joined = Time.format(r.time("joined")?, "%Y-%m-%d")
+    plan = r.str("plan")?
+    Ok("#{name} <#{email}>, #{age}, joined #{joined}, #{plan}")
+
+# The members who joined before a day.
+pub def before(db: Db, day: Int) -> [Str] or Error =
+  db.query("SELECT name FROM r144_c06.member WHERE joined < $1 ORDER BY name", [postgres.time(day)])?.try_map { |r| r.str("name") }

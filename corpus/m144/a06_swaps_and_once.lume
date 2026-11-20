@@ -1,0 +1,84 @@
+# a06_swaps_and_once — `(a, b) = (b, a)` assigning to `var`s, as everyday
+# code swaps: Euclid's gcd, putting two bounds in order inside an `if`,
+# Levenshtein swapping its two rows of lists, and a three-way rotation; then
+# blocks a function calls at most once, which may give away the generator
+# they close over: one called once, and one called on one path of an `if`.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# 6
+# 1
+# (2, 9)
+# (2, 9)
+# 3
+# 2
+# green blue red
+# evens to 10: 30
+# 12
+# 0
+
+def gcd(x: Int, y: Int) -> Int:
+  var a = x
+  var b = y
+  while b != 0:
+    (a, b) = (b, a % b)
+  a
+
+def ordered(x: Int, y: Int) -> (Int, Int):
+  var lo = x
+  var hi = y
+  if lo > hi:
+    (lo, hi) = (hi, lo)
+  (lo, hi)
+
+def distance(s: Str, t: Str) -> Int:
+  a = s.chars
+  b = t.chars
+  var prev: [Int] = []
+  for j in 0..b.len:
+    prev.push(j)
+  var curr: [Int] = []
+  for i in 1..a.len:
+    curr = [i]
+    for j in 1..b.len:
+      cost = if a.at(i - 1) == b.at(j - 1): 0 else: 1
+      curr.push((prev.at(j) + 1).min(curr.at(j - 1) + 1).min(prev.at(j - 1) + cost))
+    (prev, curr) = (curr, prev)
+  prev.at(b.len)
+
+def evens(limit: Int) -> Iterator[Int]:
+  for i in 1..limit:
+    if i % 2 == 0:
+      yield i
+
+def total(xs: Iterator[Int]) -> Int:
+  var t = 0
+  for x in xs:
+    t += x
+  t
+
+def logged(label: Str, work: () -> Int) -> Str:
+  n = work()
+  "#{label}: #{n}"
+
+def maybe_run(go: Bool, work: () -> Int) -> Int:
+  if go: work() else: 0
+
+def main:
+  puts gcd(48, 18)
+  puts gcd(17, 5)
+  puts ordered(9, 2)
+  puts ordered(2, 9)
+  puts distance("kitten", "sitting")
+  puts distance("flaw", "lawn")
+  var x = "red"
+  var y = "green"
+  var z = "blue"
+  (x, y, z) = (y, z, x)
+  puts "#{x} #{y} #{z}"
+
+  xs = evens(10)
+  puts logged("evens to 10") { total(xs) }
+  ys = evens(6)
+  puts maybe_run(true) { total(ys) }
+  zs = evens(4)
+  puts maybe_run(false) { total(zs) }

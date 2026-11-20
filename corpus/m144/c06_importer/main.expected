@@ -1,0 +1,12 @@
+all at once, the first refusal: line 3: `bo.example.com` is not an email address
+line 3: `bo.example.com` is not an email address
+line 4: age: `x` is not an integer
+line 5: joined: `2026/01/08` does not match `%Y-%m-%d`: expected `-` at position 4
+line 6: plan: `gold` is not basic or pro
+line 7: joined: `2026-13-01` does not match `%Y-%m-%d`: month 13 is not 1 to 12
+imported 2 of 7 rows:
+  Ada <ada@example.com>, 36, joined 2026-01-05, pro
+  Gus <gus@example.com>, 58, joined 2026-03-01, basic
+joined before February: ["Ada"]
+error: 5 of 7 lines were refused
+exit: 1

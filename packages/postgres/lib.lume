@@ -1,6 +1,6 @@
 # postgres — a PostgreSQL database: queries with their parameters, rows read
-# by column name, transactions, and loads of many rows. A preview: its shape
-# may change in a 1.x release.
+# by column name, transactions, and loads of many rows. Settled in 1.4:
+# docs/stability.md says what that promises.
 #
 #   db = postgres.connect("postgresql://user:secret@localhost/app")?
 #   db.execute("INSERT INTO people (name, age) VALUES ($1, $2)", ["Ada".sql, 36.sql])?
@@ -31,8 +31,11 @@ pub enum Value:
   Data(text: Str)
   # a `numeric`, exactly, as its digits: `"12.50"`
   Decimal(digits: Str)
-  # a `timestamp`, `timestamptz` or `date`: seconds since 1970, in UTC
-  Time(seconds: Int)
+  # a `timestamp`, `timestamptz` or `date`: microseconds since 1970, in UTC,
+  # PostgreSQL's own precision
+  Time(micros: Int)
+  # an array, `text[]` or `int[]`, as its items
+  List(items: [Value])
 
   def null? -> Bool:
     match self:
@@ -59,6 +62,10 @@ extend Bool with Sql:
 extend Value with Sql:
   def sql -> Value = self
 
+# `ids.sql` for an `[Int]`: an array, for `= ANY($1)` and an array column.
+extend [T: Sql] with Sql:
+  def sql -> Value = List(self.map { |x| x.sql }.to_list)
+
 # `nickname.sql` for a `Str?`: the value, or SQL's NULL for `None`.
 extend T? with Sql where T: Sql:
   def sql -> Value:
@@ -75,7 +82,10 @@ pub def data(doc: json.Json) -> Value = Data(json.show(doc))
 
 # A moment, as seconds since 1970 — `Time.now`, `Time.parse(...)` — for a
 # `timestamp`, `timestamptz` or `date` column.
-pub def time(seconds: Int) -> Value = Time(seconds)
+pub def time(seconds: Int) -> Value = Time(seconds * 1000000)
+
+# The same in milliseconds — `Time.now_ms` — to keep a fraction of a second.
+pub def time_ms(ms: Int) -> Value = Time(ms * 1000)
 
 # An exact number, as its digits — `"12.50"`, `"-3"` — for a `numeric` column.
 pub def decimal(digits: Str) -> Value = Decimal(digits)
@@ -125,12 +135,28 @@ pub struct Row:
       Data(text) -> json.parse(text).map { |j| Some(j) }.map_error { |e| Error("column `#{name}`: #{e.message}") }
       v -> Error(wrong(name, "JSON", v))
 
-  # seconds since 1970, in UTC, from a `timestamp`, `timestamptz` or `date`
+  # seconds since 1970, in UTC, from a `timestamp`, `timestamptz` or `date`:
+  # a fraction of a second is dropped
   def opt_time(name: Str) -> Int? or Error:
     match get(name)?:
       Null -> Ok(None)
-      Time(s) -> Ok(Some(s))
+      Time(us) -> Ok(Some(floor_div(us, 1000000)))
       v -> Error(wrong(name, "a time", v))
+
+  # the same in milliseconds, keeping what PostgreSQL keeps of a second to
+  # the thousandth
+  def opt_time_ms(name: Str) -> Int? or Error:
+    match get(name)?:
+      Null -> Ok(None)
+      Time(us) -> Ok(Some(floor_div(us, 1000)))
+      v -> Error(wrong(name, "a time", v))
+
+  # an array's items, from a column such as `text[]` or `int[]`
+  def opt_list(name: Str) -> [Value]? or Error:
+    match get(name)?:
+      Null -> Ok(None)
+      List(items) -> Ok(Some(items))
+      v -> Error(wrong(name, "an array", v))
 
   # The same, with SQL's NULL an `Error`: for a column that is never NULL.
   def int(name: Str) -> Int or Error = opt_int(name)?.or_error(null_in(name))
@@ -139,11 +165,29 @@ pub struct Row:
   def bool(name: Str) -> Bool or Error = opt_bool(name)?.or_error(null_in(name))
   def json(name: Str) -> json.Json or Error = opt_json(name)?.or_error(null_in(name))
   def time(name: Str) -> Int or Error = opt_time(name)?.or_error(null_in(name))
+  def time_ms(name: Str) -> Int or Error = opt_time_ms(name)?.or_error(null_in(name))
+  def list(name: Str) -> [Value] or Error = opt_list(name)?.or_error(null_in(name))
+
+  # an array of text, `text[]` or `uuid[]`, or of integers, as Lume's own
+  # list: an item that is NULL, or of another kind, is an `Error`
+  def strs(name: Str) -> [Str] or Error:
+    list(name)?.try_map do |v|
+      match v:
+        Text(s) -> Ok(s)
+        other -> Error("column `#{name}` has an item that is #{kind_of(other)}, not text")
+
+  def ints(name: Str) -> [Int] or Error:
+    list(name)?.try_map do |v|
+      match v:
+        Int(n) -> Ok(n)
+        other -> Error("column `#{name}` has an item that is #{kind_of(other)}, not an integer")
 
 def null_in(name: Str) -> Str = "column `#{name}` is NULL"
 
-def wrong(name: Str, wanted: Str, v: Value) -> Str:
-  have = match v:
+def wrong(name: Str, wanted: Str, v: Value) -> Str = "column `#{name}` is #{kind_of(v)}, not #{wanted}"
+
+def kind_of(v: Value) -> Str:
+  match v:
     Null -> "NULL"
     Bool(_) -> "a boolean"
     Int(_) -> "an integer"
@@ -152,7 +196,12 @@ def wrong(name: Str, wanted: Str, v: Value) -> Str:
     Data(_) -> "JSON"
     Decimal(_) -> "a numeric"
     Time(_) -> "a time"
-  "column `#{name}` is #{have}, not #{wanted}"
+    List(_) -> "an array"
+
+# `a / b` rounded down, for a time before 1970 too.
+def floor_div(a: Int, b: Int) -> Int:
+  q = a / b
+  if a % b != 0 and a < 0: q - 1 else: q
 
 # A database, from `postgres.connect` or `postgres.pool`: one connection or
 # several. Copies of it share them; a statement waits for one that is free.
@@ -404,8 +453,10 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
         if scale > 0 { s.push('.'); s.push_str(&frac); }
         Ok(s)
       }
-      // seconds since 1970 as `2026-11-13 09:30:00+00`, for COPY
-      fn civil(secs: i64) -> String {
+      // microseconds since 1970 as `2026-11-13 09:30:00.25+00`, for COPY
+      fn civil(micros: i64) -> String {
+        let secs = micros.div_euclid(1_000_000);
+        let frac = micros.rem_euclid(1_000_000);
         let days = secs.div_euclid(86400);
         let rest = secs.rem_euclid(86400);
         // Howard Hinnant's civil_from_days
@@ -418,7 +469,8 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
         let d = doy - (153 * mp + 2) / 5 + 1;
         let m = if mp < 10 { mp + 3 } else { mp - 9 };
         let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-        format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}+00", y, m, d, rest / 3600, rest % 3600 / 60, rest % 60)
+        let f = if frac == 0 { String::new() } else { format!(".{:06}", frac).trim_end_matches('0').to_string() };
+        format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}{}+00", y, m, d, rest / 3600, rest % 3600 / 60, rest % 60, f)
       }
       // a value sent as the type the server asks for
       #[derive(Debug)]
@@ -466,10 +518,15 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
               Type::NUMERIC => numeric_out(digits, out),
               _ => Err(fail("a numeric")),
             },
-            Value::Time { seconds } => match *ty {
-              Type::TIMESTAMP | Type::TIMESTAMPTZ => ((seconds - PG_EPOCH) * 1_000_000).to_sql(&Type::INT8, out),
-              Type::DATE => (((seconds - PG_EPOCH).div_euclid(86400)) as i32).to_sql(&Type::INT4, out),
+            Value::Time { micros } => match *ty {
+              Type::TIMESTAMP | Type::TIMESTAMPTZ => (micros - PG_EPOCH * 1_000_000).to_sql(&Type::INT8, out),
+              Type::DATE => ((micros.div_euclid(1_000_000) - PG_EPOCH).div_euclid(86400) as i32).to_sql(&Type::INT4, out),
               _ => Err(fail("a time")),
+            },
+            Value::List { items } => match ty.kind() {
+              // each item as the array's own item type asks
+              postgres::types::Kind::Array(_) => items.iter().map(P).collect::<Vec<P>>().to_sql(ty, out),
+              _ => Err(fail("a list")),
             },
           }
         }
@@ -495,12 +552,19 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
               Value::Text { s: format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]) }
             }
             Type::NUMERIC => Value::Decimal { digits: numeric_in(raw)? },
-            Type::TIMESTAMP | Type::TIMESTAMPTZ => Value::Time { seconds: i64::from_sql(&Type::INT8, raw)?.div_euclid(1_000_000) + PG_EPOCH },
-            Type::DATE => Value::Time { seconds: i32::from_sql(&Type::INT4, raw)? as i64 * 86400 + PG_EPOCH },
+            Type::TIMESTAMP | Type::TIMESTAMPTZ => Value::Time { micros: i64::from_sql(&Type::INT8, raw)? + PG_EPOCH * 1_000_000 },
+            Type::DATE => Value::Time { micros: (i32::from_sql(&Type::INT4, raw)? as i64 * 86400 + PG_EPOCH) * 1_000_000 },
+            _ if matches!(ty.kind(), postgres::types::Kind::Array(_)) => {
+              let items: Vec<Option<R>> = Vec::from_sql(ty, raw)?;
+              Value::List { items: items.into_iter().map(|x| x.map(|r| r.0).unwrap_or(Value::Null)).collect() }
+            }
             _ => Value::Text { s: String::from_sql(&Type::TEXT, raw)? },
           }))
         }
         fn accepts(ty: &Type) -> bool {
+          if let postgres::types::Kind::Array(item) = ty.kind() {
+            return <R as FromSql>::accepts(item);
+          }
           matches!(*ty, Type::BOOL | Type::INT2 | Type::INT4 | Type::INT8 | Type::FLOAT4 | Type::FLOAT8 | Type::JSON | Type::JSONB | Type::UUID | Type::NUMERIC
             | Type::TIMESTAMP | Type::TIMESTAMPTZ | Type::DATE | Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME | Type::UNKNOWN)
         }
@@ -518,7 +582,32 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
           Value::Text { s } => esc(s, out),
           Value::Data { text } => esc(text, out),
           Value::Decimal { digits } => out.push_str(digits),
-          Value::Time { seconds } => out.push_str(&civil(*seconds)),
+          Value::Time { micros } => out.push_str(&civil(*micros)),
+          // an array as its literal, `{"a","b c",NULL}`, then COPY's escapes
+          Value::List { items } => {
+            let mut lit = String::from("{");
+            for (i, x) in items.iter().enumerate() {
+              if i > 0 { lit.push(','); }
+              match x {
+                Value::Null => lit.push_str("NULL"),
+                Value::List { .. } => { let mut inner = String::new(); copy_field(x, &mut inner); lit.push_str(&inner); }
+                other => {
+                  // an item's own text: the array literal is escaped once,
+                  // as a whole, below
+                  let f = match other {
+                    Value::Text { s } => s.clone(),
+                    Value::Data { text } => text.clone(),
+                    _ => { let mut f = String::new(); copy_field(other, &mut f); f }
+                  };
+                  lit.push('"');
+                  for c in f.chars() { if c == '"' || c == '\\' { lit.push('\\'); } lit.push(c); }
+                  lit.push('"');
+                }
+              }
+            }
+            lit.push('}');
+            esc(&lit, out);
+          }
         }
       }
       fn statement(c: &mut postgres::Client, kind: &str, sql: &str, params: &[Value], rows: &[Vec<Value>]) -> Answer {
@@ -685,10 +774,15 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
             (format!("RELEASE SAVEPOINT lume_{}", depth - 1), format!("ROLLBACK TO SAVEPOINT lume_{}", depth - 1))
           };
           let keep = sql == "COMMIT";
+          let inner = depth > 1;
           let done = hand(id, move |c| {
             if keep && c.simple_query("SELECT 1").is_err() {
               let _ = c.batch_execute(&undo);
-              return Err(String::from("a statement in it failed, so all of it was undone"));
+              return Err(String::from(if inner {
+                "a statement in the transaction inside failed, so that part was undone"
+              } else {
+                "a statement in the transaction failed, so all of it was undone"
+              }));
             }
             c.batch_execute(if keep { &commit } else { &undo }).map(|_| (0, Vec::new(), Vec::new())).map_err(|e| pg_error(&e))
           });
@@ -708,7 +802,8 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
       answer.map_err(err)
     }
   match kind:
-    "connect" -> raw
+    # these name what they are about themselves, and have no statement
+    "connect" | "end" -> raw
     _ -> raw.map_error { |e| Error("`#{short(sql)}`: #{e.message}") }
 
 test "a value is made from a Lume value":
@@ -722,11 +817,13 @@ test "a value is made from a Lume value":
   age: Int? = Some(36)
   assert age.sql == Value.Int(36)
   assert Some(Some("x")).sql == Value.Text("x")
-  assert time(86400) == Value.Time(86400)
+  assert time(86400) == Value.Time(86400000000)
+  assert time_ms(1500) == Value.Time(1500000)
+  assert [1, 2].sql == Value.List([Value.Int(1), Value.Int(2)])
   assert decimal("12.50") == Value.Decimal("12.50")
 
 test "a row is read by column name, NULL apart":
-  r = Row(columns: ["id", "name", "note", "score", "price", "at"], values: [Value.Int(1), Value.Text("Ada"), Value.Null, Value.Float(2.5), Value.Decimal("12.50"), Value.Time(86400)])
+  r = Row(columns: ["id", "name", "note", "score", "price", "at"], values: [Value.Int(1), Value.Text("Ada"), Value.Null, Value.Float(2.5), Value.Decimal("12.50"), Value.Time(86400250000)])
   assert r.int("id")! == 1
   assert r.str("name")! == "Ada"
   assert r.opt_str("note")! == None
@@ -739,6 +836,13 @@ test "a row is read by column name, NULL apart":
   assert r.float("price")! == 12.5
   assert r.int("price").error?
   assert r.time("at")! == 86400
+  assert r.time_ms("at")! == 86400250
+  tags = Row(columns: ["tags", "odd"], values: [Value.List([Value.Text("a"), Value.Text("b")]), Value.List([Value.Int(1), Value.Null])])
+  assert tags.strs("tags")! == ["a", "b"]
+  assert tags.ints("odd").error.map { |e| e.message } == Some("column `odd` has an item that is NULL, not an integer")
+  early = Row(columns: ["t"], values: [Value.Time(-1500000)])
+  assert early.time("t")! == -2
+  assert early.time_ms("t")! == -1500
 
 test "a password is not shown":
   assert hide_password("postgresql://app:s3cret@db:5432/app") == "postgresql://app:***@db:5432/app"

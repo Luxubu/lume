@@ -1,0 +1,143 @@
+# api.lume — the service's routes, each request answered from the store.
+#
+#   GET  /                      the steward's page, web/index.html
+#   GET  /health                "ok"
+#   GET  /stats                 how many records, masters and open reviews
+#   GET  /masters?q=&limit=     masters whose name holds q, the largest first
+#   GET  /masters/<id>          one master, and the records joined into it
+#   GET  /people/<id>           one record, as it was kept
+#   POST /match                 a record as JSON: the records it may be
+#   POST /records               a record as JSON, kept: merged, or a master of its own
+#   GET  /reviews?limit=        the pairs a steward is to decide, the likeliest first
+#   POST /reviews/<id>          {"decision": "merge"} or {"decision": "separate"}
+
+import http
+import json
+import json.Json
+import postgres.Db
+import person
+import person.Person
+import rules
+import rules.Pass
+import store
+import store.Master
+
+def problem(status: Int, why: Str) -> http.Reply =
+  http.reply_json(status, json.obj([("error", why.to_json)]))
+
+# "conor ryan" as a name is shown: "Conor Ryan".
+def title(s: Str?) -> Str = s.or("").split(" ").map { |w| w.capitalize }.join(" ")
+
+pub def person_json(p: Person) -> Json =
+  json.obj([
+    ("id", p.id.to_json), ("has_ssn", (p.ssn_hash != None).to_json),
+    ("first_name", p.first_name.to_json), ("last_name", p.last_name.to_json), ("dob", p.dob.to_json),
+    ("address", p.address.to_json), ("city_state", p.city_state.to_json), ("zip", p.zip.to_json),
+  ])
+
+def master_json(m: Master) -> Json:
+  r = m.record
+  json.obj([
+    ("id", m.id.to_json), ("name", "#{title(r.first_name)} #{title(r.last_name)}".trim.to_json), ("dob", r.dob.to_json),
+    ("address", r.address.to_json), ("city_state", r.city_state.to_json), ("zip", r.zip.to_json), ("records", m.records.to_json),
+  ])
+
+def review_json(r: store.Review) -> Json =
+  json.obj([
+    ("id", r.id.to_json), ("rule", r.rule.to_json), ("score", ((r.score * 1000.0).round / 1000.0).to_json),
+    ("a", person_json(r.a)), ("b", person_json(r.b)),
+  ])
+
+def pass_json(id: Str, master: Int, p: Pass) -> Json =
+  json.obj([
+    ("id", id.to_json), ("master", master.to_json), ("rule", p.rule.to_json), ("score", ((p.score * 1000.0).round / 1000.0).to_json),
+    ("matched", p.matched.to_json), ("auto_merge", p.auto_merge.to_json),
+  ])
+
+# A record as a client sends it: Verity's column names, each optional but
+# the id where one is needed.
+def incoming(doc: Json, id: Str) -> Person or Error =
+  Ok(person.with_ssn(
+    id, doc.opt_str("ssn")?.or(""),
+    doc.opt_str("first_name")?.or(""), doc.opt_str("last_name")?.or(""), doc.opt_str("dob")?.or(""),
+    doc.opt_str("addr_line1")?.or(""), doc.opt_str("city")?.or(""), doc.opt_str("state")?.or(""),
+    doc.opt_str("zip")?.or(""),
+  ))
+
+def match_record(db: Db, doc: Json) -> Json or Error:
+  p = incoming(doc, "incoming")?
+  keys = p.block_keys
+  found = store.candidates(db, keys)?
+  var scored: [(Str, Int, Pass)] = []
+  for c, m in found:
+    match rules.best(p, c):
+      Some(v) -> scored.push((c.id, m, v))
+      None -> ()
+  best = scored.sort_by { |id, _, v| (if v.matched: 0 else: 1, -v.score, id) }.take(5)
+  Ok(json.obj([
+    ("block_keys", keys.len.to_json),
+    ("candidates", found.len.to_json),
+    ("best", best.map { |id, m, v| pass_json(id, m, v) }.to_list.to_json),
+  ]))
+
+def limit(req: http.Incoming, default: Int) -> Int =
+  http.value(req.params.or([]), "limit").and_then { |s| s.to_int.ok }.or(default).clamp(1, 100)
+
+def ok_json(r: Json or Error) -> http.Reply:
+  match r:
+    Ok(j) -> http.reply_json(200, j)
+    Error(e) -> problem(500, e.message)
+
+pub def answer(db: Db, page: Str, req: http.Incoming) -> http.Reply:
+  match (req.method, req.path.split("/").reject(_.empty?).to_list):
+    ("GET", []) -> http.reply(200, page).header("Content-Type", "text/html; charset=utf-8")
+    ("GET", ["health"]) -> http.reply(200, "ok")
+    ("GET", ["stats"]) ->
+      ok_json(store.stats(db).map { |n, m, r| json.obj([("records", n.to_json), ("masters", m.to_json), ("reviews", r.to_json)]) })
+    ("GET", ["masters"]) ->
+      q = http.value(req.params.or([]), "q").or("")
+      ok_json(store.masters(db, q, limit(req, 20)).map { |ms| ms.map { |m| master_json(m) }.to_list.to_json })
+    ("GET", ["masters", id]) ->
+      match id.to_int:
+        Error(_) -> problem(404, "no master #{id}")
+        Ok(n) ->
+          match store.master(db, n):
+            Ok(Some((m, members))) ->
+              recs = members.map { |p, how| json.obj([("record", person_json(p)), ("joined_by", how.to_json)]) }.to_list
+              http.reply_json(200, json.obj([("master", master_json(m)), ("records", recs.to_json)]))
+            Ok(None) -> problem(404, "no master #{id}")
+            Error(e) -> problem(500, e.message)
+    ("GET", ["people", id]) ->
+      match store.find(db, id):
+        Ok(Some(p)) -> http.reply_json(200, person_json(p))
+        Ok(None)    -> problem(404, "no record #{id}")
+        Error(e)    -> problem(500, e.message)
+    ("POST", ["match"]) ->
+      match req.json:
+        Error(e) -> problem(400, e.message)
+        Ok(doc) -> ok_json(match_record(db, doc))
+    ("POST", ["records"]) ->
+      match req.json.and_then { |doc| doc.need_str("source_object_id").and_then { |id| incoming(doc, id) } }:
+        Error(e) -> problem(400, e.message)
+        Ok(p) ->
+          match store.add(db, p):
+            Ok(a) -> http.reply_json(201, json.obj([("id", p.id.to_json), ("master", a.master.to_json), ("how", a.how.to_json)]))
+            Error(e) if e.message.contains?("already") -> problem(409, e.message)
+            Error(e) -> problem(500, e.message)
+    ("GET", ["reviews"]) ->
+      ok_json(store.reviews(db, limit(req, 20)).map { |rs| rs.map(review_json).to_list.to_json })
+    ("POST", ["reviews", id]) ->
+      decision = req.json.and_then { |doc| doc.need_str("decision") }
+      match (id.to_int, decision):
+        (Error(_), _) -> problem(404, "no review #{id}")
+        (_, Error(e)) -> problem(400, e.message)
+        (Ok(n), Ok(d)) ->
+          if d != "merge" and d != "separate":
+            return problem(400, "a decision is `merge` or `separate`, not `#{d}`")
+          match store.decide(db, n, d == "merge"):
+            Ok(what) -> http.reply_json(200, json.obj([("result", what.to_json)]))
+            Error(e) if e.message.starts_with?("no review") -> problem(404, e.message)
+            Error(e) if e.message.contains?("decided already") -> problem(409, e.message)
+            Error(e) -> problem(500, e.message)
+    (_, ["masters"] | ["records"] | ["reviews"] | ["match"]) -> problem(405, "#{req.method} is not one of this path's methods")
+    _ -> problem(404, "not found")

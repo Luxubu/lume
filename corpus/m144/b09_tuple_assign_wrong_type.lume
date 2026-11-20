@@ -1,0 +1,15 @@
+# b09: `(a, b) = (b, a)` where both are `var`s but of different types, so
+# each part is the wrong type for the name it is assigned to.
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: `count` is an `Int`, but this part is a `Str`
+#   --> corpus/m144/b09_tuple_assign_wrong_type.lume:14:3
+#    |
+# 14 |   (count, label) = (label, count)
+#    |   ^
+
+def main:
+  var count = 0
+  var label = "none"
+  (count, label) = (label, count)
+  puts "#{count} #{label}"

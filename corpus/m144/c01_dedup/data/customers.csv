@@ -1,0 +1,11 @@
+id,name,email,phone,city
+C001,Ada Lovelace,ada@example.com,+44 20 7946 0001,London
+C002,ADA  LOVELACE, Ada@Example.COM ,,London
+C003,Charles Babbage,charles@example.com,020 7946 0002,
+C004,"Babbage, Charles",,020-7946-0002,London
+
+C005,Grace Hopper,grace@navy.example,,Arlington
+C006,alan turing,,12,Wilmslow
+C007,"Hopper, Grace",,555-0100-99,"New York, NY"
+C008,Grace M. Hopper,GRACE@NAVY.EXAMPLE,555 0100 99,
+C009,Edsger Dijkstra,ewd@example.nl,,Nuenen

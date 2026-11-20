@@ -1,0 +1,6 @@
+[package]
+name = "b14_pg_arrays"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

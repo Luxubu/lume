@@ -1,0 +1,20 @@
+# Gaps the steward's service in examples/mdm/ found: a `?` in the message
+# of `or_error`, and `find` on the lines of a text, each reached rustc; and
+# `Error("...")` was refused where a `T or Error` is wanted, but as a
+# function's value, and a plain value passed for a `Str or Error` reached
+# rustc.
+
+def code_of(names: {Str: Str}, key: Str, fallback: Str or Error) -> Str or Error:
+  names[key].or_error("no `#{key}`; and the fallback: #{fallback?}")
+
+def main:
+  names = {"ada": "A1"}
+  puts code_of(names, "ada", Ok("x"))                    #=> Ok("A1")
+  puts code_of(names, "bo", Ok("none"))                  #=> Error("no `bo`; and the fallback: none")
+  puts code_of(names, "bo", Error("broken"))             #=> Error("broken")
+  puts code_of(names, "bo", "plain")                     #=> Error("no `bo`; and the fallback: plain")
+  later: Str or Error = Error("later")
+  puts later                                             #=> Error("later")
+  page = "<html>\n<title>mdm</title>\n</html>"
+  puts page.lines.find { |l| l.contains?("<title>") }    #=> Some("<title>mdm</title>")
+  puts page.lines.find { |l| l.contains?("nothing") }    #=> None

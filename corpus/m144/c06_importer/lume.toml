@@ -1,0 +1,7 @@
+[package]
+name = "c06_importer"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }
+csv = { path = "../../../packages/csv" }

@@ -6,7 +6,8 @@ version = "0.1.0"
 postgres = { path = "../../packages/postgres" }
 json = { path = "../../packages/json" }
 http = { path = "../../packages/http" }
-csv = { path = "../csvq/csv" }
+csv = { path = "../../packages/csv" }
 
 [rust]
 rphonetic = "=3.0.6"
+sha2 = "0.10"

@@ -1,0 +1,20 @@
+# web.lume — the routes: the catalog as a CSV file, and a CSV file taken in.
+#
+#   GET  /export.csv   every product, as text/csv
+#   POST /import       a CSV body with code, name, price: all of it, or none
+
+import http
+import postgres.Db
+import catalog
+
+pub def answer(db: Db, req: http.Incoming) -> http.Reply:
+  match (req.method, req.path):
+    ("GET", "/export.csv") ->
+      match catalog.export(db):
+        Ok(text) -> http.reply(200, text).header("Content-Type", "text/csv; charset=utf-8")
+        Error(e) -> http.reply(500, e.message)
+    ("POST", "/import") ->
+      match catalog.import_csv(db, req.body):
+        Ok(n) -> http.reply(201, "imported #{n} products")
+        Error(e) -> http.reply(400, e.message)
+    _ -> http.reply(404, "no #{req.path} here")

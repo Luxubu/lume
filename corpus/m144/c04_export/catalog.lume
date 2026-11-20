@@ -1,0 +1,53 @@
+# catalog.lume — products kept in PostgreSQL, in the schema r144_c04, and
+# written out as CSV, or read in from it.
+
+import csv
+import postgres
+import postgres.Db
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r144_c04 CASCADE;
+  CREATE SCHEMA r144_c04;
+  CREATE TABLE r144_c04.product (
+    code  text PRIMARY KEY,
+    name  text NOT NULL,
+    price numeric(8, 2) NOT NULL,
+    tags  text[] NOT NULL DEFAULT '{}',
+    note  text
+  );
+  """
+
+HEADERS = ["code", "name", "price", "tags", "note"]
+
+# Starts afresh with four products, each with something CSV must quote.
+pub def fill(db: Db) -> Int or Error:
+  db.batch(SCHEMA)?
+  none: [Str] = []
+  db.copy("r144_c04.product (code, name, price, tags, note)", [
+    ["P1".sql, "Widget".sql, postgres.decimal("2.50"), ["blue"].sql, postgres.maybe(None)],
+    ["P2".sql, "Gadget, large".sql, postgres.decimal("10"), ["red", "big"].sql, "say \"hi\"".sql],
+    ["P3".sql, " Spacer".sql, postgres.decimal("0.05"), none.sql, "two\nlines".sql],
+    ["P4".sql, "Bolt".sql, postgres.decimal("1234.5"), ["steel"].sql, "".sql],
+  ])
+
+# Every product as CSV: its tags joined with `;`, and no note as nothing.
+pub def export(db: Db) -> Str or Error:
+  rows = db.query("SELECT code, name, price, tags, note FROM r144_c04.product ORDER BY code", [])?
+  table = rows.try_map do |r|
+    Ok([r.str("code")?, r.str("name")?, r.str("price")?, r.strs("tags")?.join(";"), r.opt_str("note")?.or("")])
+  csv.write(HEADERS, table?)
+
+# Products from CSV with the columns code, name and price: every row is
+# checked before any goes in, and the first that is wrong is the `Error`,
+# named by its row as `csv` names rows, the header being row 1.
+pub def import_csv(db: Db, text: Str) -> Int or Error:
+  sheet = csv.parse(text)?
+  checked = sheet.rows.enumerate.to_list.try_map do |i, r|
+    code = sheet.value(r, "code")?
+    name = sheet.value(r, "name")?
+    price = sheet.value(r, "price")?
+    if name.trim.empty?:
+      return Error("row #{i + 2}: `#{code}` has no name")
+    price.to_float.map_error { |e| Error("row #{i + 2}: #{e.message}") }?
+    Ok([code.sql, name.sql, postgres.decimal(price)])
+  db.copy("r144_c04.product (code, name, price)", checked?)

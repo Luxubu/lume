@@ -1,0 +1,9 @@
+[package]
+name = "c01_dedup"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }
+json = { path = "../../../packages/json" }
+http = { path = "../../../packages/http" }
+csv = { path = "../../../packages/csv" }

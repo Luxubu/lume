@@ -1,0 +1,6 @@
+[package]
+name = "a01_csv_report"
+version = "0.1.0"
+
+[dependencies]
+csv = { path = "../../../packages/csv" }

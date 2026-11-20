@@ -1,0 +1,10 @@
+test plain fields, kept as written ... ok
+test quotes keep commas, quotes and line breaks ... ok
+test an empty field, quoted or not ... ok
+test CRLF, a last line with no ending, blank lines and a byte-order mark ... ok
+test what is not CSV says where ... ok
+test a sheet, and a short row ... ok
+test written back, quoted only where needed ... ok
+
+7 tests: 7 passed, 0 failed
+exit: 0

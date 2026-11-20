@@ -1,0 +1,39 @@
+# b05: `try_map` on a chain (`take`) that succeeds, then on the whole list,
+# failing at its third item: the fourth is never tried, and `!` on the
+# failure stops the program with its message.
+# Meant to STOP.
+# EXPECTED OUTPUT:
+# [10, 20]
+# tried 5
+# EXPECTED STDERR:
+# warning: `!` stops the program if the value is missing or an error
+#   --> corpus/m144/b05_try_map_stop.lume:33:14
+#    |
+# 33 |   puts firsts!
+#    |              ^
+#   help: fine in tests and quick scripts; elsewhere use `match`, `?` or `.or(default)`
+# warning: `!` stops the program if the value is missing or an error
+#   --> corpus/m144/b05_try_map_stop.lume:38:11
+#    |
+# 38 |   puts all!
+#    |           ^
+#   help: fine in tests and quick scripts; elsewhere use `match`, `?` or `.or(default)`
+# error: `thirty` is not an integer
+#   --> corpus/m144/b05_try_map_stop.lume:38
+#    |
+# 38 |   puts all!
+# EXPECTED EXIT: 101
+
+def main:
+  rows = ["10", "20", "thirty", "40"]
+  var tried = 0
+  firsts = rows.take(2).try_map do |s|
+    tried += 1
+    s.to_int
+  puts firsts!
+  all = rows.try_map do |s|
+    tried += 1
+    s.to_int
+  puts "tried #{tried}"
+  puts all!
+  puts "not reached"

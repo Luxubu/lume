@@ -1,0 +1,31 @@
+# b03: an optional whose inside does not meet the `where` bound, handed to
+# a generic function bounded by the interface, rather than called on
+# directly as in generics.md.
+# Meant to FAIL.
+# EXPECTED OUTPUT:
+# error: `shown` needs `T: Show`, and `Float?` is not Show
+#   --> corpus/m144/b03_where_through_generic.lume:31:8
+#    |
+# 31 |   puts shown(price)
+#    |        ^
+#   help: `show` is there for `T?` where `T` is `Show`, and `Float` is not
+
+interface Show:
+  def show -> Str
+
+extend Int with Show:
+  def show -> Str = "#{self}"
+
+extend T? with Show where T: Show:
+  def show -> Str:
+    match self:
+      Some(v) -> v.show
+      None -> "none"
+
+def shown[T: Show](x: T) -> Str = "<#{x.show}>"
+
+def main:
+  count: Int? = Some(2)
+  puts shown(count)
+  price: Float? = Some(9.5)
+  puts shown(price)

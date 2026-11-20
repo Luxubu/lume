@@ -1,0 +1,6 @@
+region,customer,amount,note
+North,Ada,120,first order
+South,"Smith, Jane",75,
+North,Bo,30,"said ""thanks"""
+East,Cy,200, padded
+South,Di,25,

@@ -1,0 +1,6 @@
+[package]
+name = "b15_pg_time_and_tx"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

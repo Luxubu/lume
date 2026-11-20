@@ -1,0 +1,15 @@
+unknown: not given
+36 years
+none: no list
+first Some(4)
+Error("not yet")
+now
+Ok(6)
+Ok(7)
+Error("b failed")
+Error("no name")
+Ok("Ada")
+Ok("anon")
+[Ok(1), Error("two")]
+Slot(value: Error("empty"))
+exit: 0

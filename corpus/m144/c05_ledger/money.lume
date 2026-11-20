@@ -1,0 +1,41 @@
+# money.lume — an amount to the cent, read from text and shown with two
+# places.
+
+pub struct Money:
+  cents: Int
+
+  def show -> Str:
+    sign = if cents < 0: "-" else: ""
+    a = cents.abs
+    "#{sign}#{a / 100}.#{(100 + a % 100).to_s.slice(1, 2)}"
+
+  def plus(o: Money) -> Money = Money(cents + o.cents)
+
+# "12.50", "-3.05", "7": an amount; anything else says why it is not one.
+pub def parse(text: Str) -> Money or Error:
+  t = text.trim
+  neg = t.starts_with?("-")
+  digits = if neg: t.slice(1, t.len) else: t
+  parts = digits.split(".").to_list
+  return Error("`#{text}` has more than one point") if parts.len > 2
+  frac = parts[1].or("00")
+  return Error("`#{text}` needs two places after the point") if frac.len != 2
+  whole = parts.at(0).to_int.map_error { |_| Error("`#{text}` is not an amount") }?
+  f = frac.to_int.map_error { |_| Error("`#{text}` is not an amount") }?
+  c = whole * 100 + f
+  Money(if neg: 0 - c else: c)
+
+test "an amount is read to the cent":
+  assert parse("12.50")! == Money(1250)
+  assert parse(" -3.05 ")! == Money(-305)
+  assert parse("7")! == Money(700)
+
+test "what is not an amount says why":
+  assert parse("1.5").error.map { |e| e.message } == Some("`1.5` needs two places after the point")
+  assert parse("1.2.3").error.map { |e| e.message } == Some("`1.2.3` has more than one point")
+  assert parse("ten").error.map { |e| e.message } == Some("`ten` is not an amount")
+
+test "shown with two places, and a sign":
+  assert Money(-5).show == "-0.05"
+  assert Money(123456).show == "1234.56"
+  assert Money(250).plus(Money(-300)).show == "-0.50"

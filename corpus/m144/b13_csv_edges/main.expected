@@ -1,0 +1,37 @@
+warning: `!` stops the program if the value is missing or an error
+  --> corpus/m144/b13_csv_edges/main.lume:109:40
+    |
+109 |   broken = csv.parse("a,b\n\"open,1\n")!
+    |                                        ^
+  help: fine in tests and quick scripts; elsewhere use `match`, `?` or `.or(default)`
+<Smith, Jane><say "hi"><plain>
+<a><two|lines> / <b><c>
+<x><y> / <1><2>
+<><><> / <> / <><>
+< a >< b >
+error: line 2: a quote inside a field that is not quoted; quote the whole field, and write a quote as ""
+error: line 2: a quote is never closed
+error: line 3: `z` after a quoted field's closing quote
+
+Ok("36,7")
+Error("no column `age`; the columns are name, zip")
+Error("line 4 has 1 fields, and the header has 2")
+Error("line 2 has 2 fields, and the header has 1")
+Error("there is no header: the text is empty")
+Ok("5")
+[[("k", "1"), ("v", "a, b")]]
+Ok("a, b")
+Error("the row has 1 fields, and no `v`")
+plain,"Smith, Jane","say ""hi"""," pad","two|lines",
+true
+true
+h|""|x|
+[[""], ["x"]]
+["name", "note"]
+true
+/tmp/lume-review-b/b13_bad.csv: line 2 has 1 fields, and the header has 2
+error: line 2: a quote is never closed
+  --> corpus/m144/b13_csv_edges/main.lume:109
+    |
+109 |   broken = csv.parse("a,b\n\"open,1\n")!
+exit: 101

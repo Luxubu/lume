@@ -1,0 +1,30 @@
+loaded 4 products
+GET /export.csv -> 200 text/csv; charset=utf-8
+  | code,name,price,tags,note
+  | P1,Widget,2.50,blue,
+  | P2,"Gadget, large",10.00,red;big,"say ""hi"""
+  | P3," Spacer",0.05,,"two
+  | lines"
+  | P4,Bolt,1234.50,steel,
+read back: ["code", "name", "price", "tags", "note"], 4 rows
+  code=P1, name=Widget, price=2.50, tags=blue, note=
+  code=P2, name=Gadget, large, price=10.00, tags=red;big, note=say "hi"
+  code=P3, name= Spacer, price=0.05, tags=, note=two\nlines
+  code=P4, name=Bolt, price=1234.50, tags=steel, note=
+written again, the same text: true
+saved and read from a file, the same rows: true
+POST /import, a price that is no number
+  -> 400 row 3: `cheap` is not a number
+POST /import, a good file
+  -> 201 imported 2 products
+POST /import, a quote never closed
+  -> 400 line 2: a quote is never closed
+POST /import, a short row
+  -> 400 line 2 has 2 fields, and the header has 3
+POST /import, a name that is only a space
+  -> 400 row 2: `P9` has no name
+after: 6 products, P1, P2, P3, P4, P5, P6
+P6 is Washer, flat at 0.20
+GET /nothing
+  -> 404 no /nothing here
+exit: 0

@@ -1,0 +1,53 @@
+# rules.lume — what a member's row must be: an email with an `@`, an age
+# from 0 to 150, the day they joined, and a plan.
+
+import csv
+import csv.Sheet
+
+pub enum Plan:
+  Basic
+  Pro
+
+  def name -> Str:
+    match self:
+      Basic -> "basic"
+      Pro -> "pro"
+
+pub struct Member:
+  email: Str
+  name: Str
+  age: Int
+  joined: Str
+  plan: Plan
+
+def field(sheet: Sheet, r: [Str], column: Str) -> Str or Error = sheet.value(r, column).map { |v| v.trim }
+
+def email_of(text: Str) -> Str or Error:
+  return Error("`#{text}` is not an email address") if not text.contains?("@")
+  text.downcase
+
+def age_of(text: Str) -> Int or Error:
+  n = text.to_int.map_error { |e| Error("age: #{e.message}") }?
+  return Error("age: #{n} is not 0 to 150") if n < 0 or n > 150
+  n
+
+def joined_of(text: Str) -> Str or Error:
+  Time.parse(text, "%Y-%m-%d").map_error { |e| Error("joined: #{e.message}") }?
+  text
+
+def plan_of(text: Str) -> Plan or Error:
+  match text.downcase:
+    "basic" -> Basic
+    "pro" -> Pro
+    _ -> Error("plan: `#{text}` is not basic or pro")
+
+def member(sheet: Sheet, r: [Str]) -> Member or Error:
+  email = field(sheet, r, "email").and_then { |t| email_of(t) }?
+  age = field(sheet, r, "age").and_then { |t| age_of(t) }?
+  joined = field(sheet, r, "joined").and_then { |t| joined_of(t) }?
+  plan = field(sheet, r, "plan").and_then { |t| plan_of(t) }?
+  Member(email: email, name: field(sheet, r, "name")?, age: age, joined: joined, plan: plan)
+
+# One row as a member, or why it is not one, with the line it is on.
+pub def check(sheet: Sheet, line: Int, r: [Str]) -> Member or Error =
+  member(sheet, r).map_error { |e| Error("line #{line}: #{e.message}") }

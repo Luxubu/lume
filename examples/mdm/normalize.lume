@@ -2,6 +2,8 @@
 # Verity's `match-rules` crate has it (crates/match-rules/src/normalize.rs).
 # `None` is a value too poor to match on.
 
+import rust.sha2
+
 pub def first_name(s: Str) -> Str?:
   t = s.trim.downcase
   if t.empty?: None else: Some(t)
@@ -10,6 +12,24 @@ pub def first_name(s: Str) -> Str?:
 pub def last_name(s: Str) -> Str?:
   t = s.trim.downcase.replace("-", " ").trim
   if t.empty?: None else: Some(t)
+
+# An SSN as Verity keeps it: never the number itself, but SHA-256 of a salt
+# and its nine digits, as hex. Not an SSN at all — the wrong number of
+# digits, or a block the Social Security Administration never issues
+# (000, 666, 9xx) — is `None`.
+pub def ssn_hash(s: Str, salt: Str) -> Str?:
+  digits = s.chars.filter { |c| c.digit? }.map { |c| c.to_s }.join("")
+  if digits.len != 9 or digits.starts_with?("000") or digits.starts_with?("666") or digits.starts_with?("9"):
+    return None
+  Some(sha256_hex(salt + digits))
+
+def sha256_hex(text: Str) -> Str:
+  hex: Str = rust:
+    {
+      use sha2::Digest;
+      sha2::Sha256::digest(text.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect::<String>()
+    }
+  hex
 
 # Ids — a member id, an MBI — compare in upper case.
 pub def id_token(s: Str) -> Str?:
@@ -113,6 +133,19 @@ test "dob accepts two formats":
   assert dob("not-a-date") == None
   assert dob("02/30/1980") == None
   assert dob("02/29/1980") == Some("1980-02-29")
+
+# Verity's own SSN cases, with its test salt.
+test "ssn filters invalid prefixes":
+  salt = "test-salt-32-chars-fixed-for-unit-tests"
+  assert ssn_hash("123-45-6789", salt) != None
+  assert ssn_hash("000-12-3456", salt) == None
+  assert ssn_hash("666-12-3456", salt) == None
+  assert ssn_hash("987-65-4321", salt) == None
+  assert ssn_hash("12345", salt) == None
+
+test "the salt changes the hash, and the hash is SHA-256":
+  assert ssn_hash("123-45-6789", "salt-A") != ssn_hash("123-45-6789", "salt-B")
+  assert ssn_hash("123456789", "") == Some("15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225")
 
 test "id_token uppercases":
   assert id_token(" 1a2b3 ") == Some("1A2B3")

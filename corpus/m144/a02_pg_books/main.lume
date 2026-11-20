@@ -1,0 +1,96 @@
+# a02_pg_books — a CSV file kept in this folder loaded into PostgreSQL with
+# `copy` (its years still text, which `copy` lets an `int` column read, and
+# its tags split into a `text[]`), then queried with `= ANY($1)` on a
+# `[Str]` and on an `[Int]`, `$1 = ANY(tags)`, an array read back with
+# `strs`, rows turned into structs with `try_map`, an array changed with
+# `array_append`, and two failures: text items for an `int[]`, and a `copy`
+# with a bad year, which puts in none of its rows.
+# Run with LUME_PG_URL set; works only in the schema r144_a02.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# copied 4 books
+# by isbn: ["Dune", "Neuromancer"]
+# by year: ["Emma", "Middlemarch"]
+# tagged scifi: ["Dune", "Neuromancer"]
+# 1815 Emma: classic
+# 1871 Middlemarch: classic, novel
+# 1965 Dune: scifi, classic
+# 1984 Neuromancer: scifi, cyberpunk
+# marked 2 favourites
+# favourites: ["Dune", "Emma"]
+# Dune's tags: ["scifi", "classic", "favourite"]
+# text in an int[]: `SELECT title FROM r144_a02.book WHERE year = ANY($1)`: $1: text cannot go to a parameter of type `int4`
+# a bad copy: `r144_a02.book (isbn, title, author, year, tags)`: invalid input syntax for type integer: "about 1000"
+# books after the bad copy: 4
+
+import csv
+import postgres
+import postgres.Row
+
+HERE = "corpus/m144/a02_pg_books"
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r144_a02 CASCADE;
+  CREATE SCHEMA r144_a02;
+  CREATE TABLE r144_a02.book (
+    isbn   text PRIMARY KEY,
+    title  text NOT NULL,
+    author text NOT NULL,
+    year   int NOT NULL,
+    tags   text[] NOT NULL
+  );
+  """
+
+struct Book:
+  title: Str
+  year: Int
+  tags: [Str]
+
+def book_of(r: Row) -> Book or Error =
+  Ok(Book(title: r.str("title")?, year: r.int("year")?, tags: r.strs("tags")?))
+
+def titles(rows: [Row]) -> [Str] or Error = rows.try_map { |r| r.str("title") }
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a database to try")?
+  db = postgres.connect(url)?
+  db.batch(SCHEMA)?
+
+  sheet = csv.read(Path.join(HERE, "books.csv"))?
+  tags = sheet.column("tags")?
+  rows = sheet.rows.map { |r| [r.at(0).sql, r.at(1).sql, r.at(2).sql, r.at(3).sql, r.at(tags).split(";").to_list.sql] }
+  n = db.copy("r144_a02.book (isbn, title, author, year, tags)", rows)?
+  puts "copied #{n} books"
+
+  some = db.query("SELECT title FROM r144_a02.book WHERE isbn = ANY($1) ORDER BY title", [["333", "111", "999"].sql])?
+  puts "by isbn: #{titles(some)?}"
+  old = db.query("SELECT title FROM r144_a02.book WHERE year = ANY($1) ORDER BY year", [[1871, 1815].sql])?
+  puts "by year: #{titles(old)?}"
+  scifi = db.query("SELECT title FROM r144_a02.book WHERE $1 = ANY(tags) ORDER BY title", ["scifi".sql])?
+  puts "tagged scifi: #{titles(scifi)?}"
+  for b in db.query("SELECT title, year, tags FROM r144_a02.book ORDER BY year", [])?.try_map { |r| book_of(r) }?:
+    puts "#{b.year} #{b.title}: #{b.tags.join(", ")}"
+
+  changed = db.execute("UPDATE r144_a02.book SET tags = array_append(tags, $1) WHERE isbn = ANY($2)", ["favourite".sql, ["111", "222"].sql])?
+  puts "marked #{changed} favourites"
+  fav = db.query("SELECT title FROM r144_a02.book WHERE 'favourite' = ANY(tags) ORDER BY title", [])?
+  puts "favourites: #{titles(fav)?}"
+  dune = db.query_one("SELECT tags FROM r144_a02.book WHERE isbn = $1", ["111".sql])?
+  puts "Dune's tags: #{dune.strs("tags")?}"
+
+  match db.query("SELECT title FROM r144_a02.book WHERE year = ANY($1)", [["1965"].sql]):
+    Ok(_) -> puts "text for a year went in?"
+    Error(e) -> puts "text in an int[]: #{e.message}"
+  more = [
+    ["555".sql, "Ulysses".sql, "James Joyce".sql, "1922".sql, ["novel"].sql],
+    ["666".sql, "Beowulf".sql, "unknown".sql, "about 1000".sql, ["epic"].sql],
+  ]
+  match db.copy("r144_a02.book (isbn, title, author, year, tags)", more):
+    Ok(k) -> puts "a bad copy went in: #{k}?"
+    # the server goes on to say where, as `, line 2, column year: ...`
+    Error(e) -> puts "a bad copy: #{e.message.split(", line").first.or("")}"
+  count = db.query_one("SELECT count(*)::int AS n FROM r144_a02.book", [])?
+  puts "books after the bad copy: #{count.int("n")?}"
+
+  db.batch("DROP SCHEMA r144_a02 CASCADE")?
+  db.close

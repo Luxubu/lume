@@ -1,0 +1,74 @@
+# audit.lume — who did what, and when to the millisecond, kept in
+# PostgreSQL in the schema r144_c03.
+
+import postgres
+import postgres.Db
+import postgres.Row
+import show
+
+SCHEMA = """
+  DROP SCHEMA IF EXISTS r144_c03 CASCADE;
+  CREATE SCHEMA r144_c03;
+  CREATE TABLE r144_c03.event (
+    id     serial PRIMARY KEY,
+    actor  text NOT NULL,
+    action text NOT NULL,
+    at     timestamptz NOT NULL,
+    detail text
+  );
+  """
+
+pub struct Event:
+  id: Int
+  actor: Str
+  action: Str
+  at_ms: Int
+  detail: Str?
+
+  def line -> Str = "#{id} #{stamp(at_ms)} #{actor} #{action} #{detail.show}"
+
+# A time in milliseconds as `2026-03-14 09:26:53.589`, in UTC.
+pub def stamp(ms: Int) -> Str = "#{Time.format(ms / 1000, "%Y-%m-%d %H:%M:%S")}.#{(1000 + ms % 1000).to_s.slice(1, 3)}"
+
+# `2026-03-14 09:26:53.589` back into milliseconds.
+pub def parse_ms(text: Str) -> Int or Error:
+  parts = text.split(".").to_list
+  frac = parts[1].or("000")
+  return Error("`#{text}` needs three digits after the point") if frac.len != 3
+  secs = Time.parse(parts.at(0), "%Y-%m-%d %H:%M:%S")?
+  secs * 1000 + frac.to_int?
+
+pub def start(db: Db) -> () or Error = db.batch(SCHEMA)
+
+# One event, with a statement of its own.
+pub def record(db: Db, actor: Str, action: Str, at_ms: Int, detail: Str?) -> Int or Error =
+  db.execute("INSERT INTO r144_c03.event (actor, action, at, detail) VALUES ($1, $2, $3, $4)",
+    [actor.sql, action.sql, postgres.time_ms(at_ms), detail.sql])
+
+# Many events at once, with `copy`.
+pub def record_all(db: Db, events: [(Str, Str, Int, Str?)]) -> Int or Error =
+  db.copy("r144_c03.event (actor, action, at, detail)",
+    events.map { |actor, action, at, detail| [actor.sql, action.sql, postgres.time_ms(at), detail.sql] })
+
+def event_of(r: Row) -> Event or Error =
+  Ok(Event(id: r.int("id")?, actor: r.str("actor")?, action: r.str("action")?, at_ms: r.time_ms("at")?, detail: r.opt_str("detail")?))
+
+# Every event in the order they happened, each with the time of day the
+# server writes for it.
+pub def in_order(db: Db) -> [(Event, Str)] or Error:
+  rows = db.query("SELECT id, actor, action, at, detail, to_char(at AT TIME ZONE 'UTC', 'HH24:MI:SS.MS') AS shown FROM r144_c03.event ORDER BY at, id", [])?
+  rows.try_map { |r| Ok((event_of(r)?, r.str("shown")?)) }
+
+# The events from one time to before another.
+pub def between(db: Db, from_ms: Int, to_ms: Int) -> [Int] or Error:
+  rows = db.query("SELECT id FROM r144_c03.event WHERE at >= $1 AND at < $2 ORDER BY id", [postgres.time_ms(from_ms), postgres.time_ms(to_ms)])?
+  rows.try_map { |r| r.int("id") }
+
+# Each actor, with how many events, and the time of the last.
+pub def by_actor(db: Db) -> [((Str, Int), Int)] or Error:
+  rows = db.query("SELECT actor, count(*)::int AS n, max(at) AS last FROM r144_c03.event GROUP BY actor ORDER BY actor", [])?
+  rows.try_map { |r| Ok(((r.str("actor")?, r.int("n")?), r.time_ms("last")?)) }
+
+# The time of an actor's last event, if there is one.
+pub def last_of(db: Db, actor: Str) -> Int? or Error =
+  db.query_one("SELECT max(at) AS last FROM r144_c03.event WHERE actor = $1", [actor.sql])?.opt_time_ms("last")

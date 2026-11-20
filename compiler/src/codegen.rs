@@ -2480,6 +2480,8 @@ impl Gen {
                         "Ordered" => e.with_help("`Ordered` means `<` works: `Int`, `Float`, `Str`, `Char`, or a type with its own `def <`"),
                         "Hashable" => e.with_help("`Hashable` means the value can be a map key: `Int`, `Str`, `Bool`, `Char`, tuples of those, or a struct or enum made of them"),
                         _ => match self.conformance(a, &b) {
+                            // an `extend` with a bound this type's parts do not meet
+                            Conformance::Missing(m) if !m.is_empty() && self.unmet_ext_bound(a, &m[0]).is_some() => e.with_help(self.unmet_ext_bound(a, &m[0]).unwrap()),
                             Conformance::Missing(m) if !m.is_empty() => e.with_help(format!("`{}` has no `{}` method; add it, or `extend {} with {}:`", type_name(a), m.join("`, `"), type_name(a), bn)),
                             Conformance::Mismatch { method, expected, actual } => e.with_help(format!("its `{}` is `{}`, and `{}` asks for `{}`", method, actual, bn, expected)),
                             _ => e.with_help(format!("give `{}` the methods `{}` asks for", type_name(a), bn)),
@@ -5856,7 +5858,7 @@ impl Gen {
     /// that value as a `T or Error` — the implied `Ok` a function has.
     fn fallible_body_type(&mut self, params: &[String], elem: &Type, by_ref: bool, body: &Block) -> Type {
         let bt = self.lambda_body_type(params, elem, by_ref, None, body).materialized();
-        if matches!(bt, Type::Result(..) | Type::Unknown) {
+        if matches!(bt, Type::Result(..) | Type::Option(_) | Type::Unknown) {
             return bt;
         }
         self.push_scope();
@@ -5869,9 +5871,16 @@ impl Gen {
                 stmt_tries(st, &mut tried);
             }
             for x in tried {
-                if let Type::Result(_, err) = self.ty_of(&x).materialized() {
-                    t = Type::Result(Box::new(bt.clone()), err);
-                    break;
+                match self.ty_of(&x).materialized() {
+                    Type::Result(_, err) => {
+                        t = Type::Result(Box::new(bt.clone()), err);
+                        break;
+                    }
+                    Type::Option(_) => {
+                        t = Type::Option(Box::new(bt.clone()));
+                        break;
+                    }
+                    _ => {}
                 }
             }
         }
@@ -6385,10 +6394,20 @@ impl Gen {
         if self.assignable(&have, want) {
             return Ok(());
         }
+        // so is each item of a list written out, as on its own
+        if let (ExprKind::List(items), Type::List(elem)) = (&e.kind, want) {
+            if matches!(**elem, Type::Option(_) | Type::Result(..)) && !items.is_empty() {
+                for i in items {
+                    self.check_assign(i, elem, what)?;
+                }
+                return Ok(());
+            }
+        }
         // a bare value where an optional or a result is wanted is wrapped, not rejected
         match want {
             Type::Option(inner) if self.assignable(&have, inner) && !matches!(have, Type::Option(_)) => return Ok(()),
             Type::Result(ok, _) if self.assignable(&have, ok) && !matches!(have, Type::Result(..)) => return Ok(()),
+            Type::Result(ok, err) if have.materialized() == **err && have.materialized() != **ok => return Ok(()),
             _ => {}
         }
         Err(self.type_mismatch(e, &have.materialized(), want, what))
@@ -6422,6 +6441,20 @@ impl Gen {
             return self.expr_arg_named(a, check, callee, pname);
         }
         self.check_assign(a, check, &format!("`{}` takes `{}: {}`", callee, pname, type_name(check)))?;
+        // a plain value or an `Error` where a `T?` or `T or Error` is wanted:
+        // wrapped as this call's type has it, lent as the declaration is
+        let have = self.ty_of(a).materialized();
+        if !matches!(have, Type::Option(_) | Type::Result(..) | Type::Unknown) {
+            let wrapped = match check {
+                Type::Result(ok, err) if have == **err && have != **ok => Some(format!("Err({})", self.expr_owned(a)?)),
+                Type::Result(ok, _) if self.assignable(&have, ok) => Some(format!("Ok({})", self.expr_owned(a)?)),
+                Type::Option(inner) if self.assignable(&have, inner) => Some(format!("Some({})", self.expr_owned(a)?)),
+                _ => None,
+            };
+            if let Some(w) = wrapped {
+                return Ok(if decl.is_copy() { w } else { format!("&{}", w) });
+            }
+        }
         // passed the way the declaration says, built as this call's type
         self.want.push(check.clone());
         let r = self.expr_arg_inner(a, decl);
@@ -6443,15 +6476,23 @@ impl Gen {
             return self.give_away(a);
         }
         let have = self.ty_of(a);
-        // a plain value where `T?` / `T or E` is expected: wrap it
+        // a plain value where `T?` / `T or E` is expected: wrap it, and lend
+        // it as such a parameter is lent when it is not `Copy`
+        let lend = |w: String| if t.is_copy() { w } else { format!("&{}", w) };
         match t {
             Type::Option(inner) if !matches!(have, Type::Option(_) | Type::Unknown) && self.assignable(&have, inner) => {
                 let v = self.expr_owned(a)?;
-                return Ok(format!("Some({})", v));
+                return Ok(lend(format!("Some({})", v)));
+            }
+            // `Error("...")` where a `T or Error` is wanted is the failure,
+            // as it is when a function gives it
+            Type::Result(ok, err) if have.materialized() == **err && have.materialized() != **ok => {
+                let v = self.expr_owned(a)?;
+                return Ok(lend(format!("Err({})", v)));
             }
             Type::Result(ok, _) if !matches!(have, Type::Result(..) | Type::Unknown) && self.assignable(&have, ok) => {
                 let v = self.expr_owned(a)?;
-                return Ok(format!("Ok({})", v));
+                return Ok(lend(format!("Ok({})", v)));
             }
             _ => {}
         }
@@ -7006,7 +7047,7 @@ impl Gen {
             }
             // Rust's `and_then`: a block that may itself give nothing, or fail
             (Type::Option(inner), "and_then") => {
-                return match self.lambda_body_type(params, inner, false, None, body).materialized() {
+                return match self.fallible_body_type(params, inner, false, body) {
                     Type::Option(x) => Type::Option(x),
                     _ => Type::Unknown,
                 };
@@ -10317,6 +10358,27 @@ impl Gen {
     }
 
     fn expr_owned_as_inner(&mut self, e: &Expr, expected: &Type) -> Result<String> {
+        // `Error("...")` where a `T or Error` is wanted is the failure, and a
+        // plain value is the implied `Ok` or `Some`, as a function's is
+        {
+            let have = self.ty_of(e).materialized();
+            let plain = !matches!(have, Type::Option(_) | Type::Result(..) | Type::Unknown | Type::Var(_)) && !matches!(e.kind, ExprKind::None | ExprKind::Some(_) | ExprKind::Ok(_));
+            match expected {
+                Type::Result(ok, err) if have == **err && have != **ok => {
+                    let v = self.expr_owned(e)?;
+                    return Ok(format!("Err({})", v));
+                }
+                Type::Result(ok, _) if plain && **ok != Type::Unknown && self.assignable(&have, ok) => {
+                    let v = self.expr_owned_as(e, ok)?;
+                    return Ok(format!("Ok({})", v));
+                }
+                Type::Option(inner) if plain && **inner != Type::Unknown && self.assignable(&have, inner) => {
+                    let v = self.expr_owned_as(e, inner)?;
+                    return Ok(format!("Some({})", v));
+                }
+                _ => {}
+            }
+        }
         if let Type::Gen(_) = expected {
             // it leaves the function, so nothing it gives back may borrow
             let saved = std::mem::replace(&mut self.arg_for_gen, true);
@@ -10345,6 +10407,15 @@ impl Gen {
             // `{}` where the kind is known: say it, so nothing downstream has to infer it
             (ExprKind::MapLit(pairs), Type::Map(..) | Type::Set(_)) if pairs.is_empty() && type_is_known(expected) => {
                 Ok(format!("<{}>::new()", self.rt(expected)))
+            }
+            // `[1, Error("two")]` where `[Int or Error]` is wanted: each item
+            // is wrapped as it would be on its own
+            (ExprKind::List(items), Type::List(elem)) if matches!(**elem, Type::Option(_) | Type::Result(..)) && items.iter().any(|i| !matches!(self.ty_of(i).materialized(), Type::Option(_) | Type::Result(..))) => {
+                let mut parts = Vec::new();
+                for i in items {
+                    parts.push(self.expr_owned_as(i, elem)?);
+                }
+                Ok(format!("vec![{}]", parts.join(", ")))
             }
             (ExprKind::List(items), Type::List(elem)) if self.is_interface(elem) => {
                 let mut parts = Vec::new();
@@ -11057,7 +11128,7 @@ impl Gen {
             }
             (Type::Option(inner), "and_then") | (Type::Result(inner, _), "and_then") => {
                 let inner = (**inner).clone();
-                let bt = if matches!(rt, Type::Result(..)) { self.fallible_body_type(params, &inner, false, body) } else { self.lambda_body_type(params, &inner, false, None, body).materialized() };
+                let bt = self.fallible_body_type(params, &inner, false, body);
                 let fits = match &rt {
                     Type::Option(_) => matches!(bt, Type::Option(_) | Type::Unknown),
                     _ => matches!(bt, Type::Result(..) | Type::Unknown),
@@ -11209,7 +11280,11 @@ impl Gen {
             }
             "find" => {
                 let f = self.gen_lambda(params, body, &elem, by_ref, true, true, None, lam)?;
-                if by_ref {
+                if by_ref && elem == Type::Str {
+                    // `lines` gives `&str`, a list's `iter` `&String`: either
+                    // becomes a `String` this way
+                    format!("{}.find({}).map(|lume_s| lume_s.to_string())", it, f)
+                } else if by_ref {
                     format!("{}.find({}).cloned()", it, f)
                 } else {
                     format!("{}.find({})", it, f)
@@ -14244,7 +14319,13 @@ impl Gen {
                 if !matches!(rt, Type::Option(_) | Type::Unknown) {
                     return Err(LumeError::new(e.line, e.col, format!("`.or_error` turns an optional value into a `T or Error`, but this is a `{}`", type_name(rt))));
                 }
-                format!("({}).ok_or_else(|| Error {{ message: ({}).lume_str() }})", recv, args[0])
+                // a message that uses `?` is worked out first: inside the
+                // closure, `?` would have nowhere to go
+                if args[0].contains('?') {
+                    format!("{{ let lume_why = ({}).lume_str(); ({}).ok_or_else(|| Error {{ message: lume_why }}) }}", args[0], recv)
+                } else {
+                    format!("({}).ok_or_else(|| Error {{ message: ({}).lume_str() }})", recv, args[0])
+                }
             }
             "error" => {
                 need(0)?;

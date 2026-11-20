@@ -1,0 +1,14 @@
+start: Ada 100, Bo 50
+inside: first Ok(1), second Error("Bo has 80, not 500")
+outer: Ok(1)
+after the outer: Ada 70, Bo 80
+a nameless account: `INSERT INTO r144_a03.account (name) VALUES ($1)`: null value in column "name" of relation "account" violates not-null constraint
+third: Ok(1)
+accounts: 2
+fourth: Error("moved 1, then changed my mind")
+after the fourth: Ada 70, Bo 80
+fifth: Error("a statement in the transaction failed, so all of it was undone")
+after the fifth: Ada 70, Bo 80
+1767225600123 = 2026-01-01 00:00:00.123 (2026-01-01 00:00:00): Ada paid Bo 30
+1767225600999 = 2026-01-01 00:00:00.999 (2026-01-01 00:00:00): no account for nobody
+exit: 0

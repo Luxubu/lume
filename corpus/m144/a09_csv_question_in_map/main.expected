@@ -1,0 +1,7 @@
+error: `?` cannot be used inside a block
+  --> corpus/m144/a09_csv_question_in_map/main.lume:19:31
+   |
+19 |   sheet.rows.map { |r| r.at(i).to_int? }.to_list
+   |                               ^
+  help: handle the missing or failed value with `match` or `.or(default)` inside the block; for a list whose items may each fail, `try_map`'s block may use `?`
+exit: 1

@@ -1,0 +1,84 @@
+# c02_inventory — an inventory, in PostgreSQL: items with tags kept as a
+# `text[]` (copied in, one tag holding a comma), found by `$1 = ANY(tags)`,
+# by `tags && $1` and by `sku = ANY($1)`, and a tag added with
+# array_append; then a batch of four orders in one transaction, each order a
+# transaction inside it, with a `copy` inside it too: one order refused by
+# the program (not enough stock, after it had taken some of another item),
+# one by the server (a `Str?` that is `None`, as NULL, into a NOT NULL
+# column), and the two others kept. A serial taken by an undone order stays
+# taken, so the kept orders are 1 and 4. Last, a transaction whose block goes
+# on past a failed statement, and is undone at its COMMIT.
+#
+# Meant to RUN.
+#
+# EXPECTED OUTPUT:
+# stocked 4 items
+# tagged hardware: A1, B2
+# tagged brass or "oak, white": B2, D4
+# A1, D4 or Z9: A1, D4
+# B2 tagged: ["hardware", "brass", "sale"]
+# order 1 for Ada: kept, 2 lines
+# order 2 for Bo: undone: only 4 of B2 in stock, and 6 wanted
+# order 3 for Cy: undone: `INSERT INTO r144_c02.line VALUES ($1, $2, $3)`: null value in column "sku" of relation "line" violates not-null constraint
+# order 4 for Di: kept, 2 lines
+# the batch: Ok(2)
+# orders kept, of ids 1 to 4: 2
+#   1 Ada: ["A1 x3", "D4 x5"]
+#   4 Di: ["B2 x4", "D4 x2"]
+# restock: Error("`COMMIT`: a statement in it failed, so all of it was undone")
+# stock:
+#   A1 anchor bolt: 7 ["hardware", "steel"]
+#   B2 brass hinge: 0 ["hardware", "brass", "sale"]
+#   C3 cedar plank: 0 ["wood"]
+#   D4 dowel, oak: 18 ["wood", "oak, white"]
+# notes: ["Ada: kept", "Bo: undone", "Cy: undone", "Di: kept"]
+
+import postgres
+import orders
+import orders.Line
+import orders.Order
+import stock
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL to a PostgreSQL database")?
+  db = postgres.connect(url)?
+  n = stock.fill(db)?
+  puts "stocked #{n} items"
+  hard = stock.skus(db, "SELECT sku FROM r144_c02.item WHERE $1 = ANY(tags) ORDER BY sku", ["hardware".sql])?
+  puts "tagged hardware: #{hard}"
+  either = stock.skus(db, "SELECT sku FROM r144_c02.item WHERE tags && $1 ORDER BY sku", [["brass", "oak, white"].sql])?
+  puts "tagged brass or \"oak, white\": #{either}"
+  some = stock.skus(db, "SELECT sku FROM r144_c02.item WHERE sku = ANY($1) ORDER BY sku", [["A1", "D4", "Z9"].sql])?
+  puts "A1, D4 or Z9: #{some}"
+  tags = stock.tag(db, "B2", "sale")?
+  puts "B2 tagged: #{tags}"
+
+  plan = [
+    Order(customer: "Ada", lines: [Line(sku: Some("A1"), qty: 3), Line(sku: Some("D4"), qty: 5)]),
+    Order(customer: "Bo", lines: [Line(sku: Some("A1"), qty: 2), Line(sku: Some("B2"), qty: 6)]),
+    Order(customer: "Cy", lines: [Line(sku: Some("D4"), qty: 1), Line(sku: None, qty: 1)]),
+    Order(customer: "Di", lines: [Line(sku: Some("B2"), qty: 4), Line(sku: Some("D4"), qty: 2)]),
+  ]
+  done = orders.batch(db, plan)
+  puts "the batch: #{done}"
+  kept = db.query_one("SELECT count(*)::int AS n FROM r144_c02.orders WHERE id = ANY($1)", [[1, 2, 3, 4].sql])?.int("n")?
+  puts "orders kept, of ids 1 to 4: #{kept}"
+  placed = db.query("""
+    SELECT o.id, o.customer, array_agg(l.sku || ' x' || l.qty ORDER BY l.sku) AS lines
+    FROM r144_c02.orders o JOIN r144_c02.line l ON l.order_id = o.id
+    GROUP BY o.id ORDER BY o.id
+    """, [])?
+  for r in placed:
+    puts "  #{r.int("id")?} #{r.str("customer")?}: #{r.strs("lines")?}"
+
+  restock = db.transaction do |tx|
+    tx.execute("UPDATE r144_c02.item SET qty = qty + 100 WHERE sku = $1", ["C3".sql])?
+    _ = tx.execute("INSERT INTO r144_c02.line VALUES ($1, $2, $3)", [1.sql, postgres.maybe(None), 1.sql])
+    "restocked"
+  puts "restock: #{restock}"
+  puts "stock:"
+  for s in stock.lines(db)?:
+    puts "  #{s}"
+  notes = db.query_one("SELECT array_agg(customer || ': ' || result ORDER BY customer) AS notes FROM r144_c02.note", [])?.strs("notes")?
+  puts "notes: #{notes}"
+  db.close

@@ -1,0 +1,45 @@
+# b11: a block that gives away an iterator it closes over, handed to a
+# function that calls it once, once in each branch of an `if`, and once in
+# one arm of a `match`; and a block that only steps an iterator with
+# `next`, handed to one that calls it twice.
+# Meant to RUN.
+# EXPECTED OUTPUT:
+# 7
+# 106
+# 10
+# 33
+
+def once(work: (Int) -> Int) -> Int = work(1)
+
+def either(left: Bool, work: (Int) -> Int) -> Int:
+  if left:
+    work(10)
+  else:
+    work(100)
+
+def by_match(n: Int?, work: (Int) -> Int) -> Int:
+  match n:
+    Some(v) -> work(v)
+    None -> 0
+
+def twice(work: (Int) -> Int) -> Int = work(1) + work(2)
+
+def add_all(start: Int, xs: Iterator[Int]) -> Int:
+  var t = start
+  for x in xs:
+    t += x
+  t
+
+def nums -> Iterator[Int]:
+  for i in 1..3:
+    yield i
+
+def main:
+  xs = nums()
+  puts once { |n| add_all(n, xs) }
+  ys = nums()
+  puts either(false) { |n| add_all(n, ys) }
+  zs = nums()
+  puts by_match(Some(4)) { |n| add_all(n, zs) }
+  var ws = nums()
+  puts twice { |n| n * 10 + ws.next.or(0) }
