@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Quicker: the `postgres` package keeps each statement prepared**, one
+  table of them a connection, where it prepared it each time it ran:
+  planning a query can take longer than running it. A row at a time into a
+  million records went from 178 to 319 a second. `batch` forgets them, as
+  SQL that changes the tables does, and a statement whose table changed
+  under it is prepared afresh.
+- **Fixed**: a chain handed to a method that takes an `Iterator` —
+  `db.copy(target, people.map { ... })` — was worked out whole before the
+  call, so a million rows were held at once. It is walked as the method
+  takes it, as a function's argument already was.
 - **Preview: `db.each(sql, params)`**, a query's rows as they arrive, a few
   hundred at a time, never all held: 200,000 rows in a tenth of a second
   in 8 MB. A loop stopped early lets the connection go at once; a

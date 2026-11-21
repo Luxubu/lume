@@ -231,6 +231,17 @@ CONCURRENTLY`. Files whose names do not end in `.sql` are left alone.
 `lume_migrations` goes in the connection's first schema, `public` unless
 the URL or a `SET search_path` says otherwise.
 
+## Prepared once
+
+**Each statement is prepared once a connection**, the first time it runs,
+and kept: the server plans it then, and each run after only sends its
+values. Planning a query can take longer than running it, so a loop of
+small statements runs many times quicker for it. `batch` forgets what was
+kept, as SQL that changes tables does; a statement whose table changed
+under it since is prepared afresh and run again. A program that makes its
+SQL as it goes, rather than sending its values as parameters, fills the
+table: past a thousand statements a connection, it starts again.
+
 ## Many tasks
 
 **Copies of a `Db` share its connections.** Each connection lives on a

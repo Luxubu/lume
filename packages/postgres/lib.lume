@@ -690,9 +690,43 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
           }
         }
       }
+      // Each connection's statements, prepared once and kept: planning a
+      // query can take longer than running it. Each connection has a thread
+      // of its own, so the thread's own table is the connection's.
+      thread_local! {
+        static PREPARED: std::cell::RefCell<std::collections::HashMap<String, postgres::Statement>> = std::cell::RefCell::new(std::collections::HashMap::new());
+      }
+      fn prepared(c: &mut postgres::Client, sql: &str) -> Result<postgres::Statement, postgres::Error> {
+        if let Some(st) = PREPARED.with(|p| p.borrow().get(sql).cloned()) {
+          return Ok(st);
+        }
+        let st = c.prepare(sql)?;
+        PREPARED.with(|p| {
+          let mut p = p.borrow_mut();
+          // a program that makes its SQL as it goes does not fill memory
+          if p.len() >= 1000 { p.clear(); }
+          p.insert(sql.to_string(), st.clone());
+        });
+        Ok(st)
+      }
+      // forgets a statement, or all of them: after a failure, or SQL that
+      // may have changed the tables (`batch`)
+      fn forget(sql: Option<&str>) {
+        PREPARED.with(|p| match sql { Some(s) => { p.borrow_mut().remove(s); } None => p.borrow_mut().clear() });
+      }
       fn statement(c: &mut postgres::Client, kind: &str, sql: &str, params: &[Value], rows: &[Vec<Value>]) -> Answer {
+        let got = statement_once(c, kind, sql, params, rows);
+        match &got {
+          // a table changed under a statement kept from before: once more,
+          // prepared afresh
+          Err(m) if m.contains("cached plan must not change result type") => { forget(Some(sql)); statement_once(c, kind, sql, params, rows) }
+          Err(_) => { forget(Some(sql)); got }
+          Ok(_) => got,
+        }
+      }
+      fn statement_once(c: &mut postgres::Client, kind: &str, sql: &str, params: &[Value], rows: &[Vec<Value>]) -> Answer {
         match kind {
-          "batch" => { c.batch_execute(sql).map_err(|e| pg_error(&e))?; Ok((0, Vec::new(), Vec::new())) }
+          "batch" => { forget(None); c.batch_execute(sql).map_err(|e| pg_error(&e))?; Ok((0, Vec::new(), Vec::new())) }
           "copy" => {
             use std::io::Write;
             let mut text = String::new();
@@ -709,7 +743,7 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
             Ok((n as i64, Vec::new(), Vec::new()))
           }
           _ => {
-            let st = c.prepare(sql).map_err(|e| pg_error(&e))?;
+            let st = prepared(c, sql).map_err(|e| pg_error(&e))?;
             if st.params().len() != params.len() {
               let given = if params.len() == 1 { String::from("1 was given") } else { format!("{} were given", params.len()) };
               let has = if st.params().len() == 1 { String::from("1 parameter") } else { format!("{} parameters", st.params().len()) };
@@ -929,9 +963,9 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
               let (sql, params) = (sql.to_string(), params.to_vec());
               let sent = q.send(Box::new(move |c: &mut postgres::Client| {
                 use postgres::fallible_iterator::FallibleIterator;
-                let st = match c.prepare(&sql) {
+                let st = match prepared(c, &sql) {
                   Ok(st) => st,
-                  Err(e) => { done(); let _ = back.send(Err(pg_error(&e))); return; }
+                  Err(e) => { forget(Some(&sql)); done(); let _ = back.send(Err(pg_error(&e))); return; }
                 };
                 if st.params().len() != params.len() {
                   done();

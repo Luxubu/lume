@@ -6474,8 +6474,16 @@ impl Gen {
     fn expr_arg_named(&mut self, a: &Expr, t: &Type, callee: &str, pname: &str) -> Result<String> {
         self.check_assign(a, t, &format!("`{}` takes `{}: {}`", callee, pname, type_name(t)))?;
         if let Type::Gen(_) = t {
-            // unknown callees count as generators: working a chain out first is always safe
-            self.arg_for_gen = self.fns.get(&self.canon(callee)).map(|s| matches!(s.ret, Type::Gen(_) | Type::AsyncGen(_))).unwrap_or(true);
+            // a callee that gives a sequence may keep this one past the call,
+            // so a chain is worked out first; one that gives anything else —
+            // `db.copy(target, rows)` — walks it as it is, never holding it
+            // whole. A method is found on its type; unknown callees count as
+            // generators, which is always safe
+            let ret = self.fns.get(&self.canon(callee)).map(|s| s.ret.clone()).or_else(|| {
+                let (t, m) = callee.rsplit_once('.')?;
+                self.methods_of(&self.canon(t)).and_then(|ms| ms.get(m).map(|s| s.ret.clone()))
+            });
+            self.arg_for_gen = ret.map(|r| matches!(r, Type::Gen(_) | Type::AsyncGen(_))).unwrap_or(true);
             let r = self.seq_arg(a);
             self.arg_for_gen = false;
             return r;
