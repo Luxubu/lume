@@ -1,8 +1,95 @@
 # Changes
 
-## Unreleased
+## 1.6.0 — logins, uploads, JSON from a type's fields, and a million records
 
-- **Fixed, five faults the last milestones found**, each of which Lume let
+Nine milestones after 1.5.0 (150–158), each made for what `verity-lume`, a
+Verity-style web app over Lume and PostgreSQL, needed next: logins, then
+JSON for its API, uploads and a file loaded in batches, a database's rows
+as they arrive, migrations and a log, and then a million records through
+it, which found faults that are fixed here. Every new part is a preview;
+nothing settled has changed.
+
+### Install
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.6.0
+./install.sh
+lume run examples/fib.lume
+```
+
+It needs a Rust toolchain (<https://rustup.rs>). On Windows, run it from
+Git's bash. See `docs/install.md`, and on a Mac `docs/macos.md`. Take the
+packages with `tag = "v1.6.0"`; `http`, `json`, `postgres`, `csv`,
+`crypto` and `log` are at 1.6.0.
+
+### Previews
+
+Their shape may change in a 1.x release ([what is settled](docs/stability.md#previews)).
+
+- **The `crypto` package**, what an app's logins and keys need:
+  `crypto.hash_password` and `crypto.verify_password` (argon2id),
+  `crypto.sha256`, `crypto.sha512` and `crypto.hmac_sha256`, random tokens
+  from the operating system (`crypto.token`, `crypto.random_int`), base64
+  and hex, `crypto.equal` for secrets in constant time, and values signed so
+  they cannot be changed unseen (`crypto.sign`, `crypto.unsign`).
+  [Crypto](docs/reference/crypto.md).
+- **Cookies for a server.** `req.cookie(name)` reads one the
+  browser sent; `.set_cookie(name, value, max_age)` sets one, `HttpOnly`
+  and `SameSite=Lax`, and `.clear_cookie(name)` forgets it.
+  [HTTP](docs/reference/http.md#serving).
+- **JSON from a type's fields.** In a program that uses the
+  `json` package, a struct or enum whose fields can all be JSON has
+  `to_json` and `T.from_json(doc)`, with nothing declared: objects keyed by
+  field name, a plain enum as a snake-case string, an enum with fields as
+  an object with its variant under `kind`. A read that fails says where:
+  `` `address.zip` is a number, not a string ``. A type's own methods win,
+  and a type that gets none is told why when one is called.
+  [JSON](docs/reference/json.md#a-types-json-from-its-fields).
+- **Uploads, long bodies, and answers sent as they are made.** A
+  server that reads `whole_bodies(up_to)` leaves an upload, and any longer
+  body, for `req.save_parts(dir, most)` — a form's files written to disk as
+  they arrive, byte for byte, and its values kept — or `req.save_body(path,
+  most)`; past `most` it is an `Error` and nothing is left. `http.listen`
+  reads every body whole, as before. `req.respond_parts(reply, parts)` sends
+  a body made by a generator, in chunks: an export never held whole.
+  `Request.with_upload(fields, files)` sends a form with files, each read
+  as it is sent. `http.preflight` and `Reply.allow_origin` answer a page of
+  another origin. [HTTP](docs/reference/http.md#uploads-and-long-bodies).
+- **`csv.each(path)`**, a file a row at a time as it is read,
+  never held whole: 200,000 rows in 0.13 s and under 2 MB. Each row comes
+  with the line it starts on. [CSV](docs/reference/csv.md#a-file-a-row-at-a-time).
+- **`db.each(sql, params)`**, a query's rows as they arrive, a few
+  hundred at a time, never all held: 200,000 rows in a tenth of a second
+  in 8 MB. A loop stopped early lets the connection go at once; a
+  statement inside the loop that would wait for it forever is an `Error`.
+  [PostgreSQL](docs/reference/postgres.md#rows-as-they-arrive).
+- **`db.migrate(dir)`**: the SQL files in a folder, each run once,
+  in order, in a transaction of its own, noted with a checksum; one changed
+  after it was applied is an `Error`, and one that fails is undone.
+  [PostgreSQL](docs/reference/postgres.md#migrations).
+- **the `log` package**: `log.info(message, fields)` and its
+  levels, `log.with(fields)` for a logger with fields of its own,
+  `LUME_LOG` for the least written, and `LUME_LOG_FORMAT=json` for JSON
+  lines. [Log](docs/reference/log.md).
+
+### Changed
+
+- **Quicker: the `postgres` package keeps each statement prepared**, one
+  table of them a connection, where it prepared it each time it ran:
+  planning a query can take longer than running it. A row at a time into a
+  million records went from 178 to 319 a second. `batch` forgets them, as
+  SQL that changes the tables does, and a statement whose table changed
+  under it is prepared afresh.
+- **The `json` package**: maps with text keys have `to_json` (an object),
+  and values are read where they are with `json.str_at(v, at)` and its
+  kin, which `need_str` and the rest now use.
+- **`flat_map` is a chain**, as `map` is: each item's list is made as it is
+  walked, so `db.copy(target, people.flat_map { ... })` never holds every
+  row at once. Where a list is wanted it is one, as before.
+
+### Fixed
+
+- **Five faults the last milestones found**, each of which Lume let
   through to rustc, or explained wrongly:
   - a parameter or binding named as a function the code calls —
     `batch(db, batch)` — hid the function in the Rust Lume writes;
@@ -15,74 +102,30 @@
   - `r: Int or Error = if ok: Ok(1) else: Error("no")` was refused, its
     branches said to differ; the type wanted says what they are, as a
     function's result type does at its end.
-- **`flat_map` is a chain**, as `map` is: each item's list is made as it is
-  walked, so `db.copy(target, people.flat_map { ... })` never holds every
-  row at once. Where a list is wanted it is one, as before.
-- **Quicker: the `postgres` package keeps each statement prepared**, one
-  table of them a connection, where it prepared it each time it ran:
-  planning a query can take longer than running it. A row at a time into a
-  million records went from 178 to 319 a second. `batch` forgets them, as
-  SQL that changes the tables does, and a statement whose table changed
-  under it is prepared afresh.
-- **Fixed**: a chain handed to a method that takes an `Iterator` —
+- A chain handed to a method that takes an `Iterator` —
   `db.copy(target, people.map { ... })` — was worked out whole before the
   call, so a million rows were held at once. It is walked as the method
   takes it, as a function's argument already was.
-- **Preview: `db.each(sql, params)`**, a query's rows as they arrive, a few
-  hundred at a time, never all held: 200,000 rows in a tenth of a second
-  in 8 MB. A loop stopped early lets the connection go at once; a
-  statement inside the loop that would wait for it forever is an `Error`.
-  [PostgreSQL](docs/reference/postgres.md#rows-as-they-arrive).
-- **Preview: `db.migrate(dir)`**: the SQL files in a folder, each run once,
-  in order, in a transaction of its own, noted with a checksum; one changed
-  after it was applied is an `Error`, and one that fails is undone.
-  [PostgreSQL](docs/reference/postgres.md#migrations).
-- **Preview: the `log` package**: `log.info(message, fields)` and its
-  levels, `log.with(fields)` for a logger with fields of its own,
-  `LUME_LOG` for the least written, and `LUME_LOG_FORMAT=json` for JSON
-  lines. [Log](docs/reference/log.md).
-- **Preview: `csv.each(path)`**, a file a row at a time as it is read,
-  never held whole: 200,000 rows in 0.13 s and under 2 MB. Each row comes
-  with the line it starts on. [CSV](docs/reference/csv.md#a-file-a-row-at-a-time).
-- **Preview: uploads, long bodies, and answers sent as they are made.** A
-  server that reads `whole_bodies(up_to)` leaves an upload, and any longer
-  body, for `req.save_parts(dir, most)` — a form's files written to disk as
-  they arrive, byte for byte, and its values kept — or `req.save_body(path,
-  most)`; past `most` it is an `Error` and nothing is left. `http.listen`
-  reads every body whole, as before. `req.respond_parts(reply, parts)` sends
-  a body made by a generator, in chunks: an export never held whole.
-  `Request.with_upload(fields, files)` sends a form with files, each read
-  as it is sent. `http.preflight` and `Reply.allow_origin` answer a page of
-  another origin. [HTTP](docs/reference/http.md#uploads-and-long-bodies).
-- **Preview: JSON from a type's fields.** In a program that uses the
-  `json` package, a struct or enum whose fields can all be JSON has
-  `to_json` and `T.from_json(doc)`, with nothing declared: objects keyed by
-  field name, a plain enum as a snake-case string, an enum with fields as
-  an object with its variant under `kind`. A read that fails says where:
-  `` `address.zip` is a number, not a string ``. A type's own methods win,
-  and a type that gets none is told why when one is called.
-  [JSON](docs/reference/json.md#a-types-json-from-its-fields).
-- **The `json` package**: maps with text keys have `to_json` (an object),
-  and values are read where they are with `json.str_at(v, at)` and its
-  kin, which `need_str` and the rest now use.
-- **Preview: the `crypto` package**, what an app's logins and keys need:
-  `crypto.hash_password` and `crypto.verify_password` (argon2id),
-  `crypto.sha256`, `crypto.sha512` and `crypto.hmac_sha256`, random tokens
-  from the operating system (`crypto.token`, `crypto.random_int`), base64
-  and hex, `crypto.equal` for secrets in constant time, and values signed so
-  they cannot be changed unseen (`crypto.sign`, `crypto.unsign`).
-  [Crypto](docs/reference/crypto.md).
-- **Preview: cookies for a server.** `req.cookie(name)` reads one the
-  browser sent; `.set_cookie(name, value, max_age)` sets one, `HttpOnly`
-  and `SameSite=Lax`, and `.clear_cookie(name)` forgets it.
-  [HTTP](docs/reference/http.md#serving).
-- **Fixed**: a program importing a Rust crate that a package it uses
+- A program importing a Rust crate that a package it uses
   imports too — `import rust.sha2` beside the `crypto` package — named the
   crate twice in the `Cargo.toml` Lume writes, which Cargo refused. It is
   named once.
-- **Fixed**: a function named as a Rust crate the file imports —
+- A function named as a Rust crate the file imports —
   `def base64` beside `import rust.base64` — reached rustc. A crate's own
   name needs no `use` in the Rust Lume writes, and has none now.
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, 1533 checks and 716 docs examples,
+  byte for byte, on Linux, macOS and Windows (where eleven that drive Unix
+  programs as Unix has them are left out). PostgreSQL's checks run where
+  there is a server: on Linux in CI, and in Docker on a Mac.
+- **`verity-lume`**: its own tests and its check, its pages in a browser at
+  a desk's width and a phone's — signing in, loading a file, fixing a row
+  in quarantine — and a million records loaded and a file of 10,000 read
+  into them (`verity-lume/docs/SCALE.md`).
+- **The benchmarks**, all within budget.
+- Installed from a clean copy and run.
 
 ## 1.5.0 — serving a web app, and a fix for macOS
 
