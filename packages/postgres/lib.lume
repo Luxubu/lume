@@ -221,6 +221,17 @@ pub struct Db:
     (_, columns, rows) = op("query", db_id, sql, params, [])?
     Ok(rows.map { |vs| Row(columns: columns, values: vs) }.to_list)
 
+  # Runs a query and gives its rows as they arrive, a few hundred at a time,
+  # never all held at once: a table of millions walked in the memory of a
+  # few batches. A connection is kept for it until the last row is read, or
+  # the loop stops early. A failure is an `Error` among the rows, and ends
+  # them. A statement on this `Db` inside the loop takes another connection;
+  # with none free — a transaction, or a pool of one — it is an `Error`, as
+  # it would wait forever.
+  def each(sql: Str, params: [Value]) -> Iterator[Row or Error]:
+    begun = begin_rows(db_id, sql, params)
+    rows_of(begun.0, begun.1, begun.2, short(sql))
+
   # The one row a query gives: an `Error` for none, or for more than one.
   def query_one(sql: Str, params: [Value]) -> Row or Error:
     rows = query(sql, params)?
@@ -252,6 +263,36 @@ pub struct Db:
         _ = tx.finish(false)
         Error(e.message)
 
+  # Brings the database up to date with the SQL files in the folder `dir`,
+  # `001_people.sql`, `002_email.sql`: each not applied yet is run, in the
+  # order of their names, in a transaction of its own, and noted in the
+  # table `lume_migrations` with its checksum. Gives the names of those it
+  # ran. A file applied already and changed since is an `Error`: a change
+  # is a new file. So is one that fails, and what it did is undone. Two
+  # programs migrating at once take turns.
+  def migrate(dir: Str) -> [Str] or Error:
+    files = Dir.list(dir)?.filter { |f| f.ends_with?(".sql") }.sort
+    batch("CREATE TABLE IF NOT EXISTS lume_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())")?
+    var ran: [Str] = []
+    for f in files:
+      text = File.read(Path.join(dir, f))?
+      applied = transaction do |tx|
+        # one program at a time, until this transaction ends
+        tx.execute("SELECT pg_advisory_xact_lock(1819633011)", [])?
+        known = tx.query_opt("SELECT checksum = md5($1) AS same FROM lume_migrations WHERE name = $2", [text.sql, f.sql])?
+        match known:
+          Some(r) ->
+            return Error("#{Path.join(dir, f)} was applied, and has changed since: a change is a new file") if not r.bool("same")?
+            false
+          None ->
+            # the server's words: the file's first line is not the one that failed
+            lead = "`#{short(text)}`: "
+            tx.batch(text).map_error { |e| Error("#{Path.join(dir, f)}: #{if e.message.starts_with?(lead): e.message.slice(lead.len, e.message.len - lead.len) else: e.message}") }?
+            tx.execute("INSERT INTO lume_migrations (name, checksum) VALUES ($1, md5($2))", [f.sql, text.sql])?
+            true
+      ran.push(f) if applied?
+    ran
+
   # Loads rows into `target` — a table, and the columns the values are for:
   # `"people (name, age)"` — with `COPY`, many times quicker than one
   # `INSERT` each. All of them, or none: a load of more than a few thousand
@@ -274,6 +315,45 @@ pub struct Db:
   def close -> ():
     _ = op("close", db_id, "", [], [])
     ()
+
+# A query begun for `each`: its channel's number and its columns, or why
+# it did not begin.
+def begin_rows(id: Int, sql: Str, params: [Value]) -> (Int, [Str], Str):
+  match op("stream", id, sql, params, []):
+    Ok((r, cs, _)) -> (r, cs, "")
+    Error(e) -> (0, [], e.message)
+
+# The rows a query sends as they arrive, from the channel set aside under
+# `id`; `why` is the error it began with instead, if it did not begin.
+# Letting it go before the end tells the connection to stop sending.
+def rows_of(id: Int, columns: [Str], why: Str, what: Str) -> Iterator[Row or Error] = rust:
+  {
+    type Batch = Result<Vec<Vec<Value>>, String>;
+    struct Rows { rx: Option<std::sync::mpsc::Receiver<Batch>>, columns: Vec<String>, batch: std::vec::IntoIter<Vec<Value>>, why: Option<String>, what: String }
+    impl Iterator for Rows {
+      type Item = Result<Row, Error>;
+      fn next(&mut self) -> Option<Self::Item> {
+        if let Some(w) = self.why.take() {
+          return Some(Err(Error { message: w }));
+        }
+        loop {
+          if let Some(vs) = self.batch.next() {
+            return Some(Ok(Row { columns: self.columns.clone(), values: vs }));
+          }
+          let got = self.rx.as_ref()?.recv();
+          match got {
+            Ok(Ok(b)) => self.batch = b.into_iter(),
+            Ok(Err(m)) => { self.rx = None; return Some(Err(Error { message: format!("`{}`: {}", self.what, m) })); }
+            Err(_) => { self.rx = None; return None; }
+          }
+        }
+      }
+    }
+    let rx = if id == 0 { None } else {
+      lume_held().lock().unwrap().remove(&id).and_then(|b| b.downcast::<std::sync::mpsc::Receiver<Batch>>().ok()).map(|b| *b)
+    };
+    Rows { rx, columns: columns.to_vec(), batch: Vec::new().into_iter(), why: if why.is_empty() { None } else { Some(why.to_string()) }, what: what.to_string() }
+  }
 
 def copy_parts(tx: Db, target: Str, rows: Iterator[[Value]]) -> Int or Error:
   var part: [[Value]] = []
@@ -668,9 +748,44 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
         static TXS: std::sync::OnceLock<Mutex<std::collections::HashMap<i64, usize>>> = std::sync::OnceLock::new();
         TXS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
       }
-      fn hand(id: i64, job: impl FnOnce(&mut postgres::Client) -> Answer + Send + 'static) -> Answer {
+      // how many connections each queue has: a pool's size, 1 for a
+      // transaction
+      fn sizes() -> &'static Mutex<std::collections::HashMap<i64, usize>> {
+        static SIZES: std::sync::OnceLock<Mutex<std::collections::HashMap<i64, usize>>> = std::sync::OnceLock::new();
+        SIZES.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+      }
+      // the connections of each queue kept by an `each` whose rows are being
+      // read, by the thread reading them
+      fn busy() -> &'static Mutex<std::collections::HashMap<i64, Vec<std::thread::ThreadId>>> {
+        static BUSY: std::sync::OnceLock<Mutex<std::collections::HashMap<i64, Vec<std::thread::ThreadId>>>> = std::sync::OnceLock::new();
+        BUSY.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+      }
+      // A statement that would wait for a connection this very thread keeps,
+      // reading an `each`'s rows, would wait forever: it is an `Error`. One
+      // finishing as it is asked is given a moment.
+      fn free_for(id: i64) -> Result<(), String> {
+        let me = std::thread::current().id();
+        let size = sizes().lock().unwrap().get(&id).copied().unwrap_or(1);
+        let mut waited = 0;
+        loop {
+          let held = busy().lock().unwrap().get(&id).cloned().unwrap_or_default();
+          if held.len() < size || !held.contains(&me) {
+            return Ok(());
+          }
+          if waited >= 500 {
+            return Err(String::from("every connection of this Db is kept by the rows of an `each` this loop is reading, so it would wait forever: read the rows first, or use a pool with a connection to spare"));
+          }
+          std::thread::sleep(std::time::Duration::from_millis(10));
+          waited += 10;
+        }
+      }
+      fn queue(id: i64) -> Result<mpsc::Sender<Job>, String> {
         let q = lume_held().lock().unwrap().get(&id).and_then(|b| b.downcast_ref::<mpsc::Sender<Job>>()).cloned();
-        let q = q.ok_or("this Db is closed")?;
+        q.ok_or_else(|| String::from("this Db is closed"))
+      }
+      fn hand(id: i64, job: impl FnOnce(&mut postgres::Client) -> Answer + Send + 'static) -> Answer {
+        free_for(id)?;
+        let q = queue(id)?;
         let (back, answer) = mpsc::channel::<Answer>();
         q.send(Box::new(move |c: &mut postgres::Client| { let _ = back.send(job(c)); })).map_err(|_| "this Db is closed")?;
         answer.recv().map_err(|_| String::from("its connection stopped"))?
@@ -720,7 +835,11 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
               match failed {
                 // dropping `q` ends the threads that did connect
                 Some(m) => Err(m),
-                None => Ok((lume_hold(q), Vec::new(), Vec::new())),
+                None => {
+                  let qid = lume_hold(q);
+                  sizes().lock().unwrap().insert(qid, id.max(1) as usize);
+                  Ok((qid, Vec::new(), Vec::new()))
+                }
               }
             }
           }
@@ -754,6 +873,7 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
                   Ok(Ok(own)) => {
                     let tx = lume_hold(own);
                     txs().lock().unwrap().insert(tx, depth + 1);
+                    sizes().lock().unwrap().insert(tx, 1);
                     Ok((tx, Vec::new(), Vec::new()))
                   }
                   Ok(Err(m)) => Err(m),
@@ -788,6 +908,98 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
           });
           lume_held().lock().unwrap().remove(&id);
           done
+        }
+        "stream" => {
+          // a job that keeps its connection while it sends the rows, a few
+          // hundred at a time, through a channel that holds a few batches:
+          // it waits for them to be read, and stops when they are let go
+          match free_for(id).and_then(|_| queue(id)) {
+            Err(m) => Err(m),
+            Ok(q) => {
+              let me = std::thread::current().id();
+              busy().lock().unwrap().entry(id).or_default().push(me);
+              let done = move || {
+                let mut b = busy().lock().unwrap();
+                if let Some(v) = b.get_mut(&id) {
+                  if let Some(i) = v.iter().position(|t| *t == me) { v.remove(i); }
+                }
+              };
+              let (rows_tx, rows_rx) = mpsc::sync_channel::<Result<Vec<Vec<Value>>, String>>(4);
+              let (back, answer) = mpsc::channel::<Answer>();
+              let (sql, params) = (sql.to_string(), params.to_vec());
+              let sent = q.send(Box::new(move |c: &mut postgres::Client| {
+                use postgres::fallible_iterator::FallibleIterator;
+                let st = match c.prepare(&sql) {
+                  Ok(st) => st,
+                  Err(e) => { done(); let _ = back.send(Err(pg_error(&e))); return; }
+                };
+                if st.params().len() != params.len() {
+                  done();
+                  let given = if params.len() == 1 { String::from("1 was given") } else { format!("{} were given", params.len()) };
+                  let has = if st.params().len() == 1 { String::from("1 parameter") } else { format!("{} parameters", st.params().len()) };
+                  let _ = back.send(Err(format!("it has {}, and {}", has, given)));
+                  return;
+                }
+                for col in st.columns() {
+                  if !<R as FromSql>::accepts(col.type_()) {
+                    done();
+                    let _ = back.send(Err(format!("column `{}` is of type `{}`, which this package does not read yet: write `{}::text` in the query", col.name(), col.type_().name(), col.name())));
+                    return;
+                  }
+                }
+                let columns: Vec<String> = st.columns().iter().map(|col| col.name().to_string()).collect();
+                let ps: Vec<P> = params.iter().map(P).collect();
+                let refs: Vec<&(dyn ToSql + Sync)> = ps.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+                let mut it = match c.query_raw(&st, refs.iter().copied()) {
+                  Ok(it) => it,
+                  Err(e) => { done(); let _ = back.send(Err(pg_error(&e))); return; }
+                };
+                let _ = back.send(Ok((0, columns.clone(), Vec::new())));
+                let mut batch: Vec<Vec<Value>> = Vec::with_capacity(500);
+                loop {
+                  match it.next() {
+                    Ok(Some(row)) => {
+                      let mut vs = Vec::with_capacity(columns.len());
+                      let mut bad = None;
+                      for (i, name) in columns.iter().enumerate() {
+                        match row.try_get::<_, Option<R>>(i) {
+                          Ok(v) => vs.push(v.map(|r| r.0).unwrap_or(Value::Null)),
+                          Err(e) => { bad = Some(format!("column `{}`: {}", name, pg_error(&e))); break; }
+                        }
+                      }
+                      if let Some(m) = bad {
+                        if !batch.is_empty() { let _ = rows_tx.send(Ok(std::mem::take(&mut batch))); }
+                        let _ = rows_tx.send(Err(m));
+                        break;
+                      }
+                      batch.push(vs);
+                      if batch.len() == 500 && rows_tx.send(Ok(std::mem::take(&mut batch))).is_err() { break; }
+                    }
+                    Ok(None) => { if !batch.is_empty() { let _ = rows_tx.send(Ok(batch)); } break; }
+                    Err(e) => {
+                      // the rows that came before it, then the failure
+                      if !batch.is_empty() { let _ = rows_tx.send(Ok(std::mem::take(&mut batch))); }
+                      let _ = rows_tx.send(Err(pg_error(&e)));
+                      break;
+                    }
+                  }
+                }
+                // the rows not read are let go with `it`; the connection is
+                // free again before the reader hears the end
+                drop(it);
+                done();
+                drop(rows_tx);
+              }));
+              match sent {
+                Err(_) => Err(String::from("this Db is closed")),
+                Ok(()) => match answer.recv() {
+                  Ok(Ok((_, columns, _))) => Ok((lume_hold(rows_rx), columns, Vec::new())),
+                  Ok(Err(m)) => Err(m),
+                  Err(_) => Err(String::from("its connection stopped")),
+                },
+              }
+            }
+          }
         }
         "close" => {
           // the queue's threads end when nothing can send them work

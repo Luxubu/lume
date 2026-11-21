@@ -1,0 +1,53 @@
+# a01 — a query's rows read as they arrive (Db.each): many of them, a loop
+# stopped early, a statement inside the loop with and without a connection
+# to spare, a transaction, and failures before and among the rows.
+
+import postgres
+import postgres.Db
+
+def count(db: Db, sql: Str) -> Str:
+  var n = 0
+  var sum = 0
+  for got in db.each(sql, []):
+    match got:
+      Ok(r) ->
+        n += 1
+        sum += r.int("n").or(0)
+      Error(e) -> return "#{n} rows, then: #{e.message}"
+  "#{n} rows, summing #{sum}"
+
+def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL")?
+  one = postgres.connect(url)?
+  puts count(one, "SELECT n FROM generate_series(1, 200000) n")
+  # stopped early: the connection is free again
+  for got in one.each("SELECT n FROM generate_series(1, 1000000) n", []):
+    break if got.map { |r| r.int("n").or(0) }.or(0) >= 3
+  puts "after a loop stopped early: #{one.query_one("SELECT 7 AS n", [])?.int("n")?}"
+  # a statement inside the loop, on a Db of one connection
+  var inner = ""
+  for _ in one.each("SELECT n FROM generate_series(1, 100000) n", []):
+    match one.query_one("SELECT 1 AS x", []):
+      Ok(_) -> inner = "ran"
+      Error(e) -> inner = e.message
+    break
+  puts "inside, on one connection: #{inner}"
+  two = postgres.pool(url, 2)?
+  var n2 = 0
+  for got in two.each("SELECT n FROM generate_series(1, 3) n", []):
+    n2 += two.query_one("SELECT $1::int8 * 10 AS x", [got?.int("n")?.sql])?.int("x")?
+  puts "inside, on a pool of two: #{n2}"
+  # in a transaction: its statements wait for its rows
+  r = one.transaction do |tx|
+    tx.execute("CREATE TEMP TABLE t (n int8)", [])?
+    tx.execute("INSERT INTO t SELECT generate_series(1, 2000)", [])?
+    var seen = 0
+    for got in tx.each("SELECT n FROM t", []):
+      seen += 1 if got.ok?
+    seen
+  puts "in a transaction: #{r?}"
+  puts count(one, "SELECT nope FROM nowhere")
+  puts count(one, "SELECT 10 / (n - 1500) AS n FROM generate_series(1, 2000) n")
+  puts count(one, "SELECT n FROM generate_series(1, $1) n")
+  puts "and after: #{one.query_one("SELECT 8 AS n", [])?.int("n")?}"
+  ()

@@ -1,0 +1,6 @@
+[package]
+name = "a01_each_rows"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

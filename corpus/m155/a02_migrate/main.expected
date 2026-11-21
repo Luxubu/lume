@@ -1,0 +1,10 @@
+ran ["001_people.sql", "002_email.sql"]
+ran []
+ran ["003_age.sql"]
+columns: ["id", "name", "email", "age"]
+refused: .lume/m155_migrations/004_bad.sql: relation "nowhere" does not exist
+pets made by the file that failed: false
+refused: .lume/m155_migrations/002_email.sql was applied, and has changed since: a change is a new file
+noted: ["001_people.sql", "002_email.sql", "003_age.sql"]
+refused: cannot list `no_such_folder`: No such file or directory (os error 2)
+exit: 0

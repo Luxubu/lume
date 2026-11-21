@@ -1,0 +1,10 @@
+200000 rows, summing 20000100000
+after a loop stopped early: 7
+inside, on one connection: `SELECT 1 AS x`: every connection of this Db is kept by the rows of an `each` this loop is reading, so it would wait forever: read the rows first, or use a pool with a connection to spare
+inside, on a pool of two: 60
+in a transaction: 2000
+0 rows, then: `SELECT nope FROM nowhere`: relation "nowhere" does not exist
+1499 rows, then: `SELECT 10 / (n - 1500) AS n FROM generate_series(1, 2000) n`: division by zero
+0 rows, then: `SELECT n FROM generate_series(1, $1) n`: it has 1 parameter, and 0 were given
+and after: 8
+exit: 0

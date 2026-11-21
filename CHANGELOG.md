@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **Preview: `db.each(sql, params)`**, a query's rows as they arrive, a few
+  hundred at a time, never all held: 200,000 rows in a tenth of a second
+  in 8 MB. A loop stopped early lets the connection go at once; a
+  statement inside the loop that would wait for it forever is an `Error`.
+  [PostgreSQL](docs/reference/postgres.md#rows-as-they-arrive).
+- **Preview: `db.migrate(dir)`**: the SQL files in a folder, each run once,
+  in order, in a transaction of its own, noted with a checksum; one changed
+  after it was applied is an `Error`, and one that fails is undone.
+  [PostgreSQL](docs/reference/postgres.md#migrations).
+- **Preview: the `log` package**: `log.info(message, fields)` and its
+  levels, `log.with(fields)` for a logger with fields of its own,
+  `LUME_LOG` for the least written, and `LUME_LOG_FORMAT=json` for JSON
+  lines. [Log](docs/reference/log.md).
 - **Preview: `csv.each(path)`**, a file a row at a time as it is read,
   never held whole: 200,000 rows in 0.13 s and under 2 MB. Each row comes
   with the line it starts on. [CSV](docs/reference/csv.md#a-file-a-row-at-a-time).

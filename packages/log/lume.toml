@@ -1,0 +1,6 @@
+[package]
+name = "log"
+version = "1.5.0"
+
+[dependencies]
+json = { path = "../json" }

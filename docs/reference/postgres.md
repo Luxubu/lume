@@ -174,6 +174,63 @@ type, so `copy` takes what PostgreSQL's own text does: `"12".sql` goes into
 an `int` column, and a uuid in braces is a uuid, where as a parameter each
 is an `Error`.
 
+## Rows as they arrive
+
+**`db.each(sql, params)` gives a query's rows as they arrive**, a few
+hundred at a time, never all held at once — an `Iterator[Row or Error]`
+for a `for`, so a table of millions is walked in the memory of a few
+batches: 200,000 rows are read in a tenth of a second in 8 MB. *A
+preview*, new in 1.6.
+
+```lume-skip
+for got in db.each("SELECT id, name FROM people ORDER BY id", []):
+  row = got?
+  write(row.str("name")?)
+```
+
+A failure — a query the server refuses, or one that fails partway, as a
+division by zero in its hundredth row — is an `Error` among the rows, after
+the rows that came before it, and ends them.
+
+**A connection is kept for the query until its last row is read**, or the
+loop stops early, with `break` or `return`, when it is let go at once. So
+a statement on the same `Db` inside the loop takes another connection: on a
+`pool` with one to spare it runs, as any statement does. With none to spare
+— a transaction, which has one connection, or a `connect` — it would wait
+for the loop that waits for it, so it is an `Error` instead: ``every
+connection of this Db is kept by the rows of an `each` this loop is
+reading``. Read the rows first, or use a pool.
+
+## Migrations
+
+**`db.migrate(dir)` brings the database up to date with the SQL files in a
+folder**, as Verity applies its `migrations/`: each file not applied yet is
+run, in the order of the names — `001_people.sql`, `002_email.sql` — in a
+transaction of its own, and noted in the table `lume_migrations`, with a
+checksum of its text. It gives the names of the files it ran. *A preview*,
+new in 1.6.
+
+```lume-skip
+ran = db.migrate("migrations")?
+warn "applied #{ran}" if not ran.empty?
+```
+
+- **A file runs once.** Run `migrate` at every start: what is applied is
+  left alone.
+- **A file is not changed once applied**: one whose text differs from its
+  checksum is an `Error`, ``migrations/002_email.sql was applied, and has
+  changed since: a change is a new file``.
+- **A file that fails is undone**, all of it, with the server's words:
+  ``migrations/004_pets.sql: relation "owners" does not exist``. The ones
+  before it stay applied; the ones after it wait.
+- **Two programs migrating at once take turns**, by an advisory lock.
+
+A file is one transaction, so it writes no `BEGIN` or `COMMIT` of its own,
+and nothing PostgreSQL will not run in one, as `CREATE INDEX
+CONCURRENTLY`. Files whose names do not end in `.sql` are left alone.
+`lume_migrations` goes in the connection's first schema, `public` unless
+the URL or a `SET search_path` says otherwise.
+
 ## Many tasks
 
 **Copies of a `Db` share its connections.** Each connection lives on a
@@ -201,5 +258,5 @@ check, `examples/postgres_demo/check.sh`, uses that server, or the one
 Each of these could come in a later release without changing what is here:
 
 - **The types above** that are read as text for now.
-- **`LISTEN` and `NOTIFY`**, and reading a large answer as it arrives
-  rather than whole.
+- **`LISTEN` and `NOTIFY`.**
+- **Migrations that go back down.** A change is undone by a new file.

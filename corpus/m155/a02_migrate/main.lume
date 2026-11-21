@@ -1,0 +1,44 @@
+# a02 — a database brought up to date with SQL files (Db.migrate): each run
+# once, in order; nothing run twice; a file changed after it was applied,
+# and one that fails, refused, and what the failing one did undone.
+
+import postgres
+
+def files(dir: Str, names: [(Str, Str)]) -> () or Error:
+  for name, sql in names:
+    File.write(Path.join(dir, name), sql)?
+  ()
+
+def tried(r: [Str] or Error) -> Str:
+  match r:
+    Ok(names) -> "ran #{names}"
+    Error(e) -> "refused: #{e.message}"
+
+def main -> () or Error:
+  db = postgres.connect(Env.get("LUME_PG_URL").or_error("set LUME_PG_URL")?)?
+  # a schema of its own, as this connection's first
+  db.batch("DROP SCHEMA IF EXISTS m155 CASCADE; CREATE SCHEMA m155; SET search_path = m155")?
+  dir = ".lume/m155_migrations"
+  _ = Dir.remove(dir)
+  Dir.make(dir)?
+  files(dir, [
+    ("001_people.sql", "CREATE TABLE people (id serial PRIMARY KEY, name text NOT NULL);"),
+    ("002_email.sql", "ALTER TABLE people ADD COLUMN email text;\nINSERT INTO people (name, email) VALUES ('Ada', 'ada@example.com');"),
+    ("notes.txt", "not SQL: left alone"),
+  ])?
+  puts tried(db.migrate(dir))
+  puts tried(db.migrate(dir))
+  files(dir, [("003_age.sql", "ALTER TABLE people ADD COLUMN age int;")])?
+  puts tried(db.migrate(dir))
+  puts "columns: #{db.query("SELECT column_name AS c FROM information_schema.columns WHERE table_schema = 'm155' AND table_name = 'people' ORDER BY ordinal_position", [])?.map { |r| r.str("c").or("?") }.to_list}"
+  files(dir, [("004_bad.sql", "CREATE TABLE pets (id int);\nINSERT INTO nowhere VALUES (1);")])?
+  puts tried(db.migrate(dir))
+  puts "pets made by the file that failed: #{db.query_opt("SELECT 1 AS x FROM information_schema.tables WHERE table_schema = 'm155' AND table_name = 'pets'", [])? != None}"
+  File.remove(Path.join(dir, "004_bad.sql"))?
+  files(dir, [("002_email.sql", "ALTER TABLE people ADD COLUMN email text UNIQUE;")])?
+  puts tried(db.migrate(dir))
+  puts "noted: #{db.query("SELECT name FROM lume_migrations ORDER BY name", [])?.map { |r| r.str("name").or("?") }.to_list}"
+  puts tried(db.migrate("no_such_folder"))
+  _ = Dir.remove(dir)
+  db.batch("DROP SCHEMA m155 CASCADE")?
+  ()
