@@ -3006,6 +3006,18 @@ impl Gen {
         }
     }
 
+    /// A crate type a field holds, itself or inside an optional value, a
+    /// list, a tuple or a map's values: `regex.Regex?` holds `regex.Regex`.
+    fn foreign_within(&self, t: &Type) -> Option<&crate::bridge::ForeignType> {
+        match t {
+            Type::Named(_) => self.foreign_type(t),
+            Type::Option(e) | Type::List(e) | Type::Set(e) => self.foreign_within(e),
+            Type::Map(k, v) => self.foreign_within(k).or_else(|| self.foreign_within(v)),
+            Type::Tuple(ts) => ts.iter().find_map(|x| self.foreign_within(x)),
+            _ => None,
+        }
+    }
+
     /// Resolves `alias.path.to.item` through a crate's namespaces. `e` is
     /// the whole chain (the call's receiver, or the call itself when its
     /// last segment is a function).
@@ -7656,7 +7668,7 @@ impl Gen {
         // a crate type in a field: it must be storable (Clone, no borrowed lifetime)
         let mut foreign_no_eq = false;
         for f in &s.fields {
-            if let Some(ft) = self.foreign_type(&self.ct(&f.ty)).cloned() {
+            if let Some(ft) = self.foreign_within(&self.ct(&f.ty)).cloned() {
                 if ft.lifetimes > 0 || ft.iter_item.is_some() {
                     return Err(LumeError::new(f.line, f.col, format!("`{}` borrows from something else, so it cannot be kept in a field", type_name(&f.ty)))
                         .with_help("keep what it points at instead (a `Str`, a list) and rebuild it when needed"));
@@ -7705,7 +7717,7 @@ impl Gen {
                         format!("(std::sync::Arc::ptr_eq(&self.{n}, &o.{n}) || *self.{n}.lock().unwrap() == *o.{n}.lock().unwrap())", n = n)
                     } else if self.is_interface(&self.ct(&f.ty)) {
                         format!("self.{n}.lume_str() == o.{n}.lume_str()", n = n)
-                    } else if self.foreign_type(&self.ct(&f.ty)).map(|ft| !ft.partial_eq).unwrap_or(false) {
+                    } else if self.foreign_within(&self.ct(&f.ty)).map(|ft| !ft.partial_eq).unwrap_or(false) {
                         // a crate type without `==`: it does not take part in the comparison
                         "true".to_string()
                     } else {

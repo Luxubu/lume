@@ -1,0 +1,29 @@
+# a01 — a struct holding a crate's type that has no `==` — `regex.Regex`
+# — inside an optional value, a list or a map: Lume compares the struct by
+# its other fields, as it does one holding the type itself, where it had
+# asked Rust to compare them all, and rustc refused.
+#
+# Meant to RUN.
+
+import rust.regex
+
+struct Rule:
+  code: Str
+  pattern: regex.Regex?
+  more: [regex.Regex]
+  named: {Str: regex.Regex}
+
+def rule(code: Str, p: Str) -> Rule or Error:
+  re = regex.Regex.new(p)?
+  Rule(code: code, pattern: Some(re), more: [], named: {"zip": regex.Regex.new("^[0-9]{5}$")?})
+
+def main -> () or Error:
+  a = rule("zip", "^[0-9]{5}$")?
+  b = rule("zip", "^[0-9]{9}$")?
+  c = rule("ssn", "^[0-9]{5}$")?
+  puts a.pattern.map { |re| re.is_match("02134") }
+  puts a.named["zip"].map { |re| re.is_match("2134") }
+  # the patterns take no part: rules of one code are equal
+  puts a == b
+  puts a == c
+  ()

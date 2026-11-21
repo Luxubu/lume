@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- **Fixed**: a struct holding a crate's type that has no `==` — a
+  `regex.Regex` — inside an optional value, a list, a tuple or a map,
+  `pattern: regex.Regex?`, had Lume ask Rust to compare it, and rustc
+  refused. It is compared by its other fields, as a struct holding the type
+  itself already was.
+
 ## 1.6.0 — logins, uploads, JSON from a type's fields, and a million records
 
 Nine milestones after 1.5.0 (150–158), each made for what `verity-lume`, a

@@ -49,6 +49,23 @@ is none of these — a generic Lume cannot meet, a closure, `dyn Trait`, a
 fixed-size array, an `unsafe` or `async` function — is not offered, and
 `lume crate` says which and why.
 
+## A crate's type in a struct of yours
+
+**A struct may keep a crate's value in a field** — a `regex.Regex`, or a
+`regex.Regex?`, a list of them, a map to them — when the type can be
+copied (Rust's `Clone`) and borrows nothing. A type that cannot be compared
+(no `PartialEq`, as `regex::Regex` has none) takes no part when two of
+your structs are compared with `==`: they are equal when their other fields
+are.
+
+```lume-skip
+import rust.regex
+
+struct Rule:
+  code: Str
+  pattern: regex.Regex?
+```
+
 ## What is promised
 
 `import rust.<crate>`, the `[rust]` table of `lume.toml`, the table above
