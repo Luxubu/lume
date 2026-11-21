@@ -1,0 +1,21 @@
+# a02 — a function that gives an `Iterator` without `yield`, handing back
+# another: its earlier statements keep their lists as lists.
+
+def op(ok: Bool) -> (Int, [Str], [[Int]]) or Error:
+  return Error("no") if not ok
+  (1, ["a", "b"], [])
+
+def items(xs: [Str]) -> Iterator[Str]:
+  for x in xs:
+    yield x
+
+def handed(ok: Bool) -> Iterator[Str]:
+  got: (Int, [Str], Str) = match op(ok):
+    Ok((r, cs, _)) -> (r, cs, "")
+    Error(e) -> (0, [], e.message)
+  more = ["c"]
+  items(got.1 + more)
+
+def main:
+  puts handed(true).to_list
+  puts handed(false).to_list

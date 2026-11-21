@@ -1,0 +1,7 @@
+error: a tuple has no field or method `stdout`
+  --> corpus/m157/b01_tuple_has_no_names.lume:7:11
+  |
+7 |   puts out.stdout
+  |           ^
+  help: a tuple's parts have no names: they are `.0`, `.1` and so on, or named where it is taken apart, as in `(code, out, err) = Process.run(...)?`; this one is `(Int, Str, Str)`
+exit: 1

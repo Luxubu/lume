@@ -1,0 +1,11 @@
+# b02 — `?` after a call on a list's item: the item may be absent, which is
+# what is said, not that `?` was given an `Int`.
+# Meant to FAIL.
+
+def whole(text: Str) -> Int or Error:
+  parts = text.split(".")
+  n = parts[0].to_int?
+  n
+
+def main:
+  puts whole("12.50")

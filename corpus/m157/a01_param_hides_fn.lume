@@ -1,0 +1,23 @@
+# a01 — a parameter, or a binding, named as a function the code calls:
+# Lume calls the function, and so does the Rust it writes.
+
+def batch(id: Int) -> Int = id * 2
+
+def run(batch: Int) -> Int:
+  batch(batch)
+
+struct Shop:
+  stock: Int
+
+  def total(price: Int) -> Int:
+    price(price) * stock
+
+def price(p: Int) -> Int = p + 1
+
+def main:
+  puts run(3)
+  count = 4
+  puts batch(count)
+  batch = 10
+  puts batch(batch)
+  puts Shop(stock: 2).total(5)

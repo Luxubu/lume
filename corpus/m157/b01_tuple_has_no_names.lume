@@ -1,0 +1,8 @@
+# b01 — a tuple's parts have no names: `out.stdout` is refused by Lume, as
+# Rust would refuse it, with how to name them.
+# Meant to FAIL.
+
+def main -> () or Error:
+  out = Process.run("echo", ["hi"])?
+  puts out.stdout
+  ()

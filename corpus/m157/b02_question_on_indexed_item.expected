@@ -1,0 +1,7 @@
+error: this value is a `Str?` — it may be absent, so `.to_int` cannot be called on it directly
+  --> corpus/m157/b02_question_on_indexed_item.lume:7:15
+  |
+7 |   n = parts[0].to_int?
+  |               ^
+  help: unwrap it first: `match` on `Some(x)`/`None`, or `.or(default).to_int`
+exit: 1

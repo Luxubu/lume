@@ -7108,8 +7108,11 @@ impl Gen {
                 let l = Type::List(Box::new(elem));
                 Type::Tuple(vec![l.clone(), l])
             }
+            // lazy, as `map` is: each item's list is made as the chain is
+            // walked, so `db.copy(t, people.flat_map { ... })` never holds
+            // every row at once
             "flat_map" => match self.lambda_body_type(params, &elem, by_ref, None, body).materialized() {
-                Type::List(inner) => Type::List(inner),
+                Type::List(inner) => Type::Iter(inner, false),
                 _ => Type::Unknown,
             },
             // each item through a block that may fail: every value, or the
@@ -8863,7 +8866,15 @@ impl Gen {
             self.out.push_str(&format!("/*@L{}*/", line));
             self.mark_line = line;
         }
+        // a statement before the last wants nothing of the function's result:
+        // a list in it stays a list where the function gives an `Iterator`
+        if !is_tail {
+            self.want.push(Type::Unknown);
+        }
         let r = self.stmt_inner(s, is_tail);
+        if !is_tail {
+            self.want.pop();
+        }
         self.mark_line = saved_mark;
         // the statement around this one goes on at its own line
         if saved_mark > 0 && stmt_line(s).map(|l| l != saved_mark).unwrap_or(false) {
@@ -9418,9 +9429,12 @@ impl Gen {
                         return Err(LumeError::new(e.line, e.col, "this `if` is the function's result but has no `else`")
                             .with_help("add an `else` branch, or add `return` before it if it is not the result"));
                     }
-                    // the function's result type says which enum a bare
-                    // variant name means
-                    self.want.push(self.current_ret.clone());
+                    // the function's result type, at its end, says which enum a
+                    // bare variant name means; a block that is not its end — a
+                    // branch of a binding's `match` — wants what is wanted there
+                    let outer = if self.tail_of_fn { self.current_ret.clone() } else { self.want.last().cloned().unwrap_or(Type::Unknown) };
+                    self.want.push(outer.clone());
+                    let branching = matches!(e.kind, ExprKind::If { .. } | ExprKind::Match { .. });
                     let v = match &e.kind {
                         ExprKind::If { .. } | ExprKind::Match { .. } => {
                             self.at_tail = self.tail_of_fn;
@@ -9430,6 +9444,15 @@ impl Gen {
                     };
                     self.want.pop();
                     let v = v?;
+                    // a bare error where a `T or E` is wanted is its `Err`, as at
+                    // a function's end: `r: Int or Error = if ok: Ok(1) else: Error("no")`
+                    let v = match &outer {
+                        Type::Result(ok, err) if !self.tail_of_fn && !branching => {
+                            let et = self.ty_of(e).materialized();
+                            if et == **err && et != **ok { format!("Err({})", v) } else { v }
+                        }
+                        _ => v,
+                    };
                     self.line(&v);
                 } else {
                     let et0 = self.ty_of(e);
@@ -11259,7 +11282,7 @@ impl Gen {
             }
             "flat_map" => {
                 let f = self.gen_lambda(params, body, &elem, by_ref, false, true, None, lam)?;
-                format!("{}.flat_map({}).collect::<Vec<_>>()", it, f)
+                format!("{}.flat_map({})", it, f)
             }
             "try_map" => {
                 let bt = self.fallible_body_type(params, &elem, by_ref, body);
@@ -11388,6 +11411,13 @@ impl Gen {
         let block_result = matches!(&self.block_ret, Some(Type::Result(..)) | Some(Type::Option(_)));
         let ret = if block_result { self.block_ret.clone().unwrap_or(Type::Unknown) } else { self.current_ret.clone() };
         let at_tail = self.tail_of_fn && (!self.in_block || block_result);
+        // elsewhere, a type the place wants says the same: `r: Int or Error =
+        // if ok: Ok(1) else: Error("no")`
+        let wanted = if at_tail { None } else { self.want.last().cloned().filter(|w| matches!(w, Type::Result(..) | Type::Option(_))) };
+        let (ret, at_tail) = match wanted {
+            Some(w) => (w, true),
+            None => (ret, at_tail),
+        };
         let normalize = |g: &Self, t: Type| -> Type {
             if !at_tail {
                 return t;
@@ -12770,6 +12800,11 @@ impl Gen {
                             .with_help(format!("write `def {}(...) -> Type or Error`, or handle the error with `match` or `.or(default)`", self.current_fn)));
                     }
                     (other, _) => {
+                        // a call that cannot be made says so first: `parts[0].to_int?`
+                        // is a `.to_int` on a `Str?`, not a `?` on an `Int`
+                        if matches!(x.kind, ExprKind::Method { .. }) {
+                            self.expr(x)?;
+                        }
                         return Err(LumeError::new(e.line, e.col, format!("`?` needs an optional value or a `T or E`, but this is a `{}`", type_name(other))));
                     }
                 }
@@ -13244,7 +13279,15 @@ impl Gen {
                             }
                         }
                     }
-                    let callee = if self.paths.contains_key(name) { self.path_of(name) } else { rust_name(name) };
+                    let callee = if self.paths.contains_key(name) {
+                        self.path_of(name)
+                    } else if self.lookup(raw_name).is_some() {
+                        // a parameter or binding of the same name would hide
+                        // the function in Rust: `batch(db, batch)`
+                        format!("self::{}", rust_name(name))
+                    } else {
+                        rust_name(name)
+                    };
                     format!("{}({})", callee, parts.join(", "))
                 } else if let Some(info) = self.structs.get(name).cloned() {
                     let info = self.instantiate_struct(name, &info, args, e.line, e.col)?;
@@ -13297,7 +13340,7 @@ impl Gen {
                     let v = self.expr_owned(&val)?;
                     self.push_scope();
                     self.declare("lume_kf", false, false, t, e.line);
-                    self.move_next_lambda = matches!(name.as_str(), "map" | "filter" | "reject" | "take_while");
+                    self.move_next_lambda = matches!(name.as_str(), "map" | "flat_map" | "filter" | "reject" | "take_while");
                     let body = self.expr(&rw);
                     self.move_next_lambda = false;
                     self.pop_scope();
@@ -13881,9 +13924,15 @@ impl Gen {
                         }
                     }
                     let own = self.methods_for(&rt).map(|m| m.contains_key(name.as_str())).unwrap_or(false);
-                    if !own && is_builtin_name(name) && !matches!(name.as_str(), "to_s" | "to_str") {
-                        return Err(LumeError::new(e.line, e.col, format!("a tuple has no method `{}`", name))
-                            .with_help("a tuple's parts are `.0`, `.1` and so on; for a list of items, use `[...]`"));
+                    if !own && !fits && !matches!(name.as_str(), "to_s" | "to_str") {
+                        // a name that is no built-in, `o.stdout`, is no field
+                        // either: a tuple's parts have no names
+                        let err = LumeError::new(e.line, e.col, format!("a tuple has no {} `{}`", if is_builtin_name(name) { "method" } else { "field or method" }, name));
+                        return Err(if is_builtin_name(name) {
+                            err.with_help("a tuple's parts are `.0`, `.1` and so on; for a list of items, use `[...]`")
+                        } else {
+                            err.with_help(format!("a tuple's parts have no names: they are `.0`, `.1` and so on, or named where it is taken apart, as in `(code, out, err) = Process.run(...)?`; this one is `{}`", type_name(&rt)))
+                        });
                     }
                 }
                 // a list's method an async sequence does not have yet: said

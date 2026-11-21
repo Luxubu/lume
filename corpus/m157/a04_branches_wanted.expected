@@ -1,0 +1,5 @@
+Ok(1)
+Error("no")
+Some("x")
+Error("not one")
+exit: 0

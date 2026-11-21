@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Fixed, five faults the last milestones found**, each of which Lume let
+  through to rustc, or explained wrongly:
+  - a parameter or binding named as a function the code calls —
+    `batch(db, batch)` — hid the function in the Rust Lume writes;
+  - in a function giving an `Iterator`, the lists in a tuple of an earlier
+    statement came out as iterators;
+  - a name read off a tuple, `out.stdout`, was not refused: it is now, with
+    how a tuple's parts are named;
+  - `parts[0].to_int?` said `?` was given an `Int`; it says the item may be
+    absent, as the call without `?` does;
+  - `r: Int or Error = if ok: Ok(1) else: Error("no")` was refused, its
+    branches said to differ; the type wanted says what they are, as a
+    function's result type does at its end.
+- **`flat_map` is a chain**, as `map` is: each item's list is made as it is
+  walked, so `db.copy(target, people.flat_map { ... })` never holds every
+  row at once. Where a list is wanted it is one, as before.
 - **Quicker: the `postgres` package keeps each statement prepared**, one
   table of them a connection, where it prepared it each time it ran:
   planning a query can take longer than running it. A row at a time into a

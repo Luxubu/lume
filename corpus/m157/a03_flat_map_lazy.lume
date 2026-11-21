@@ -1,0 +1,18 @@
+# a03 — `flat_map` is a chain, as `map` is: walked as it is taken, and still
+# a list where one is wanted.
+
+def walk(xs: Iterator[Int]) -> Int:
+  var n = 0
+  for x in xs:
+    n += x
+  n
+
+def main:
+  xs = [[1, 2], [3], []]
+  puts xs.flat_map { |x| x.map { |n| n * 10 }.to_list }
+  all: [Int] = xs.flat_map { |x| x }
+  puts all.len
+  puts walk(xs.flat_map { |x| x })
+  puts xs.flat_map { |x| x }.filter { |n| n > 1 }.to_list
+  words = ["a b", "c"]
+  puts words.flat_map { |w| w.split(" ").to_list }.join("-")

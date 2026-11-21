@@ -179,7 +179,7 @@ an `Int`. See [numbers](numbers.md) for how floats print and sort.
 | `take_while` | block | chain of `T` | items from the start while they pass |
 | `enumerate` | | chain of `(Int, T)` | each item with its position, the position first |
 | `zip` | `[U]`, a range or a sequence | `[(T, U)]`; a chain when called on one | pairs items up; stops at the shorter side, so an endless sequence on either side is fine |
-| `flat_map` | block giving a list | `[U]` | each item becomes a list; the lists are joined |
+| `flat_map` | block giving a list | chain of `U` | each item becomes a list; the lists are joined, each made as the chain is walked |
 | `try_map` | block giving `U or Error` | `[U] or Error` | each item through a block that may fail: every value, or the first failure, and no item after it is tried (Rust's `collect` into a `Result`) |
 | `flatten` | | `[U]` | a `[[U]]` joined into one list, one level deep |
 | `group_by` | block | `{K: [T]}` | items gathered under the key the block gives |

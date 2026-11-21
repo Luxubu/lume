@@ -1,0 +1,15 @@
+# a04 — an `if` or `match` whose branches give the value and the error, or
+# the value and `None`, where the type wanted says which.
+
+def main:
+  ok = true
+  r: Int or Error = if ok: Ok(1) else: Error("no")
+  puts r
+  bad: Int or Error = if not ok: Ok(1) else: Error("no")
+  puts bad
+  m: Str? = if ok: Some("x") else: None
+  puts m
+  n: Int or Error = match 3:
+    1 -> Ok(10)
+    _ -> Error("not one")
+  puts n

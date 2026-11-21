@@ -229,7 +229,9 @@ pub struct Db:
   # with none free — a transaction, or a pool of one — it is an `Error`, as
   # it would wait forever.
   def each(sql: Str, params: [Value]) -> Iterator[Row or Error]:
-    begun = begin_rows(db_id, sql, params)
+    begun: (Int, [Str], Str) = match op("stream", db_id, sql, params, []):
+      Ok((r, cs, _)) -> (r, cs, "")
+      Error(e) -> (0, [], e.message)
     rows_of(begun.0, begun.1, begun.2, short(sql))
 
   # The one row a query gives: an `Error` for none, or for more than one.
@@ -315,13 +317,6 @@ pub struct Db:
   def close -> ():
     _ = op("close", db_id, "", [], [])
     ()
-
-# A query begun for `each`: its channel's number and its columns, or why
-# it did not begin.
-def begin_rows(id: Int, sql: Str, params: [Value]) -> (Int, [Str], Str):
-  match op("stream", id, sql, params, []):
-    Ok((r, cs, _)) -> (r, cs, "")
-    Error(e) -> (0, [], e.message)
 
 # The rows a query sends as they arrive, from the channel set aside under
 # `id`; `why` is the error it began with instead, if it did not begin.
