@@ -1,9 +1,9 @@
 # CSV
 
 > A first-party package, not part of the language: `packages/csv/` in this
-> repository, written in Lume. **A preview**, new in 1.4: its shape may
-> change in a 1.x release, each change listed in `CHANGELOG.md` under
-> **Preview:** ([what is settled](../stability.md#previews)).
+> repository, written in Lume. **Settled in 1.7**, after a preview from
+> 1.4: a program that works with it keeps working across 1.x
+> ([what is settled](../stability.md)).
 > `examples/mdm/` loads a file of 2,000 records with it.
 
 ## Using it

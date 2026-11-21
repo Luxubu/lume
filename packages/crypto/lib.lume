@@ -1,7 +1,7 @@
 # crypto — what an app's logins and keys need: passwords hashed with argon2,
 # SHA-256 and HMAC, random tokens from the operating system, base64 and hex,
 # secrets compared in constant time, and values signed so they cannot be
-# changed unseen. A preview: its shape may change in a 1.x release.
+# changed unseen. Settled in 1.7, but for `sign` and `unsign`, a preview.
 #
 #   stored = crypto.hash_password(password)?          keep this, never the password
 #   crypto.verify_password(attempt, stored)           true for the right one

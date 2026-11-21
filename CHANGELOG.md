@@ -1,12 +1,92 @@
 # Changes
 
-## Unreleased
+## 1.7.0 — what a web app was built on, settled
 
-- **Fixed**: a struct holding a crate's type that has no `==` — a
-  `regex.Regex` — inside an optional value, a list, a tuple or a map,
-  `pattern: regex.Regex?`, had Lume ask Rust to compare it, and rustc
-  refused. It is compared by its other fields, as a struct holding the type
-  itself already was.
+Five milestones after 1.6.0 (159–162 and 164). `verity-lume`, the
+Verity-style web app over Lume and PostgreSQL, grew a master's history and
+undoing a merge, survivorship, a health plan's ids and all sixteen of the
+SOW's rules, and data-quality rules, on 1.6.0 as it was released: four
+milestones of an app, and one fault in the compiler, fixed here. Then each
+preview was looked at against what that app made of it, and most of what
+1.4 to 1.6 added is settled. Nothing settled has changed.
+
+### Install
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.7.0
+./install.sh
+lume run examples/fib.lume
+```
+
+It needs a Rust toolchain (<https://rustup.rs>). On Windows, run it from
+Git's bash. See `docs/install.md`, and on a Mac `docs/macos.md`. Take the
+packages with `tag = "v1.7.0"`; `http`, `json`, `postgres`, `csv`,
+`crypto` and `log` are at 1.7.0.
+
+### Settled in this release
+
+A program that works with these keeps working across 1.x
+([what is settled](docs/stability.md#settled)). None has changed since
+1.6.0; each was used by `verity-lume` for what it is for.
+
+- **The `csv` package** (a preview since 1.4): `csv.read`, `parse`, `rows`,
+  `each`, `Sheet`, `write`, `line`, `field`. `verity-lume` reads every file a
+  steward loads with `csv.each`, a row at a time, a million rows in 40
+  seconds, and writes its export with `csv.line`.
+- **Serving files** (since 1.5): `http.serve_file`, `http.serve_app`,
+  `http.content_type`, `Reply.with_file`. `content_type` may come to know
+  more kinds of file.
+- **Cookies for a server**: `Incoming.cookie`, `Reply.set_cookie`,
+  `Reply.clear_cookie`, which signing in and out are made of. A cookie is
+  set `HttpOnly`, `SameSite=Lax` and for `/`; more of its attributes, as
+  `Secure`, may come as steps of their own.
+- **Uploads and answers made as they are sent**: `Server.whole_bodies`,
+  `Incoming.save_parts`, `save_body`, `respond_parts`, `body_left`,
+  `upload?`, `Part`, and `Request.with_upload` for a client and a test.
+- **The `crypto` package**, but for signed values: passwords, hashes,
+  tokens, `crypto.equal`, encodings.
+- **`Db.each` and `Db.migrate`** in the `postgres` package: a query's rows
+  as they arrive, and SQL files applied once each. The table
+  `lume_migrations` is the package's own.
+- **JSON from a type's fields**: `to_json`, `from_json` and `from_json_at`,
+  how each kind of field and variant is written, and the `…_at` readers,
+  `list_at`, `map_at`, `opt_at` and `within`. `verity-lume`'s API answers
+  and reads its types with them, a hundred calls. A way to name a field
+  differently in JSON may come, as a form of its own.
+
+### Still previews
+
+Each says why in [what is settled](docs/stability.md#previews).
+
+- **The `log` package.** Every field is a `Str`, so a JSON line writes a
+  number as text — `"ms": "41"` — which a log store cannot add up; and a
+  line with no fields still needs `[]`. Both may change.
+- **Signed values**, `crypto.sign` and `crypto.unsign`: nothing has used
+  them yet, and a value that should stop being good after a while, a
+  session say, may want a place in their shape.
+- **Another origin**, `http.preflight` and `Reply.allow_origin`: nothing
+  but an example has used them, as a page served by its own service needs
+  neither.
+
+### Fixed
+
+- A struct holding a crate's type that has no `==` — a `regex.Regex` —
+  inside an optional value, a list, a tuple or a map, `pattern:
+  regex.Regex?`, had Lume ask Rust to compare it, and rustc refused. It is
+  compared by its other fields, as a struct holding the type itself already
+  was. `verity-lume`'s data-quality rules found it
+  (`corpus/m162/a01_crate_type_inside`).
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, 1534 checks and 716 docs examples,
+  byte for byte, on Linux, macOS and Windows (where eleven that drive Unix
+  programs as Unix has them are left out). PostgreSQL's checks run where
+  there is a server: on Linux in CI, and in Docker on a Mac.
+- **`verity-lume`**: its own tests and its check, built and run on the
+  release, and its pages in a browser.
+- **The benchmarks**, all within budget.
+- Installed from a clean copy and run.
 
 ## 1.6.0 — logins, uploads, JSON from a type's fields, and a million records
 

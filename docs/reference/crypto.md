@@ -2,9 +2,9 @@
 
 > A first-party package, not part of the language: `packages/crypto/` in
 > this repository, built on the RustCrypto crates — argon2, sha2, hmac —
-> and getrandom. **A preview**, new in 1.6: its shape may change in a 1.x
-> release, each change listed in `CHANGELOG.md` under **Preview:**
-> ([what is settled](../stability.md#previews)).
+> and getrandom. **Settled in 1.7**, after a preview in 1.6: a program that
+> works with it keeps working across 1.x ([what is settled](../stability.md)).
+> [Signed values](#signed-values) are still a preview.
 
 What an app's logins and keys need, and nothing a beginner can hold wrong:
 no keys to size, no modes to choose.
@@ -62,6 +62,10 @@ HMAC-SHA256 signature. A client may keep it — in a cookie — and give it
 back; `crypto.unsign(secret, signed)` gives the value only if no one without
 the secret changed it, and an `Error` saying so if anyone did. It is signed,
 not hidden: anyone may read the value inside.
+
+*A preview*, new in 1.6, as the rest of the package is not: nothing has
+used it yet, and a value that should stop being good after a while may
+want a place in its shape ([what is settled](../stability.md#previews)).
 
 ## Encodings
 

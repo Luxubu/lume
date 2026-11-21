@@ -1,5 +1,5 @@
 # csv — comma-separated text, as RFC 4180 has it: read into a header and
-# rows, and written back. A preview: its shape may change in a 1.x release.
+# rows, and written back. Settled in 1.7.
 #
 #   sheet = csv.read("people.csv")?
 #   name = sheet.column("name")?

@@ -336,7 +336,8 @@ answers the question a browser asks first — an `OPTIONS` with
 `Access-Control-Request-Method` — with a `204` allowing the usual methods
 and the headers asked for, when the page's origin is one of `origins`, or a
 `403` when it is not; any other request gives `None`, for the program's
-routes:
+routes. *A preview*, new in 1.6, as the rest of serving is not: nothing
+but an example has used them yet ([what is settled](../stability.md#previews)).
 
 ```lume-skip
 def answer(req: http.Incoming) -> http.Reply:

@@ -179,8 +179,8 @@ is an `Error`.
 **`db.each(sql, params)` gives a query's rows as they arrive**, a few
 hundred at a time, never all held at once — an `Iterator[Row or Error]`
 for a `for`, so a table of millions is walked in the memory of a few
-batches: 200,000 rows are read in a tenth of a second in 8 MB. *A
-preview*, new in 1.6.
+batches: 200,000 rows are read in a tenth of a second in 8 MB. New in
+1.6, and settled in 1.7.
 
 ```lume-skip
 for got in db.each("SELECT id, name FROM people ORDER BY id", []):
@@ -207,8 +207,8 @@ reading``. Read the rows first, or use a pool.
 folder**, as Verity applies its `migrations/`: each file not applied yet is
 run, in the order of the names — `001_people.sql`, `002_email.sql` — in a
 transaction of its own, and noted in the table `lume_migrations`, with a
-checksum of its text. It gives the names of the files it ran. *A preview*,
-new in 1.6.
+checksum of its text. It gives the names of the files it ran. New in 1.6,
+and settled in 1.7.
 
 ```lume-skip
 ran = db.migrate("migrations")?

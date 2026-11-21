@@ -1,6 +1,6 @@
 # What is settled, and what may change
 
-Lume is at 1.6, and still growing. This page says which parts of it you can
+Lume is at 1.7, and still growing. This page says which parts of it you can
 build on — write programs in, teach, write tutorials about — and
 what the promise does not cover. It also says how a settled part is allowed
 to change, so that what you write keeps working.
@@ -60,24 +60,28 @@ a release says so; from then on the promise above covers it.
 | Serving HTTP: `http.listen`, `Server`, `Incoming`, `Reply` — settled in 1.2. An `Incoming` and a `Reply` may gain fields, as a `Request` may: build a reply with `http.reply` and its steps; `answer_id` and `server_id` are Lume's own | [HTTP](reference/http.md#serving), lunch 27 |
 | For editors and tools: the fields of `lume check --json`, and the protocol `lume lsp` speaks — settled in 0.8; what a hover or a completion says is not, as no message's words are | [Install](install.md#editors) |
 | The `postgres` package: `connect`, `pool`, `Db` and its statements, `transaction`, `copy`, `Row` and its readers, the parameters, `Value` — settled in 1.4. A `Value` may gain variants as the package reads more of PostgreSQL's types: a `match` on one keeps a `_` arm. What an `Error` says is the server's words, and not promised, as no message's are. `Db.begin`, `Db.finish` and `db_id` are the package's own | [PostgreSQL](reference/postgres.md) |
+| `Db.each`, a query's rows as they arrive, and `Db.migrate`, SQL files applied once each, in the `postgres` package — settled in 1.7. The table `lume_migrations` is the package's own: read it, but do not write to it | [PostgreSQL](reference/postgres.md#rows-as-they-arrive) |
+| The `csv` package: `csv.read`, `parse`, `rows`, `each`, `Sheet`, `write`, `line`, `field` — settled in 1.7 | [CSV](reference/csv.md) |
+| Serving files: `http.serve_file`, `http.serve_app`, `http.content_type`, `Reply.with_file` — settled in 1.7. `content_type` may come to know more kinds of file | [HTTP](reference/http.md#serving-files) |
+| Cookies for a server: `Incoming.cookie`, `Reply.set_cookie`, `Reply.clear_cookie` — settled in 1.7. A cookie is set `HttpOnly`, `SameSite=Lax` and for the path `/`; more of a cookie's attributes may come as steps of their own | [HTTP](reference/http.md#serving) |
+| Uploads and answers made as they are sent: `Server.whole_bodies`, `Incoming.save_parts`, `save_body`, `respond_parts`, `body_left`, `upload?`, `Part`, and `Request.with_upload` — settled in 1.7 | [HTTP](reference/http.md#uploads-and-long-bodies) |
+| The `crypto` package: passwords, hashes, tokens, `crypto.equal`, encodings — settled in 1.7, but for signed values, below | [Crypto](reference/crypto.md) |
+| JSON from a type's fields: the `to_json`, `from_json` and `from_json_at` a struct or enum has in a program using `json`, how each kind of field and variant is written, and the package's `…_at` readers, `list_at`, `map_at`, `opt_at` and `within` — settled in 1.7. A way to give a field another name in JSON may come, as a form of its own; what a failed read says is a message, and not promised | [JSON](reference/json.md#a-types-json-from-its-fields) |
 
 ## Previews
 
 A part added before it has been used enough to be sure of its shape is a
 preview, listed here; its changes are listed under **Preview:**. Serving
-HTTP, a preview in 1.1, is settled since 1.2, and the `postgres` package, a
-preview in 1.3, since 1.4.
+HTTP, a preview in 1.1, is settled since 1.2; the `postgres` package, a
+preview in 1.3, since 1.4; and in 1.7, after a web app was built on them
+(`verity-lume`), most of what 1.4 to 1.6 added. Each part still here says
+why it is.
 
-| part | since | where it is described |
-|---|---|---|
-| The `csv` package: `csv.read`, `parse`, `rows`, `each`, `Sheet`, `write` | 1.4 | [CSV](reference/csv.md) |
-| Serving files: `http.serve_file`, `http.serve_app`, `http.content_type`, `Reply.with_file` | 1.5 | [HTTP](reference/http.md#serving-files) |
-| The `crypto` package: passwords, hashes, tokens, signed values, encodings | 1.6 | [Crypto](reference/crypto.md) |
-| Cookies for a server: `Incoming.cookie`, `Reply.set_cookie`, `Reply.clear_cookie` | 1.6 | [HTTP](reference/http.md#serving) |
-| Uploads and answers made as they are sent: `Server.whole_bodies`, `Incoming.save_parts`, `save_body`, `respond_parts`, `body_left`, `upload?`, `Part`; `Request.with_upload`; `http.preflight` and `Reply.allow_origin` | 1.6 | [HTTP](reference/http.md#uploads-and-long-bodies) |
-| `Db.each`, a query's rows as they arrive, and `Db.migrate`, SQL files applied once each, in the `postgres` package | 1.6 | [PostgreSQL](reference/postgres.md#rows-as-they-arrive) |
-| The `log` package: `log.debug`, `info`, `warning`, `error`, `with`, `Logger`, `Level`, `enabled?`, `LUME_LOG` and `LUME_LOG_FORMAT` | 1.6 | [Log](reference/log.md) |
-| JSON from a type's fields: the `to_json`, `from_json` and `from_json_at` a struct or enum has in a program using `json`, how each kind of field and variant is written, and the package's `…_at` readers, `list_at`, `map_at`, `opt_at` and `within` | 1.6 | [JSON](reference/json.md#a-types-json-from-its-fields) |
+| part | since | why it is still a preview | where it is described |
+|---|---|---|---|
+| The `log` package: `log.debug`, `info`, `warning`, `error`, `with`, `Logger`, `Level`, `enabled?`, `LUME_LOG` and `LUME_LOG_FORMAT` | 1.6 | every field is a `Str`, so a JSON line writes a number as text, `"ms": "41"`, which a log store cannot add up; and a line with no fields still needs `[]`. Both may change | [Log](reference/log.md) |
+| Signed values in the `crypto` package: `crypto.sign`, `crypto.unsign` | 1.6 | nothing has used them yet; a value that should stop being good after a while, a session say, may want a place in their shape | [Crypto](reference/crypto.md#signed-values) |
+| Another origin: `http.preflight`, `Reply.allow_origin` | 1.6 | nothing has used them yet but an example: a page served by its own service, as `verity-lume`'s is, needs neither | [HTTP](reference/http.md#another-origin) |
 
 ## Not covered by the promise
 
