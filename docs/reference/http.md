@@ -55,6 +55,7 @@ new one, as Rust's `reqwest::RequestBuilder` does:
 | `.with_body(text, content_type)` | a body, with its `Content-Type` |
 | `.with_file(path, content_type)` | a file as the body, read as it is sent, never held whole; its length goes first, as `Content-Length` |
 | `.with_form(pairs)` | a form as the body, `[(Str, Str)]` written as `http.form` writes it, as `application/x-www-form-urlencoded` |
+| `.with_upload(fields, files)` | a form with files, as a browser sends an upload (`multipart/form-data`): `fields` are names and values, `files` are names, paths and types (`""` for `application/octet-stream`); each file is read as it is sent, and the length of it all goes first |
 | `.with_query(pairs)` | names and values added to the URL's query — after a `?`, or the query it has, and before a `#fragment` |
 | `.timeout(ms)` | how long to wait for an answer, in milliseconds |
 
@@ -210,6 +211,7 @@ def main -> () or Error:
 | `requests` | every request as it comes, for a `for`, until the server is closed |
 | `incoming` | the same as an async sequence: in async code, other tasks go on while it waits |
 | `close` | stops listening; an `accept` waiting then gives an `Error` |
+| `whole_bodies(up_to)` | the same server, reading a body whole only up to `up_to` bytes: a longer one, and any upload, is left to be [saved as it arrives](#uploads-and-long-bodies) |
 
 **Each request is an `Incoming`**, its body read whole before it is given:
 
@@ -218,11 +220,13 @@ def main -> () or Error:
 | `method`, `path` | `"GET"`, `"/menu"`: the path without its query, as it was sent — `%20` stays `%20`; `http.decode` reads it |
 | `query` | what follows `?` in the URL, as it was sent; `""` for none |
 | `headers`, `header(name)` | as a `Response`'s: names in lower case, found in any case |
-| `body`, `json` | the body as text, or parsed: an `Error` for a body that is not JSON, ``the body is not JSON: ...`` with the parser's words |
+| `body`, `json` | the body as text, or parsed: an `Error` for a body that is not JSON, ``the body is not JSON: ...`` with the parser's words. On a server that reads [`whole_bodies`](#uploads-and-long-bodies) up to a length, an upload or a longer body is not read: `body` is `""` and `json` says how to read it |
+| `body_left`, `upload?` | whether the body was left unread, and whether it is a form with files |
 | `params` | the query's names and values, decoded as `http.parse_form` decodes them |
 | `cookie(name)` | `Str?`: the value of the cookie of that name the request sent, read from its `Cookie` header |
 | `form` | a form sent as the body, decoded the same way |
 | `respond(reply)` | sends the answer: `() or Error` |
+| `respond_parts(reply, parts)` | sends the answer with a body made as it is sent ([below](#an-answer-sent-as-it-is-made)) |
 
 **A request is answered once**: a second `respond` is an `Error` — ``GET
 /menu has been answered already`` — and so is a status outside 100 to 599:
@@ -259,6 +263,93 @@ listens on a port the system picks, and a task makes the requests it
 answers. `examples/notes/` is a whole service: notes kept in a JSON file,
 a task per request on one `shared var` store, and every method a REST
 service needs.
+
+### Uploads and long bodies
+
+**`http.listen` gives a server that reads every body whole. One that takes
+uploads says how much it reads whole, `server.whole_bodies(up_to)`: a longer
+body, and any upload, is then left for the handler to write to disk as it
+arrives**, never held whole, as Rails and Django spool an upload to a file:
+
+```lume-skip
+server = http.listen("0.0.0.0:8080")?.whole_bodies(8 * 1024 * 1024)
+```
+
+On such a server:
+
+| on an `Incoming` | gives | |
+|---|---|---|
+| `req.save_parts(dir, most)` | `[Part] or Error` | a form with files (`multipart/form-data`): each file written to the folder `dir`, made if missing, as `1-people.csv`, `2-logo.png` — its number, then its name with any folder and odd character taken out; each value kept as text, up to a megabyte |
+| `req.save_body(path, most)` | `Int or Error` | the body written to `path` byte for byte, its length in bytes; a body read whole already is written as its text |
+
+Either is an `Error` once the body passes `most` bytes — ``the upload is more
+than 1048576 bytes`` — and then no file of it is left: answer it with a
+`413`. A body can be read once. Each `Part` has:
+
+| | |
+|---|---|
+| `name` | the form's name for it |
+| `file_name` | `Str?`: the file's name as the client gave it, `None` for a value |
+| `content_type` | what it is, as the client said; `text/plain` when it did not |
+| `file` | `Str?`: where it was written, `None` for a value |
+| `value` | a value's text; `""` for a file |
+| `size` | its length in bytes |
+
+```lume-skip
+("POST", "/batches") ->
+  match req.save_parts("uploads/#{id}", 100 * 1024 * 1024):
+    Error(e) -> http.reply(413, e.message)
+    Ok(parts) -> load(parts)
+```
+
+A file is kept byte for byte, an image as much as text. On a server that
+reads every body whole, as `listen` gives, an upload has been read already
+— as text, which an image is not — and `save_parts` says to listen with
+`whole_bodies`.
+
+### An answer sent as it is made
+
+**`req.respond_parts(reply, parts)` sends `reply`'s status and headers, then
+a body of `parts`, each sent as the sequence makes it**, in chunks, as
+HTTP/1.1 sends a body whose length is not known (`Transfer-Encoding:
+chunked`): an export of a million rows, never held whole. `parts` is an
+`Iterator[Str]`, as a generator gives; the reply's own body is set aside.
+
+```lume-skip
+def rows(db: Db) -> Iterator[Str]:
+  yield "id,name\n"
+  for m in masters(db):
+    yield "#{m.id},#{m.name}\n"
+
+req.respond_parts(http.reply(200, "").with_body("", "text/csv"), rows(db))?
+```
+
+It is a call on the request, not a `Reply`, because the sequence is walked
+while the request is answered: a generator may read what its caller lent it.
+
+### Another origin
+
+A page served from one origin that calls a service on another is let read
+the answer only when the answer says so. `.allow_origin(origin)` on a
+`Reply` says it (`"*"` for any), and **`http.preflight(req, origins)`**
+answers the question a browser asks first — an `OPTIONS` with
+`Access-Control-Request-Method` — with a `204` allowing the usual methods
+and the headers asked for, when the page's origin is one of `origins`, or a
+`403` when it is not; any other request gives `None`, for the program's
+routes:
+
+```lume-skip
+def answer(req: http.Incoming) -> http.Reply:
+  match http.preflight(req, ["https://app.example"]):
+    Some(r) -> return r
+    None -> ()
+  routes(req).allow_origin("https://app.example")
+```
+
+`examples/uploads/` is a service and its own client: a form with a value, a
+text file and an image; a file over the limit; a body longer than
+the server reads whole; an export of 100,000 rows; and a browser's question from two
+origins.
 
 ### Serving files
 
@@ -300,5 +391,6 @@ Each of these could come later without changing what is here:
   `Cookie` and `Set-Cookie` headers yourself; a server has `req.cookie`
   and `.set_cookie`. A cookie with a `Domain`, or `Secure` for `https://`,
   is a `Set-Cookie` header written as `.header` writes any.
-- **For serving**: TLS (`https://`), a body read as it arrives, and
-  answers sent as they are made.
+- **For serving**: TLS (`https://`): serve behind a proxy that has it, as
+  most services do. A body read a line at a time as it arrives, rather
+  than saved: save it, then read the file.

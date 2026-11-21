@@ -9,6 +9,8 @@ test a request gets a form, or a query ... ok
 test what a file is, by its name ... ok
 test a folder's files, and nothing outside it ... ok
 test a cookie sent, and one set ... ok
+test a browser's question first, from an origin allowed or not ... ok
+test a body left unread says how to read it ... ok
 
-11 tests: 11 passed, 0 failed
+13 tests: 13 passed, 0 failed
 exit: 0

@@ -56,34 +56,44 @@ pub struct Request:
   timeout_ms: Int
   # a file to send as the body, read as it is sent; "" for none
   body_file: Str
+  # a form with files, sent as `multipart/form-data`: each part's name, then
+  # its value, or a file's path and its type ("" for a value)
+  upload: [(Str, Str, Str)]
 
   # one more header; of two with one name, in any case, the later is sent
-  def header(name: Str, value: Str) -> Request = Request(method: method, url: url, headers: headers + [(name, value)], body: body, timeout_ms: timeout_ms, body_file: body_file)
+  def header(name: Str, value: Str) -> Request = Request(method: method, url: url, headers: headers + [(name, value)], body: body, timeout_ms: timeout_ms, body_file: body_file, upload: upload)
 
   # a body, and what it is
   # (a body's `Content-Type` takes the place of one an earlier body gave)
-  def with_body(text: Str, content_type: Str) -> Request = Request(method: method, url: url, headers: typed(content_type), body: text, timeout_ms: timeout_ms, body_file: "")
+  def with_body(text: Str, content_type: Str) -> Request = Request(method: method, url: url, headers: typed(content_type), body: text, timeout_ms: timeout_ms, body_file: "", upload: [])
 
   # a file as the body, read as it is sent rather than held whole
-  def with_file(path: Str, content_type: Str) -> Request = Request(method: method, url: url, headers: typed(content_type), body: "", timeout_ms: timeout_ms, body_file: path)
+  def with_file(path: Str, content_type: Str) -> Request = Request(method: method, url: url, headers: typed(content_type), body: "", timeout_ms: timeout_ms, body_file: path, upload: [])
 
   # the headers, with `Content-Type` said once, as `content_type`
   def typed(content_type: Str) -> [(Str, Str)] = headers.reject { |h| h.0.downcase == "content-type" }.to_list + [("Content-Type", content_type)]
+
+  # a form with files as the body, as a browser sends an upload: `fields`
+  # are names and values, `files` are names, paths and types. Each file is
+  # read as it is sent. `with_body` and `with_file` are set aside.
+  def with_upload(fields: [(Str, Str)], files: [(Str, Str, Str)]) -> Request:
+    parts = fields.map { |n, v| (n, v, "") }.to_list + files.map { |n, path, t| (n, path, if t == "": "application/octet-stream" else: t) }.to_list
+    Request(method: method, url: url, headers: headers.reject { |h| h.0.downcase == "content-type" }.to_list, body: "", timeout_ms: timeout_ms, body_file: "", upload: parts)
 
   # a form as the body: `a=1&b=two+words`, as a browser sends one
   def with_form(pairs: [(Str, Str)]) -> Request = with_body(form(pairs), "application/x-www-form-urlencoded")
 
   # a query added to the URL, after a `?` or the query it has
   def with_query(pairs: [(Str, Str)]) -> Request:
-    return Request(method: method, url: url, headers: headers, body: body, timeout_ms: timeout_ms, body_file: body_file) if pairs.empty?
+    return Request(method: method, url: url, headers: headers, body: body, timeout_ms: timeout_ms, body_file: body_file, upload: upload) if pairs.empty?
     # the query goes before a `#fragment`, which is never sent
     (base, fragment) = match url.index_of("#"):
       Some(i) -> (url.slice(0, i), url.slice(i, url.len))
       None -> (url, "")
     sep = if not base.contains?("?"): "?" elif base.ends_with?("?") or base.ends_with?("&"): "" else: "&"
-    Request(method: method, url: "#{base}#{sep}#{form(pairs)}#{fragment}", headers: headers, body: body, timeout_ms: timeout_ms, body_file: body_file)
+    Request(method: method, url: "#{base}#{sep}#{form(pairs)}#{fragment}", headers: headers, body: body, timeout_ms: timeout_ms, body_file: body_file, upload: upload)
 
-  def timeout(ms: Int) -> Request = Request(method: method, url: url, headers: headers, body: body, timeout_ms: ms, body_file: body_file)
+  def timeout(ms: Int) -> Request = Request(method: method, url: url, headers: headers, body: body, timeout_ms: ms, body_file: body_file, upload: upload)
 
   # Makes it and waits for the whole answer.
   def send -> Response or Error:
@@ -105,7 +115,7 @@ pub struct Request:
 
   # The same as `send`, waited for in async code: other tasks go on.
   async def fetch -> Response or Error:
-    req = Request(method: method, url: url, headers: headers, body: body, timeout_ms: timeout_ms, body_file: body_file)
+    req = Request(method: method, url: url, headers: headers, body: body, timeout_ms: timeout_ms, body_file: body_file, upload: upload)
     t = spawn: req.send
     await t
 
@@ -163,14 +173,51 @@ pub struct Request:
     hs = sent(headers)
     b = body
     f = body_file
+    up = upload
     ms = timeout_ms
     raw: (Int, [(Str, Str)], Int) or Error = rust:
       {
+        use std::io::Read;
         let mut req = ureq::request(&m, &u).timeout(std::time::Duration::from_millis(ms.max(0) as u64));
         for (k, v) in hs.iter() {
             req = req.set(k, v);
         }
-        let got = if !f.is_empty() {
+        let got = if !up.is_empty() {
+            // a form with files: each part's head, then its value or its
+            // file as it is read, and the length of it all said first
+            let boundary = format!("lume-{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+            let mut pieces: Vec<::std::boxed::Box<dyn std::io::Read + Send>> = Vec::new();
+            let mut len: u64 = 0;
+            let mut failed: Option<String> = None;
+            for (name, v, t) in up.iter() {
+                let quoted = |x: &str| x.replace('\\', "\\\\").replace('"', "\\\"");
+                if t.is_empty() {
+                    let text = format!("--{}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{}\r\n", boundary, quoted(name), v);
+                    len += text.len() as u64;
+                    pieces.push(::std::boxed::Box::new(std::io::Cursor::new(text.into_bytes())));
+                } else {
+                    let file_name = std::path::Path::new(v.as_str()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let head = format!("--{}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n", boundary, quoted(name), quoted(&file_name), t);
+                    match std::fs::File::open(v.as_str()) {
+                        Ok(file) => {
+                            len += head.len() as u64 + file.metadata().map(|md| md.len()).unwrap_or(0) + 2;
+                            pieces.push(::std::boxed::Box::new(std::io::Cursor::new(head.into_bytes())));
+                            pieces.push(::std::boxed::Box::new(file));
+                            pieces.push(::std::boxed::Box::new(std::io::Cursor::new(b"\r\n".to_vec())));
+                        }
+                        Err(e) => { failed = Some(format!("{} {}: cannot read `{}`: {}", m, u, v, lume_io(&e))); break; }
+                    }
+                }
+            }
+            if let Some(why) = failed {
+                return Err(Error { message: why });
+            }
+            let end = format!("--{}--\r\n", boundary);
+            len += end.len() as u64;
+            pieces.push(::std::boxed::Box::new(std::io::Cursor::new(end.into_bytes())));
+            let body = pieces.into_iter().fold(::std::boxed::Box::new(std::io::empty()) as ::std::boxed::Box<dyn std::io::Read + Send>, |a, b| ::std::boxed::Box::new(a.chain(b)));
+            req.set("Content-Type", &format!("multipart/form-data; boundary={}", boundary)).set("Content-Length", &len.to_string()).send(body)
+        } else if !f.is_empty() {
             // the file goes as it is read, with its length said first
             match std::fs::File::open(&f) {
                 Ok(file) => {
@@ -235,7 +282,7 @@ pub struct Opened:
 
 # A request to make: `http.request("GET", url)`, then `.header`, `.with_body`
 # and `.timeout` as needed.
-pub def request(method: Str, url: Str) -> Request = Request(method: method, url: url, headers: [], body: "", timeout_ms: 30000, body_file: "")
+pub def request(method: Str, url: Str) -> Request = Request(method: method, url: url, headers: [], body: "", timeout_ms: 30000, body_file: "", upload: [])
 
 pub def get(url: Str) -> Response or Error = request("GET", url).send
 
@@ -251,7 +298,7 @@ pub def post_json(url: Str, doc: Json) -> Response or Error = post(url, json.sho
 
 # Any method, headers of your own, and a body ("" for none).
 pub def send(method: Str, url: Str, headers: [(Str, Str)], body: Str) -> Response or Error:
-  Request(method: method, url: url, headers: headers, body: body, timeout_ms: 30000, body_file: "").send
+  Request(method: method, url: url, headers: headers, body: body, timeout_ms: 30000, body_file: "", upload: []).send
 
 # ---- Encoding: URLs and forms ---------------------------------------------
 
@@ -336,6 +383,10 @@ def unescape(text: Str, plus: Bool) -> Str or Error:
 #   for req in server.requests:
 #     req.respond(http.reply(200, "hello from #{req.path}"))?
 #
+#   server = http.listen(address)?.whole_bodies(8 * 1024 * 1024)
+#   parts = req.save_parts("uploads", most)?  # an upload, written as it arrives
+#   req.respond_parts(reply, rows())?         # a body made as it is sent
+#
 # It is built on the Rust crate tiny_http.
 
 # A server listening for requests, from `http.listen`.
@@ -345,12 +396,23 @@ pub struct Server:
   port: Int
   # the server, set aside under a number; Lume's own
   server_id: Int
+  # the longest body `accept` reads whole; -1, as `listen` gives, for any.
+  # Set with `whole_bodies`
+  whole_up_to: Int
 
-  # Waits for the next request, and gives it with its whole body read.
-  # An `Error` once the server is closed.
+  # The same server, reading a body whole only up to `up_to` bytes: a
+  # longer one, and any upload (`multipart/form-data`), is left for
+  # `save_body` or `save_parts` to write to disk as it arrives.
+  def whole_bodies(up_to: Int) -> Server = Server(address: address, port: port, server_id: server_id, whole_up_to: up_to.max(0))
+
+  # Waits for the next request, and gives it with its whole body read —
+  # unless the server reads `whole_bodies` up to a length, and it is an
+  # upload or longer, which is left for `save_parts` or `save_body` to write
+  # to disk as it arrives. An `Error` once the server is closed.
   def accept -> Incoming or Error:
     id = server_id
-    raw: (Str, Str, [(Str, Str)], Str, Int) or Error = rust:
+    whole = whole_up_to
+    raw: (Str, Str, [(Str, Str)], Str, Bool, Int) or Error = rust:
       {
         use std::io::Read;
         let s = lume_held().lock().unwrap().get(&id).and_then(|b| b.downcast_ref::<std::sync::Arc<tiny_http::Server>>()).cloned();
@@ -361,21 +423,27 @@ pub struct Server:
               let method = r.method().to_string();
               let url = r.url().to_string();
               let names: Vec<(String, String)> = r.headers().iter().map(|h| (h.field.as_str().as_str().to_lowercase(), h.value.as_str().to_string())).collect();
-              let mut b = Vec::new();
-              match r.as_reader().read_to_end(&mut b) {
-                Ok(_) => Ok((method, url, names, String::from_utf8_lossy(&b).into_owned(), lume_hold(r))),
-                Err(e) => Err(Error { message: format!("reading the body of {} {}: {}", method, url, e) }),
+              let upload = whole >= 0 && names.iter().any(|(k, v)| k == "content-type" && v.to_lowercase().starts_with("multipart/form-data"));
+              let long = whole >= 0 && r.body_length().map(|n| n as i64 > whole).unwrap_or(false);
+              if upload || long {
+                Ok((method, url, names, String::new(), true, lume_hold(r)))
+              } else {
+                let mut b = Vec::new();
+                match r.as_reader().read_to_end(&mut b) {
+                  Ok(_) => Ok((method, url, names, String::from_utf8_lossy(&b).into_owned(), false, lume_hold(r))),
+                  Err(e) => Err(Error { message: format!("reading the body of {} {}: {}", method, url, e) }),
+                }
               }
             }
             Err(e) => Err(Error { message: format!("the server stopped: {}", e) }),
           },
         }
       }
-    (method, url, got, body, rid) = raw?
+    (method, url, got, body, left, rid) = raw?
     (path, query) = match url.index_of("?"):
       Some(i) -> (url.slice(0, i), url.slice(i + 1, url.len))
       None -> (url, "")
-    Incoming(method: method, path: path, query: query, headers: got, body: body, answer_id: rid)
+    Incoming(method: method, path: path, query: query, headers: got, body: body, body_left: left, answer_id: rid)
 
   # Every request, as it comes, until the server is closed: for a `for`.
   def requests -> Iterator[Incoming]:
@@ -386,7 +454,7 @@ pub struct Server:
 
   # The same, waited for in async code: other tasks go on meanwhile.
   async def incoming -> Iterator[Incoming]:
-    s = Server(address: address, port: port, server_id: server_id)
+    s = Server(address: address, port: port, server_id: server_id, whole_up_to: whole_up_to)
     while true:
       t = spawn: s.accept
       match await t:
@@ -414,7 +482,11 @@ pub struct Incoming:
   query: Str
   # names in lower case, in the order the client sent them
   headers: [(Str, Str)]
+  # the body, read whole; "" when it was left to be saved (`body_left`)
   body: Str
+  # an upload, or a body longer than the server reads whole: not read yet,
+  # for `save_parts` or `save_body` to write to disk as it arrives
+  body_left: Bool
   # the connection waiting for the answer; Lume's own
   answer_id: Int
 
@@ -423,7 +495,204 @@ pub struct Incoming:
     headers.find { |k, _| k == n }.map { |kv| kv.1 }
 
   # the body, parsed as JSON
-  def json -> Json or Error = json.parse(body).map_error { |e| Error("the body is not JSON: #{e.message}") }
+  def json -> Json or Error:
+    return Error(left_why()) if body_left
+    json.parse(body).map_error { |e| Error("the body is not JSON: #{e.message}") }
+
+  # why `body` is empty, when it was left to be saved
+  def left_why -> Str:
+    if upload?:
+      return "the body is an upload: save it with `save_parts`"
+    "the body is #{header("content-length").or("more")} bytes, more than this server reads whole: save it with `save_body`"
+
+  # whether the body is a form with files, `multipart/form-data`
+  def upload? -> Bool = header("content-type").or("").downcase.starts_with?("multipart/form-data")
+
+  # The body written to the file `path` as it arrives, never held whole: its
+  # length in bytes, or an `Error` once it is longer than `most` (and then
+  # no file is left). The body can be read once.
+  def save_body(path: Str, most: Int) -> Int or Error:
+    if not body_left:
+      return Error("the body is #{body.len} bytes, more than #{most}") if body.len > most
+      File.write(path, body)?
+      return body.len
+    id = answer_id
+    what = "#{method} #{self.path}"
+    to = path
+    raw: Int or Error = rust:
+      {
+        use std::io::{Read, Write};
+        let taken = lume_held().lock().unwrap().remove(&id);
+        match taken {
+          None => Err(Error { message: format!("{} has been answered already", what) }),
+          Some(mut r) => {
+            let got = (|| -> Result<i64, String> {
+              let req = r.downcast_mut::<tiny_http::Request>().ok_or_else(|| String::from("not a request"))?;
+              let mut out = std::fs::File::create(&*to).map_err(|e| format!("cannot write `{}`: {}", to, lume_io(&e)))?;
+              let mut buf = vec![0u8; 64 * 1024];
+              let mut n: i64 = 0;
+              loop {
+                let k = req.as_reader().read(&mut buf).map_err(|e| format!("reading the body of {}: {}", what, e))?;
+                if k == 0 { break; }
+                n += k as i64;
+                if n > most {
+                  return Err(format!("the body is more than {} bytes", most));
+                }
+                out.write_all(&buf[..k]).map_err(|e| format!("cannot write `{}`: {}", to, lume_io(&e)))?;
+              }
+              Ok(n)
+            })();
+            lume_held().lock().unwrap().insert(id, r);
+            if got.is_err() {
+              let _ = std::fs::remove_file(&*to);
+            }
+            got.map_err(|m| Error { message: m })
+          }
+        }
+      }
+    raw
+
+  # An upload's parts, `multipart/form-data`, as a browser's form sends
+  # them: each file written to the folder `dir` as it arrives, never held
+  # whole, and each value kept as text. An `Error` once they come to more
+  # than `most` bytes, and then no file is left. The body can be read once.
+  def save_parts(dir: Str, most: Int) -> [Part] or Error:
+    ct = header("content-type").or("")
+    return Error("the body is not an upload (`multipart/form-data`), but #{if ct == "": "has no type" else: "`#{ct}`"}") if not upload?
+    boundary = ct.split(";").map { |p| p.trim }.find { |p| p.downcase.starts_with?("boundary=") }.map { |p| p.slice(9, p.len - 9).trim.replace("\"", "") }.or("")
+    return Error("the upload says no `boundary`") if boundary == ""
+    return Error("the upload was read whole, as `http.listen` reads every body: listen with `.whole_bodies(up_to)` to have uploads left to `save_parts`") if not body_left
+    Dir.make(dir)?
+    id = answer_id
+    what = "#{method} #{path}"
+    folder = dir
+    raw: [(Str, Str?, Str, Str?, Str, Int)] or Error = rust:
+      {
+        use std::io::{Read, Write};
+        let taken = lume_held().lock().unwrap().remove(&id);
+        match taken {
+          None => Err(Error { message: format!("{} has been answered already", what) }),
+          Some(mut r) => {
+            let mut saved: Vec<String> = Vec::new();
+            let got = (|| -> Result<Vec<(String, Option<String>, String, Option<String>, String, i64)>, String> {
+              let req = r.downcast_mut::<tiny_http::Request>().ok_or_else(|| String::from("not a request"))?;
+              let reader = req.as_reader();
+              let find = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
+              // every delimiter after the first follows a line break: one
+              // put before the body makes the first look the same
+              let delim = format!("\r\n--{}", boundary).into_bytes();
+              let mut buf: Vec<u8> = b"\r\n".to_vec();
+              let mut chunk = vec![0u8; 64 * 1024];
+              let mut read: i64 = 0;
+              let mut more = |buf: &mut Vec<u8>, read: &mut i64| -> Result<bool, String> {
+                let k = reader.read(&mut chunk).map_err(|e| format!("reading the upload of {}: {}", what, e))?;
+                *read += k as i64;
+                if *read > most {
+                  return Err(format!("the upload is more than {} bytes", most));
+                }
+                buf.extend_from_slice(&chunk[..k]);
+                Ok(k > 0)
+              };
+              // up to the first part
+              loop {
+                if let Some(at) = find(&buf, &delim) { buf.drain(..at + delim.len()); break; }
+                if buf.len() > 64 * 1024 { return Err(String::from("the upload has no part where it should begin")); }
+                if !more(&mut buf, &mut read)? { return Err(String::from("the upload ends before its first part")); }
+              }
+              let mut parts = Vec::new();
+              loop {
+                while buf.len() < 2 {
+                  if !more(&mut buf, &mut read)? { return Err(String::from("the upload ends without its last line")); }
+                }
+                if buf.starts_with(b"--") { break; }
+                if !buf.starts_with(b"\r\n") { return Err(String::from("the upload has a part that does not begin on a line of its own")); }
+                buf.drain(..2);
+                // the part's head, to a blank line
+                let head_end = loop {
+                  if let Some(at) = find(&buf, b"\r\n\r\n") { break at; }
+                  if buf.len() > 16 * 1024 { return Err(String::from("the upload has a part whose head is too long")); }
+                  if !more(&mut buf, &mut read)? { return Err(String::from("the upload ends in the head of a part")); }
+                };
+                let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+                buf.drain(..head_end + 4);
+                let mut name = String::new();
+                let mut file_name: Option<String> = None;
+                let mut kind = String::from("text/plain");
+                for line in head.split("\r\n") {
+                  let (k, v) = match line.split_once(':') { Some(kv) => kv, None => continue };
+                  match k.trim().to_lowercase().as_str() {
+                    "content-disposition" => {
+                      for p in v.split(';').skip(1) {
+                        if let Some((pk, pv)) = p.split_once('=') {
+                          let pv = pv.trim().trim_matches('"').to_string();
+                          match pk.trim().to_lowercase().as_str() {
+                            "name" => name = pv,
+                            "filename" => file_name = Some(pv),
+                            _ => {}
+                          }
+                        }
+                      }
+                    }
+                    "content-type" => kind = v.trim().to_string(),
+                    _ => {}
+                  }
+                }
+                // a file goes to disk under a name of its own, its folders and
+                // anything odd taken out; a value is kept, up to a megabyte
+                let mut out: Option<std::fs::File> = None;
+                let mut path: Option<String> = None;
+                if let Some(f) = &file_name {
+                  let base = f.rsplit(|c| c == '/' || c == '\\').next().unwrap_or("");
+                  let safe: String = base.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' }).collect();
+                  let safe = safe.trim_start_matches('.').to_string();
+                  let at = format!("{}/{}-{}", folder, parts.len() + 1, if safe.is_empty() { String::from("upload") } else { safe });
+                  out = Some(std::fs::File::create(&at).map_err(|e| format!("cannot write `{}`: {}", at, lume_io(&e)))?);
+                  saved.push(at.clone());
+                  path = Some(at);
+                }
+                let mut value: Vec<u8> = Vec::new();
+                let mut size: i64 = 0;
+                let mut keep = |bytes: &[u8], out: &mut Option<std::fs::File>, value: &mut Vec<u8>, size: &mut i64| -> Result<(), String> {
+                  *size += bytes.len() as i64;
+                  match out {
+                    Some(o) => o.write_all(bytes).map_err(|e| format!("cannot write the upload: {}", lume_io(&e))),
+                    None => {
+                      if value.len() + bytes.len() > 1024 * 1024 {
+                        return Err(format!("the value `{}` of the upload is more than a megabyte: send it as a file", name));
+                      }
+                      value.extend_from_slice(bytes);
+                      Ok(())
+                    }
+                  }
+                };
+                loop {
+                  if let Some(at) = find(&buf, &delim) {
+                    keep(&buf[..at], &mut out, &mut value, &mut size)?;
+                    buf.drain(..at + delim.len());
+                    break;
+                  }
+                  // all but what could be the start of the delimiter
+                  let safe = buf.len().saturating_sub(delim.len() - 1);
+                  if safe > 0 {
+                    keep(&buf[..safe], &mut out, &mut value, &mut size)?;
+                    buf.drain(..safe);
+                  }
+                  if !more(&mut buf, &mut read)? { return Err(format!("the upload ends in the middle of `{}`", name)); }
+                }
+                let text = if path.is_some() { String::new() } else { String::from_utf8_lossy(&value).into_owned() };
+                parts.push((name, file_name, kind, path, text, size));
+              }
+              Ok(parts)
+            })();
+            lume_held().lock().unwrap().insert(id, r);
+            if got.is_err() {
+              for f in &saved { let _ = std::fs::remove_file(f); }
+            }
+            got.map_err(|m| Error { message: m })
+          }
+        }
+      }
+    raw?.map { |name, file_name, kind, file, value, size| Part(name: name, file_name: file_name, content_type: kind, file: file, value: value, size: size) }.to_list
 
   # the query's names and values, decoded: `?q=pie&n=2` gives
   # `[("q", "pie"), ("n", "2")]`
@@ -474,6 +743,61 @@ pub struct Incoming:
       }
     done
 
+  # Sends the answer with a body of `parts`, each sent as the sequence makes
+  # it, in chunks, as HTTP/1.1 sends a body whose length is not known: an
+  # export of a million rows, never held whole. `r` gives the status and
+  # headers; its body is set aside.
+  def respond_parts(r: Reply, parts: Iterator[Str]) -> () or Error:
+    return Error("#{r.status} is not an HTTP status: one from 100 to 599") if r.status < 100 or r.status > 599
+    id = answer_id
+    status = r.status
+    hs = sent(r.headers)
+    what = "#{method} #{path}"
+    done: () or Error = rust:
+      {
+        let r = lume_held().lock().unwrap().remove(&id).and_then(|b| b.downcast::<tiny_http::Request>().ok());
+        match r {
+          None => Err(Error { message: format!("{} has been answered already", what) }),
+          Some(r) => {
+            // the parts, read as bytes as tiny_http asks for them
+            struct Parts<I: Iterator<Item = String>> { it: I, cur: Vec<u8>, at: usize }
+            impl<I: Iterator<Item = String>> std::io::Read for Parts<I> {
+              fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                while self.at >= self.cur.len() {
+                  match self.it.next() {
+                    Some(p) => { self.cur = p.into_bytes(); self.at = 0; }
+                    None => return Ok(0),
+                  }
+                }
+                let n = buf.len().min(self.cur.len() - self.at);
+                buf[..n].copy_from_slice(&self.cur[self.at..self.at + n]);
+                self.at += n;
+                Ok(n)
+              }
+            }
+            let heads: Vec<tiny_http::Header> = hs.iter().filter_map(|(k, v)| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).ok()).collect();
+            let resp = tiny_http::Response::new(tiny_http::StatusCode(status as u16), heads, Parts { it: parts, cur: Vec::new(), at: 0 }, None, None);
+            (*r).respond(resp).map_err(|e| Error { message: format!("answering {}: {}", what, e) })
+          }
+        }
+      }
+    done
+
+# A part of an upload, from `save_parts`: a value of the form, or a file.
+pub struct Part:
+  # the form's name for it
+  name: Str
+  # the file's name as the client gave it; `None` for a value
+  file_name: Str?
+  # what it is, as the client said; `text/plain` when it did not
+  content_type: Str
+  # where the file was written; `None` for a value
+  file: Str?
+  # a value's text; "" for a file
+  value: Str
+  # its length in bytes
+  size: Int
+
 # An answer to an `Incoming`, built a step at a time as a `Request` is.
 pub struct Reply:
   status: Int
@@ -492,6 +816,10 @@ pub struct Reply:
   def with_file(path: Str, content_type: Str) -> Reply = Reply(status: status, headers: typed(content_type), body: "", body_file: path)
 
   def typed(content_type: Str) -> [(Str, Str)] = headers.reject { |h| h.0.downcase == "content-type" }.to_list + [("Content-Type", content_type)]
+
+  # what a browser asks before a page of another origin may read it:
+  # `Access-Control-Allow-Origin`, for `origin` ("*" for any)
+  def allow_origin(origin: Str) -> Reply = header("Access-Control-Allow-Origin", origin).header("Vary", "Origin")
 
   # a cookie for the client to keep `max_age` seconds and send back: the
   # page's script cannot read it (`HttpOnly`), another site's request does
@@ -517,6 +845,19 @@ def sent(headers: [(Str, Str)]) -> [(Str, Str)]:
 
 # An answer of text: `http.reply(404, "not here")`.
 pub def reply(status: Int, text: Str) -> Reply = Reply(status: status, headers: [("Content-Type", "text/plain; charset=utf-8")], body: text, body_file: "")
+
+# A browser's question before a page of another origin sends `req` for
+# real — an `OPTIONS` with `Access-Control-Request-Method` — answered when
+# the page's origin is one of `origins` ("*" for any): `None` for any other
+# request, for the program's own routes to answer.
+pub def preflight(req: Incoming, origins: [Str]) -> Reply?:
+  return None if req.method != "OPTIONS" or req.header("access-control-request-method") == None
+  origin = req.header("origin").or("")
+  return Some(reply(403, "#{origin} may not ask this server")) if not (origins.contains?("*") or origins.contains?(origin))
+  Some(reply(204, "").allow_origin(origin)
+    .header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+    .header("Access-Control-Allow-Headers", req.header("access-control-request-headers").or("Content-Type"))
+    .header("Access-Control-Max-Age", "600"))
 
 # An answer of a JSON document.
 pub def reply_json(status: Int, doc: Json) -> Reply = reply(status, "").with_body(json.show(doc), "application/json")
@@ -623,7 +964,7 @@ pub def listen(address: Str) -> Server or Error:
   # the host as it was given, before the last `:`, with the port it got
   parts = address.split(":").to_list
   host = parts.take(parts.len - 1).join(":")
-  Server(address: "#{host}:#{port}", port: port, server_id: id)
+  Server(address: "#{host}:#{port}", port: port, server_id: id, whole_up_to: -1)
 
 test "a request that cannot be made is an Error":
   r = get("not a url")
@@ -678,7 +1019,7 @@ test "a request gets a form, or a query":
   assert r.body == "name=Ada"
   assert r.headers == [("Content-Type", "application/x-www-form-urlencoded")]
 
-def asked(method: Str, path: Str) -> Incoming = Incoming(method: method, path: path, query: "", headers: [], body: "", answer_id: 0)
+def asked(method: Str, path: Str) -> Incoming = Incoming(method: method, path: path, query: "", headers: [], body: "", body_left: false, answer_id: 0)
 
 test "what a file is, by its name":
   assert content_type("a/b/index.HTML") == "text/html; charset=utf-8"
@@ -716,3 +1057,19 @@ test "a cookie sent, and one set":
   assert r.headers.find { |k, _| k == "Set-Cookie" }.map { |kv| kv.1 } == Some("sid=t0k3n; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax")
   assert reply(200, "").clear_cookie("sid").headers.any? { |k, v| k == "Set-Cookie" and v.contains?("Max-Age=0") }
 
+
+test "a browser's question first, from an origin allowed or not":
+  ask = Incoming(method: "OPTIONS", path: "/api", query: "", headers: [("origin", "https://app.example"), ("access-control-request-method", "POST")], body: "", body_left: false, answer_id: 0)
+  ok = preflight(ask, ["https://app.example"])
+  assert ok.map { |r| r.status } == Some(204)
+  assert ok.map { |r| sent(r.headers).find { |h| h.0 == "Access-Control-Allow-Origin" }.map { |h| h.1 } } == Some(Some("https://app.example"))
+  assert preflight(ask, ["https://other.example"]).map { |r| r.status } == Some(403)
+  assert preflight(asked("GET", "/api"), ["*"]) == None
+
+test "a body left unread says how to read it":
+  up = Incoming(method: "POST", path: "/up", query: "", headers: [("content-type", "multipart/form-data; boundary=x")], body: "", body_left: true, answer_id: 0)
+  assert up.upload?
+  assert up.json.error.map { |e| e.message } == Some("the body is an upload: save it with `save_parts`")
+  long = Incoming(method: "PUT", path: "/raw", query: "", headers: [("content-length", "9000000")], body: "", body_left: true, answer_id: 0)
+  assert long.json.error.map { |e| e.message } == Some("the body is 9000000 bytes, more than this server reads whole: save it with `save_body`")
+  assert asked("POST", "/x").save_parts("nowhere", 10).error.map { |e| e.message } == Some("the body is not an upload (`multipart/form-data`), but has no type")

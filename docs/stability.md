@@ -74,6 +74,7 @@ preview in 1.3, since 1.4.
 | Serving files: `http.serve_file`, `http.serve_app`, `http.content_type`, `Reply.with_file` | 1.5 | [HTTP](reference/http.md#serving-files) |
 | The `crypto` package: passwords, hashes, tokens, signed values, encodings | 1.6 | [Crypto](reference/crypto.md) |
 | Cookies for a server: `Incoming.cookie`, `Reply.set_cookie`, `Reply.clear_cookie` | 1.6 | [HTTP](reference/http.md#serving) |
+| Uploads and answers made as they are sent: `Server.whole_bodies`, `Incoming.save_parts`, `save_body`, `respond_parts`, `body_left`, `upload?`, `Part`; `Request.with_upload`; `http.preflight` and `Reply.allow_origin` | 1.6 | [HTTP](reference/http.md#uploads-and-long-bodies) |
 | JSON from a type's fields: the `to_json`, `from_json` and `from_json_at` a struct or enum has in a program using `json`, how each kind of field and variant is written, and the package's `…_at` readers, `list_at`, `map_at`, `opt_at` and `within` | 1.6 | [JSON](reference/json.md#a-types-json-from-its-fields) |
 
 ## Not covered by the promise

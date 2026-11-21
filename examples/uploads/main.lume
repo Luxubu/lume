@@ -1,0 +1,121 @@
+# uploads — a service that takes files and gives back more than it holds,
+# with its own client: a form with files, saved as they arrive; a body too
+# long to read whole, saved the same way; an export sent as it is made; and
+# what a browser on another origin asks first.
+#
+#   lume run                     serves its client on a port the system picks
+
+import http
+import json
+import json.Json
+
+# most an upload may be
+MOST = 1024 * 1024
+# the longest body the server reads whole; a longer one, and any upload, it
+# leaves to be saved as it arrives
+WHOLE = 8 * 1024 * 1024
+
+def answer(req: http.Incoming) -> () or Error:
+  if req.method == "GET" and req.path == "/export":
+    n = http.value(req.params?, "rows").and_then { |s| s.to_int.ok }.or(10)
+    return req.respond_parts(http.reply(200, "").with_body("", "text/csv"), rows(n))
+  req.respond(route(req))
+
+def route(req: http.Incoming) -> http.Reply:
+  match http.preflight(req, ["https://app.example"]):
+    Some(r) -> return r
+    None -> ()
+  match (req.method, req.path):
+    ("POST", "/upload") if not req.upload? -> http.reply(400, "send a form with files (`multipart/form-data`)")
+    ("POST", "/upload") ->
+      match req.save_parts("work/in", MOST):
+        Error(e) -> http.reply(413, e.message)
+        Ok(parts) -> http.reply_json(200, parts.map { |p| described(p) }.to_list.to_json).allow_origin("https://app.example")
+    ("PUT", "/raw") ->
+      match req.save_body("work/in/raw.txt", 20 * MOST):
+        Error(e) -> http.reply(413, e.message)
+        Ok(n) -> http.reply(200, "kept #{n} bytes")
+    ("POST", "/echo") ->
+      match req.json:
+        Error(e) -> http.reply(400, e.message)
+        Ok(doc) -> http.reply_json(200, doc)
+    _ -> http.reply(404, "not here")
+
+def described(p: http.Part) -> Json =
+  json.obj([("name", p.name.to_json), ("file_name", p.file_name.to_json), ("type", p.content_type.to_json),
+            ("size", p.size.to_json), ("value", p.value.to_json), ("kept", p.file.map { |f| File.size(f).or(-1) }.to_json)])
+
+# a CSV of `n` rows, each made as it is sent
+def rows(n: Int) -> Iterator[Str]:
+  yield "id,name\n"
+  var i = 1
+  while i <= n:
+    yield "#{i},row #{i}\n"
+    i += 1
+
+async def serve(server: http.Server) -> () or Error:
+  var answering: [Task[() or Error]] = []
+  for req in server.incoming:
+    answering.push(spawn: answer(req))
+  for t in answering:
+    await t?
+  ()
+
+def line(what: Str, r: http.Response or Error) -> Str:
+  match r:
+    Ok(resp) -> "#{what}\n  -> #{resp.status} #{resp.body.slice(0, 400)}"
+    Error(e) -> "#{what}\n  -> #{e.message}"
+
+def client(base: Str, server: http.Server) -> [Str] or Error:
+  var seen: [Str] = []
+  Dir.make("work")?
+  File.write("work/people.csv", "first,last\nAda,Lovelace\nAlan,Turing\n")?
+  File.write("work/big.txt", "x".repeat(MOST + 10))?
+  # text that looks like the parts' edges, over many reads of the body
+  var tricky = ""
+  var i = 0
+  while i < 4000:
+    tricky += "line #{i}: --lume-\r\n--\r\n-- café ✓ \r\n\r\n--\n"
+    i += 1
+  File.write("work/tricky.txt", tricky)?
+
+  # a form with a value and two files, one of them an image, byte for byte
+  up = http.request("POST", "#{base}/upload").with_upload([("batch", "monday")], [("rows", "work/people.csv", "text/csv"), ("logo", "../static_files/public/logo.png", "image/png")])
+  seen.push(line("POST /upload, a value and two files", up.send))
+  seen.push("logo.png is #{File.size("../static_files/public/logo.png")?} bytes, and #{File.size("work/in/3-logo.png").or(0)} were kept")
+  seen.push(line("POST /upload, #{File.size("work/tricky.txt")?} bytes that look like the parts' edges", http.request("POST", "#{base}/upload").with_upload([], [("t", "work/tricky.txt", "text/plain")]).send))
+  seen.push("kept as it was sent: #{File.read("work/in/1-tricky.txt").or("") == tricky}")
+
+  # one over the limit: nothing is left of it
+  seen.push(line("POST /upload, a file of more than #{MOST} bytes", http.request("POST", "#{base}/upload").with_upload([], [("big", "work/big.txt", "")]).send))
+  seen.push("left on disk: #{File.exists?("work/in/1-big.txt")}")
+
+  # not an upload
+  seen.push(line("POST /upload, a JSON body", http.post("#{base}/upload", "{}", "application/json")))
+
+  # longer than a body read whole: saved as it arrives
+  File.write("work/long.txt", "y".repeat(WHOLE + 1))?
+  seen.push(line("PUT /raw, #{WHOLE + 1} bytes", http.request("PUT", "#{base}/raw").with_file("work/long.txt", "text/plain").send))
+  seen.push(line("POST /echo, a short JSON body", http.post("#{base}/echo", "{\"a\": 1}", "application/json")))
+  seen.push(line("POST /echo, a JSON body that long", http.request("POST", "#{base}/echo").with_file("work/long.txt", "application/json").send))
+
+  # an export, sent as it is made
+  r = http.get("#{base}/export?rows=100000")?
+  lines = r.body.lines.to_list
+  seen.push("GET /export?rows=100000\n  -> #{r.status} #{r.header("content-type").or("-")}, #{r.header("transfer-encoding").or("a length")}: #{lines.len} lines, the last `#{lines.last.or("")}`")
+
+  # a browser on another origin asks first
+  for origin in ["https://app.example", "https://elsewhere.example"]:
+    match http.request("OPTIONS", "#{base}/upload").header("Origin", origin).header("Access-Control-Request-Method", "POST").send:
+      Ok(resp) -> seen.push("OPTIONS /upload from #{origin}\n  -> #{resp.status}, allows #{resp.header("access-control-allow-origin").or("no one")} to #{resp.header("access-control-allow-methods").or("nothing")}")
+      Error(e) -> seen.push(e.message)
+  server.close
+  seen
+
+async def main -> () or Error:
+  server = http.listen("127.0.0.1:0")?.whole_bodies(WHOLE)
+  asking = spawn: client("http://#{server.address}", server)
+  await serve(server)?
+  for l in (await asking)?:
+    puts l
+  ()

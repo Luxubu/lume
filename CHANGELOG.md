@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Preview: uploads, long bodies, and answers sent as they are made.** A
+  server that reads `whole_bodies(up_to)` leaves an upload, and any longer
+  body, for `req.save_parts(dir, most)` — a form's files written to disk as
+  they arrive, byte for byte, and its values kept — or `req.save_body(path,
+  most)`; past `most` it is an `Error` and nothing is left. `http.listen`
+  reads every body whole, as before. `req.respond_parts(reply, parts)` sends
+  a body made by a generator, in chunks: an export never held whole.
+  `Request.with_upload(fields, files)` sends a form with files, each read
+  as it is sent. `http.preflight` and `Reply.allow_origin` answer a page of
+  another origin. [HTTP](docs/reference/http.md#uploads-and-long-bodies).
 - **Preview: JSON from a type's fields.** In a program that uses the
   `json` package, a struct or enum whose fields can all be JSON has
   `to_json` and `T.from_json(doc)`, with nothing declared: objects keyed by

@@ -1,0 +1,24 @@
+POST /upload, a value and two files
+  -> 200 [{"name":"batch","file_name":null,"type":"text/plain","size":6,"value":"monday","kept":null},{"name":"rows","file_name":"people.csv","type":"text/csv","size":36,"value":"","kept":36},{"name":"logo","file_name":"logo.png","type":"image/png","size":70,"value":"","kept":70}]
+logo.png is 70 bytes, and 70 were kept
+POST /upload, 174890 bytes that look like the parts' edges
+  -> 200 [{"name":"t","file_name":"tricky.txt","type":"text/plain","size":174890,"value":"","kept":174890}]
+kept as it was sent: true
+POST /upload, a file of more than 1048576 bytes
+  -> 413 the upload is more than 1048576 bytes
+left on disk: false
+POST /upload, a JSON body
+  -> 400 send a form with files (`multipart/form-data`)
+PUT /raw, 8388609 bytes
+  -> 200 kept 8388609 bytes
+POST /echo, a short JSON body
+  -> 200 {"a":1}
+POST /echo, a JSON body that long
+  -> 400 the body is 8388609 bytes, more than this server reads whole: save it with `save_body`
+GET /export?rows=100000
+  -> 200 text/csv, chunked: 100001 lines, the last `100000,row 100000`
+OPTIONS /upload from https://app.example
+  -> 204, allows https://app.example to GET, POST, PUT, PATCH, DELETE, OPTIONS
+OPTIONS /upload from https://elsewhere.example
+  -> 403, allows no one to nothing
+exit: 0
