@@ -104,6 +104,130 @@ pub def read(path: Str) -> Sheet or Error:
   text = File.read(path)?
   parse(text).map_error { |e| Error("#{path}: #{e.message}") }
 
+# Each row of the file at `path` as it is read, never held whole: the line
+# it starts on, and its fields. The header is a row like any other here,
+# and a blank line is no row. What is not CSV is an `Error`, naming the
+# line, and ends it; a file that cannot be read is one at the start.
+#
+#   for got in csv.each("people.csv"):
+#     (line, row) = got?
+pub def each(path: Str) -> Iterator[(Int, [Str]) or Error]:
+  opened = open_rows(path)
+  match opened:
+    Error(e) -> yield Error(e.message)
+    Ok(id) ->
+      while true:
+        match next_row(id, path):
+          Ok(Some(r)) -> yield Ok(r)
+          Ok(None) -> return
+          Error(e) ->
+            yield Error(e.message)
+            return
+
+# the file, set aside to be read a row at a time
+def open_rows(path: Str) -> Int or Error:
+  id: Int or Error = rust:
+    match std::fs::File::open(&*path) {
+      // the reader, the lines read so far, whether it is at the start, and
+      // what is left of a line after a lone `\r`
+      Ok(f) => Ok(lume_hold((std::io::BufReader::with_capacity(64 * 1024, f), 0i64, true, String::new()))),
+      Err(e) => Err(Error { message: format!("{}: {}", path, lume_io(&e)) }),
+    }
+  id
+
+# the next row of a file set aside, with the line it starts on; `None` at
+# its end, when the file is let go
+def next_row(id: Int, path: Str) -> (Int, [Str])? or Error:
+  got: (Int, [Str])? or Error = rust:
+    {
+      use std::io::BufRead;
+      type Held = (std::io::BufReader<std::fs::File>, i64, bool, String);
+      let mut held = lume_held().lock().unwrap().remove(&id);
+      let state = held.as_mut().and_then(|b| b.downcast_mut::<Held>());
+      match state {
+        None => Ok(None),
+        Some(st) => {
+          let mut row: Vec<String> = Vec::new();
+          let mut field = String::new();
+          let mut quoted = false;
+          let mut was_quoted = false;
+          let mut start = st.1 + 1;
+          let fail = |m: String| Error { message: format!("{}: {}", path, m) };
+          let result: Result<Option<(i64, Vec<String>)>, Error> = 'rows: loop {
+            let mut text = std::mem::take(&mut st.3);
+            if !text.is_empty() {
+              // the rest of a line after a lone `\r`: the next line
+              st.1 += 1;
+            } else {
+              match st.0.read_line(&mut text) {
+                Err(e) => break 'rows Err(fail(format!("line {}: {}", st.1 + 1, e))),
+                Ok(0) => {
+                  if quoted {
+                    break 'rows Err(fail(format!("line {}: a quote is never closed", start)));
+                  }
+                  if !(row.is_empty() && field.is_empty() && !was_quoted) {
+                    row.push(std::mem::take(&mut field));
+                    break 'rows Ok(Some((start, std::mem::take(&mut row))));
+                  }
+                  break 'rows Ok(None);
+                }
+                Ok(_) => {}
+              }
+              st.1 += 1;
+              if st.2 {
+                st.2 = false;
+                if let Some(rest) = text.strip_prefix('\u{feff}') { text = rest.to_string(); }
+              }
+            }
+            let cs: Vec<char> = text.chars().collect();
+            let mut i = 0;
+            while i < cs.len() {
+              let c = cs[i];
+              if quoted {
+                if c == '"' {
+                  if cs.get(i + 1) == Some(&'"') { field.push('"'); i += 1; } else { quoted = false; }
+                } else {
+                  field.push(c);
+                }
+              } else if c == '"' {
+                if !field.is_empty() {
+                  break 'rows Err(fail(format!("line {}: a quote inside a field that is not quoted; quote the whole field, and write a quote as \"\"", st.1)));
+                }
+                quoted = true;
+                was_quoted = true;
+              } else if c == ',' {
+                row.push(std::mem::take(&mut field));
+                was_quoted = false;
+              } else if c == '\n' || c == '\r' {
+                if c == '\r' && cs.get(i + 1) == Some(&'\n') { i += 1; }
+                // a lone `\r` ends a line too: what follows it is the next
+                let rest: String = cs[i + 1..].iter().collect();
+                if !rest.is_empty() { st.3 = rest; }
+                if !(row.is_empty() && field.is_empty() && !was_quoted) {
+                  row.push(std::mem::take(&mut field));
+                  break 'rows Ok(Some((start, std::mem::take(&mut row))));
+                }
+                was_quoted = false;
+                start = st.1 + 1;
+                break;
+              } else if was_quoted {
+                break 'rows Err(fail(format!("line {}: `{}` after a quoted field's closing quote", st.1, c)));
+              } else {
+                field.push(c);
+              }
+              i += 1;
+            }
+          };
+          let done = !matches!(result, Ok(Some(_)));
+          if !done {
+            lume_held().lock().unwrap().insert(id, held.unwrap());
+          }
+          result
+        }
+      }
+    }
+  got
+
 # One field as CSV writes it: quoted when it holds a comma, a quote, a line
 # break, or space at either end.
 pub def field(text: Str) -> Str:
@@ -137,6 +261,22 @@ test "an empty field, quoted or not":
 
 test "CRLF, a last line with no ending, blank lines and a byte-order mark":
   assert rows("\u{feff}a,b\r\n\r\n1,2")! == [["a", "b"], ["1", "2"]]
+
+test "a file a row at a time, as `rows` reads it":
+  text = "\u{feff}id,name\r\n1,\"Smith, Jane\"\n\n2,\"two\nlines\"\r3,\"say \"\"hi\"\"\"\n4,last"
+  File.write("each_test.csv", text)!
+  got = each("each_test.csv").to_list
+  File.remove("each_test.csv")!
+  assert got.map { |r| r.ok.map { |lr| lr.1 } }.to_list == rows(text)!.map { |r| Some(r) }.to_list
+  assert got.map { |r| r.ok.map { |lr| lr.0 } }.to_list == [Some(1), Some(2), Some(4), Some(6), Some(7)]
+
+test "a file a row at a time says where it is not CSV":
+  File.write("each_bad.csv", "a,b\n1,2\nx,\"y\"z\n")!
+  got = each("each_bad.csv").to_list
+  File.remove("each_bad.csv")!
+  assert got.len == 3
+  assert got.last.and_then { |r| r.error }.map { |e| e.message } == Some("each_bad.csv: line 3: `z` after a quoted field's closing quote")
+  assert each("no_such.csv").to_list.first.and_then { |r| r.error }.map { |e| e.message.starts_with?("no_such.csv: ") } == Some(true)
 
 test "what is not CSV says where":
   assert rows("a\n\"open, x\n").error.map { |e| e.message } == Some("line 2: a quote is never closed")
