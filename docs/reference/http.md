@@ -95,9 +95,14 @@ r = http.request("GET", url).header("Accept", "text/plain").timeout(5000).send?
 |---|---|
 | `o.lines` | `async Iterator[Str]`: a line at a time, without line endings, as the server writes them |
 | `o.chunks` | `async Iterator[Str]`: the pieces as they arrive, each whole characters |
+| `o.events` | `async Iterator[http.Event]`: the body as [server-sent events](#events-as-they-happen), each as it arrives, as a browser's `EventSource` reads them; the pings between them passed over |
 
 so a large body, or one the server writes slowly — a log, a feed — is
-handled as it comes, never held whole. The body can be walked once. These
+handled as it comes, never held whole. The body can be walked once; a loop
+that stops early, with `break`, lets it go, and its connection closes.
+**The request's timeout is how long to wait for the status and headers,
+and then for each piece of the body**, not for all of it: a stream that
+sends something that often — a ping — is read for as long as it goes on. These
 are async sequences, with their chains and methods
 ([Async generators](collections.md#async-generators-async-def-with-yield)),
 so they are walked in async code:
@@ -211,6 +216,7 @@ def main -> () or Error:
 | `requests` | every request as it comes, for a `for`, until the server is closed |
 | `incoming` | the same as an async sequence: in async code, other tasks go on while it waits |
 | `close` | stops listening; an `accept` waiting then gives an `Error` |
+| `open?` | `Bool`: false once it is closed, by `close` or a signal — for work beside the server to stop with it |
 | `close_on_signal` | the same server, closed when the program is told to stop ([below](#stopping-when-told-to)) |
 | `whole_bodies(up_to)` | the same server, reading a body whole only up to `up_to` bytes: a longer one, and any upload, is left to be [saved as it arrives](#uploads-and-long-bodies) |
 
@@ -228,6 +234,7 @@ def main -> () or Error:
 | `form` | a form sent as the body, decoded the same way |
 | `respond(reply)` | sends the answer: `() or Error` |
 | `respond_parts(reply, parts)` | sends the answer with a body made as it is sent ([below](#an-answer-sent-as-it-is-made)) |
+| `respond_events(events)` | sends server-sent events, each as it is made ([below](#events-as-they-happen)) |
 
 **A request is answered once**: a second `respond` is an `Error` — ``GET
 /menu has been answered already`` — and so is a status outside 100 to 599:
@@ -282,7 +289,9 @@ async def main -> () or Error:
 
 Without it, a signal ends the program at once, mid-answer — and a program
 that is the first process of its container is not ended by SIGTERM at all,
-so it is killed when the container's time to stop runs out. `verity-lume`
+so it is killed when the container's time to stop runs out. Work beside the
+server — a loop that waits for something to send, a task that cleans up —
+looks at **`server.open?`** and stops when it is false. `verity-lume`
 serves this way in its Docker image, keeping at most 64 requests in hand
 with `next_done`.
 
@@ -340,8 +349,11 @@ reads every body whole, as `listen` gives, an upload has been read already
 **`req.respond_parts(reply, parts)` sends `reply`'s status and headers, then
 a body of `parts`, each sent as the sequence makes it**, in chunks, as
 HTTP/1.1 sends a body whose length is not known (`Transfer-Encoding:
-chunked`): an export of a million rows, never held whole. `parts` is an
-`Iterator[Str]`, as a generator gives; the reply's own body is set aside.
+chunked`): an export of a million rows, never held whole. Each part goes to
+the client as soon as it is made, however short. `parts` is an
+`Iterator[Str]`, as a generator gives; the reply's own body is set aside. A
+client that goes away ends it: the sequence is asked for nothing more, and
+the answer is not an `Error`.
 
 ```lume-skip
 def rows(db: Db) -> Iterator[Str]:
@@ -354,6 +366,45 @@ req.respond_parts(http.reply(200, "").with_body("", "text/csv"), rows(db))?
 
 It is a call on the request, not a `Reply`, because the sequence is walked
 while the request is answered: a generator may read what its caller lent it.
+
+### Events as they happen
+
+**`req.respond_events(events)` sends server-sent events** — what a
+browser's `EventSource` reads, `text/event-stream` — each as the sequence
+makes it, for as long as it goes on: changes as they happen, to a page or
+another service. An event is made with **`http.event(data)`**, named with
+`.named(name)` for the client to listen for it by name, and numbered with
+`.with_id(id)`; a browser that reconnects sends the last id it had as
+`Last-Event-ID`, so the stream can carry on from there. **`http.ping()`**
+is a comment the client passes over: send one when there has been nothing
+for a while, so a proxy keeps the connection open, and a client that went
+away is found out when it cannot be sent.
+
+```lume-skip
+def changes(db: Db, server: http.Server, after: Int) -> Iterator[http.Event]:
+  var last = after
+  while server.open?:
+    for c in since(db, last):
+      yield http.event(json.show(c.to_json)).named(c.kind).with_id(c.id.to_s)
+      last = c.id
+    Time.sleep(250)
+
+req.respond_events(changes(db, server, after))?
+```
+
+| on an `Event` | |
+|---|---|
+| `name` | what the client listens for: `"message"`, what `onmessage` hears, unless it is named |
+| `data` | the event: text of any number of lines |
+| `id` | `Str?`: where the client is |
+| `comment` | `Str?`: a line the client passes over — `http.ping()`'s |
+| `text` | as it goes on the wire: `event: merged\nid: 7\ndata: ...\n\n` |
+
+A stream ends when the sequence does, when the client goes away, or — with
+`server.open?` in its loop, as above — when the server closes, so a
+program told to stop does not wait for it. `Opened.events` reads a stream
+at the other end. *A preview*, new in 1.8 ([what is
+settled](../stability.md#previews)).
 
 ### Another origin
 

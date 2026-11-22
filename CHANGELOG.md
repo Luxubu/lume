@@ -33,6 +33,37 @@ what that wanted.
 - **`lume build -o out/bin/app`** makes the folder when it is not there, as
   cargo does; it said it could not copy a file it had made.
 
+Milestone 166: what changed in `verity-lume`, told as it happens — Verity's
+outbox, a feed of it, and the dashboard showing each change live.
+
+- **Preview: server-sent events** (`http`): `req.respond_events(events)`
+  sends `http.event(data)`s, `.named` and `.with_id`, each as it is made,
+  with `http.ping()` for a quiet while; `Opened.events` reads them at the
+  other end, as a browser's `EventSource` does.
+- **Preview: `LISTEN` and `NOTIFY`** (`postgres`): `db.notify(channel,
+  payload)` sends a notice — in a transaction, when it is kept —
+  and `postgres.listen(url, channels)` hears each as it is sent, with
+  `wait(ms)`, `notices` and `close`.
+- **`Server.open?`** (`http`): false once the server is closed, by `close`
+  or a signal, for work beside it to stop with it.
+- **`Opened`'s timeout is for each piece of the body** (`http`), as for
+  the status and headers, not for all of it: a stream that sends something
+  that often is read as long as it goes on. It ended any body still coming
+  after 30 seconds.
+- **A struct's `shared var` field is changed through any copy** — assigned,
+  `+=`, from outside the struct or in a method whose `self` is read-only —
+  and read from outside it, each under its lock. Asking for `var` was
+  needless, and once given, each of these reached rustc.
+- **Fixed**: `respond_parts` held the parts until 8 KB of them had come
+  (tiny_http's own writer); each is sent as it is made now.
+- **Fixed**: a program whose `main` had returned waited for ever for a task
+  still running that waits without `await`. It ends with `main`, as Rust's
+  threads do, and as a task that awaits already did.
+- **Fixed**: a `for` over an async sequence that stopped early, with
+  `break`, held the sequence until its function returned; it is let go as
+  the loop ends, so an HTTP body's connection closes then. The thread
+  reading a body stops once nothing can read it.
+
 ## 1.7.0 — what a web app was built on, settled
 
 Five milestones after 1.6.0 (159–162 and 164). `verity-lume`, the

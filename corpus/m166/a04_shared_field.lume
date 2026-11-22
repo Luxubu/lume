@@ -1,0 +1,46 @@
+# Milestone 166: a struct's `shared var` field is changed through any copy of
+# the struct, `var` or not, and from a method whose `self` is read-only —
+# it is behind its lock, as Rust changes an `Arc<Mutex<T>>` through `&` —
+# and read, under the lock, from outside the struct and in its methods.
+# Each of these was refused, or reached rustc.
+
+struct Counter:
+  n: shared var Int
+  names: shared var [Str]
+  note: shared var Str
+
+  def bump(by: Int):
+    n += by
+    note += "+"
+
+  def is_big? -> Bool = n > 3
+
+  def first -> Str = names.first.or("none")
+
+  def reset:
+    n = 0
+    names += ["reset"]
+
+def poke(c: Counter):
+  c.n = 40
+  c.n += 2
+  c.names += ["poked"]
+  c.names.push("pushed")
+  c.note += "!"
+
+async def main:
+  shared var n = 0
+  shared var names: [Str] = []
+  shared var note = ""
+  c = Counter(n: n, names: names, note: note)
+  c.bump(2)
+  poke(c)
+  puts "#{c.n} #{n} #{c.names} #{note}"
+  tasks = (1..10).map { |_| spawn: c.bump(1) }.to_list
+  await tasks
+  puts c.n
+  c.reset
+  puts "#{n} #{names}"
+  puts c.is_big?
+  puts c.first
+

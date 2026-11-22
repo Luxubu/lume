@@ -1,0 +1,7 @@
+200 text/event-stream
+tick 1 ["one"], at once
+message 2 ["two", "lines"], a second or more later
+heard 1, and went away
+the endless stream ended
+false
+exit: 0

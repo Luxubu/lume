@@ -1,0 +1,85 @@
+# Milestone 166: LISTEN and NOTIFY. A notice arrives as it is sent; one
+# sent in a transaction arrives when the transaction is kept, and not at
+# all when it is undone; the same notice twice in one is sent once. A
+# channel's name is taken as written. `notices` ends when the listener is
+# closed, even while it waits.
+
+import postgres
+import postgres.Db
+import postgres.Listener
+
+def heard(l: Listener, ms: Int) -> Str:
+  match l.wait(ms):
+    Ok(Some(n)) -> "#{n.channel}: #{n.payload}"
+    Ok(None) -> "nothing"
+    Error(e) -> "Error: #{e.message}"
+
+def count(l: Listener) -> Int:
+  var n = 0
+  for got in l.notices:
+    match got:
+      Ok(_) -> n += 1
+      Error(e) -> puts "Error: #{e.message}"
+  n
+
+async def main -> () or Error:
+  url = Env.get("LUME_PG_URL").or_error("set LUME_PG_URL")?
+  db = postgres.connect(url)?
+  l = postgres.listen(url, ["lume_m166", "Mixed Case"])?
+  puts l.channels
+
+  db.notify("lume_m166", "hello")?
+  puts heard(l, 2000)
+  puts heard(l, 100)
+
+  # sent as the transaction is kept: twice the same, once
+  kept: () or Error = db.transaction do |tx|
+    tx.notify("lume_m166", "kept")?
+    tx.notify("lume_m166", "kept")?
+    tx.notify("lume_m166", "and this")?
+    Ok(())
+  kept?
+  puts heard(l, 2000)
+  puts heard(l, 2000)
+  puts heard(l, 300)
+
+  # undone, so never sent
+  undone: () or Error = db.transaction do |tx|
+    tx.notify("lume_m166", "undone")?
+    Error("changed my mind")
+  puts undone.error?
+  puts heard(l, 300)
+
+  # by its name as written; and who sent it
+  db.execute("SELECT pg_notify('Mixed Case', 'from SQL')", [])?
+  match l.wait(2000)?:
+    Some(n) ->
+      puts "#{n.channel}: #{n.payload}"
+      puts n.process_id == db.query_one("SELECT pg_backend_pid() AS p", [])?.int("p")?
+    None -> puts "nothing"
+  db.notify("mixed case", "not heard: another channel")?
+  puts heard(l, 300)
+
+  l.close
+  puts heard(l, 100)
+
+  # a loop over the notices, ended by `close` as it waits
+  l2 = postgres.listen(url, ["lume_m166"])?
+  counting = spawn: count(l2)
+  db.notify("lume_m166", "one")?
+  db.notify("lume_m166", "two")?
+  await Time.sleep(500)
+  l2.close
+  puts "#{await counting} notices, then closed"
+
+  # its connection ended by the server: an Error, among the notices too
+  l3 = postgres.listen(url, ["lume_m166_lost"])?
+  db.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = 'LISTEN \"lume_m166_lost\"'", [])?
+  puts heard(l3, 3000)
+  l4 = postgres.listen(url, ["lume_m166_lost"])?
+  db.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query = 'LISTEN \"lume_m166_lost\"'", [])?
+  puts count(l4)
+
+  puts postgres.listen(url, []).error.map { |e| e.message }
+  puts postgres.listen("postgresql://nobody:secret@127.0.0.1:1/none", ["x"]).error.map { |e| e.message.starts_with?("cannot listen on postgresql://nobody:***@127.0.0.1:1/none: ") }
+  ()

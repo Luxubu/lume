@@ -318,6 +318,14 @@ pub struct Db:
     _ = op("close", db_id, "", [], [])
     ()
 
+  # Sends `payload` to whoever listens on `channel` (`postgres.listen`), as
+  # `NOTIFY` does. In a transaction it is sent when the transaction is
+  # kept, and not at all if it is undone: what changed, and the news of it,
+  # go together. The same notice twice in one transaction is sent once.
+  def notify(channel: Str, payload: Str) -> () or Error:
+    _ = execute("SELECT pg_notify($1, $2)", [channel.sql, payload.sql])?
+    ()
+
 # The rows a query sends as they arrive, from the channel set aside under
 # `id`; `why` is the error it began with instead, if it did not begin.
 # Letting it go before the end tells the connection to stop sending.
@@ -431,6 +439,91 @@ def whole(digits: Str) -> Str:
     Some(dot) if digits.slice(dot + 1, digits.len).chars.all? { |c| c == "0" } -> digits.slice(0, dot)
     _ -> digits
 
+# What came on a channel a `Listener` listens to: what `NOTIFY` or
+# `pg_notify` sent.
+pub struct Notice:
+  channel: Str
+  payload: Str
+  # the server's process that sent it
+  process_id: Int
+
+# A connection of its own that listens on channels (`LISTEN`), from
+# `postgres.listen`: each notice sent on one arrives as it is sent, by
+# `wait` or `notices`. A notice sent while nothing listens is not kept, so
+# a program that must not miss a change keeps the changes in a table, and
+# reads what is new when it hears of it.
+pub struct Listener:
+  # where it is, without the password
+  shown: Str
+  channels: [Str]
+  # its connection, set aside under a number; Lume's own
+  listener_id: Int
+
+  # The next notice, waiting at most `ms` milliseconds for it: `None` when
+  # none came. An `Error` once the connection is lost, or the listener is
+  # closed.
+  def wait(ms: Int) -> Notice? or Error:
+    id = listener_id
+    got: (Int, Str, Str)? or Error = rust:
+      {
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        type Got = Result<(i64, String, String), String>;
+        let held = lume_held().lock().unwrap().get(&id).and_then(|b| b.downcast_ref::<(Arc<Mutex<mpsc::Receiver<Got>>>, Arc<AtomicBool>)>()).cloned();
+        match held {
+          None => Err(Error { message: String::from("this listener is closed") }),
+          Some((rx, stop)) => {
+            let rx = rx.lock().unwrap();
+            let r = if ms < 0 { rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected) } else { rx.recv_timeout(std::time::Duration::from_millis(ms as u64)) };
+            match r {
+              Ok(Ok(n)) => Ok(Some(n)),
+              Ok(Err(m)) => Err(Error { message: m }),
+              Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+              Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error { message: String::from(if stop.load(Ordering::SeqCst) { "this listener is closed" } else { "its connection was lost" }) }),
+            }
+          }
+        }
+      }
+    match got?:
+      Some((pid, channel, payload)) -> Ok(Some(Notice(channel: channel, payload: payload, process_id: pid)))
+      None -> Ok(None)
+
+  # Each notice as it comes, for a `for`, until the listener is closed; a
+  # lost connection is an `Error` among them, and ends them.
+  def notices -> Iterator[Notice or Error]:
+    while true:
+      match wait(-1):
+        Ok(Some(n)) -> yield Ok(n)
+        Ok(None) -> ()
+        Error(e) ->
+          yield Error("listening on #{shown}: #{e.message}") if e.message != "this listener is closed"
+          return
+
+  # Stops listening, and ends its connection; a `wait` or `notices` going on
+  # ends too.
+  def close -> ():
+    id = listener_id
+    gone: () = rust:
+      {
+        use std::sync::{mpsc, Arc, Mutex};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        type Got = Result<(i64, String, String), String>;
+        let held = lume_held().lock().unwrap().remove(&id);
+        if let Some(h) = held.and_then(|b| b.downcast::<(Arc<Mutex<mpsc::Receiver<Got>>>, Arc<AtomicBool>)>().ok()) {
+          h.1.store(true, Ordering::SeqCst);
+        }
+      }
+    gone
+
+# Listens on `channels` with a connection of its own, to the database at
+# `url` — the same URL as `connect`'s. A channel's name is taken as it is
+# written, as `pg_notify` takes it.
+pub def listen(url: Str, channels: [Str]) -> Listener or Error:
+  shown = hide_password(url)
+  return Error("listening on #{shown} wants a channel to listen on") if channels.empty?
+  (id, _, _) = op("listen", 0, url, channels.map { |c| c.sql }.to_list, []).map_error { |e| Error("cannot listen on #{shown}: #{e.message}") }?
+  Listener(shown: shown, channels: channels, listener_id: id)
+
 # Every operation goes here, to the Rust below.
 #
 # The connections each live on a thread of their own, which the Rust crate
@@ -450,6 +543,7 @@ def whole(digits: Str) -> Str:
 #   end       a transaction            (0, [], [])
 #   copy      a queue       target     (rows loaded, [], []), from `rows`
 #   close     a queue                  (0, [], [])
+#   listen                  the URL    (the listener's number, [], []), the channels as `params`
 def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, [Str], [[Value]]) or Error:
   raw: (Int, [Str], [[Value]]) or Error = rust:
     {
@@ -1030,6 +1124,58 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
             }
           }
         }
+        "listen" => {
+          // a connection of its own, on a thread of its own, that hands each
+          // notice to the listener as it comes, and looks every 200 ms
+          // whether it is to stop
+          use std::sync::atomic::{AtomicBool, Ordering};
+          type Got = Result<(i64, String, String), String>;
+          let url = sql.to_string();
+          let verify = url.contains("sslmode=verify-full");
+          let url = url.replace("sslmode=verify-full", "sslmode=require");
+          let channels: Vec<String> = params.iter().map(|v| match v { Value::Text { s } => s.clone(), _ => String::new() }).collect();
+          match native_tls::TlsConnector::builder().danger_accept_invalid_certs(!verify).danger_accept_invalid_hostnames(!verify).build() {
+            Err(e) => Err(e.to_string()),
+            Ok(tls) => {
+              let tls = postgres_native_tls::MakeTlsConnector::new(tls);
+              let (tx, rx) = mpsc::channel::<Got>();
+              let stop = Arc::new(AtomicBool::new(false));
+              let stopped = stop.clone();
+              let (ready, is_ready) = mpsc::channel::<Result<(), String>>();
+              std::thread::spawn(move || {
+                use postgres::fallible_iterator::FallibleIterator;
+                let mut c = match postgres::Client::connect(&url, tls) {
+                  Ok(c) => c,
+                  Err(e) => { let _ = ready.send(Err(pg_error(&e))); return; }
+                };
+                for ch in &channels {
+                  // a name as it is written: quoted, so its case is kept
+                  if let Err(e) = c.batch_execute(&format!("LISTEN \"{}\"", ch.replace('"', "\"\""))) {
+                    let _ = ready.send(Err(pg_error(&e)));
+                    return;
+                  }
+                }
+                let _ = ready.send(Ok(()));
+                while !stopped.load(Ordering::SeqCst) {
+                  let mut ns = c.notifications();
+                  let mut it = ns.timeout_iter(std::time::Duration::from_millis(200));
+                  loop {
+                    match it.next() {
+                      Ok(Some(n)) => { if tx.send(Ok((n.process_id() as i64, n.channel().to_string(), n.payload().to_string()))).is_err() { return; } }
+                      Ok(None) => break,
+                      Err(e) => { let _ = tx.send(Err(pg_error(&e))); return; }
+                    }
+                  }
+                }
+              });
+              match is_ready.recv() {
+                Ok(Ok(())) => Ok((lume_hold((Arc::new(Mutex::new(rx)), stop)), Vec::new(), Vec::new())),
+                Ok(Err(m)) => Err(m),
+                Err(_) => Err(String::from("its connection stopped")),
+              }
+            }
+          }
+        }
         "close" => {
           // the queue's threads end when nothing can send them work
           lume_held().lock().unwrap().remove(&id);
@@ -1044,7 +1190,7 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
     }
   match kind:
     # these name what they are about themselves, and have no statement
-    "connect" | "end" -> raw
+    "connect" | "end" | "listen" -> raw
     _ -> raw.map_error { |e| Error("`#{short(sql)}`: #{e.message}") }
 
 test "a value is made from a Lume value":

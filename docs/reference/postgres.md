@@ -231,6 +231,46 @@ CONCURRENTLY`. Files whose names do not end in `.sql` are left alone.
 `lume_migrations` goes in the connection's first schema, `public` unless
 the URL or a `SET search_path` says otherwise.
 
+## Told of changes: `LISTEN` and `NOTIFY`
+
+**`db.notify(channel, payload)` sends a notice; `postgres.listen(url,
+channels)` hears them**, with a connection of its own, as each is sent —
+from this program, another, or SQL's own `pg_notify` — so a service hears
+of a change as it happens, on whichever instance made it. A notice sent in
+a transaction is sent when the transaction is kept, and not at all if it is
+undone; the same notice twice in one transaction is sent once. *A preview*,
+new in 1.8 ([what is settled](../stability.md#previews)).
+
+```lume-skip
+l = postgres.listen(url, ["changes"])?
+db.execute("INSERT INTO change (what) VALUES ($1)", ["merged".sql])?
+db.notify("changes", "")?
+for got in l.notices:
+  n = got?
+  puts "#{n.channel}: #{n.payload}"
+```
+
+| on a `Listener` | |
+|---|---|
+| `wait(ms)` | `Notice? or Error`: the next notice, waiting at most `ms` milliseconds; `None` when none came |
+| `notices` | `Iterator[Notice or Error]`: each as it comes, for a `for`, until the listener is closed |
+| `close` | stops listening, and ends its connection; a `wait` or `notices` going on ends too |
+| `channels` | the channels it listens on |
+
+A `Notice` has the `channel`, the `payload` and the `process_id` of the
+server process that sent it. A channel's name is taken as written — `"Mixed
+Case"` is not `"mixed case"` — as `pg_notify` takes it. A lost connection —
+the server restarted, say — is an `Error`, from `wait` and among the
+`notices`, with the server's words; listen again then.
+
+**A notice sent while nothing listens is not kept**, so a program that
+must not miss a change keeps the changes in a table, and reads what is new
+when it hears of it: the notice says *look*, the table says *what*.
+`verity-lume` keeps its changes so, and one listener per instance tells
+its event streams. `wait` with a timeout lets a loop stop when it should,
+`while server.open?`, as a loop over `notices` cannot until the listener is
+closed.
+
 ## Prepared once
 
 **Each statement is prepared once a connection**, the first time it runs,
@@ -269,5 +309,4 @@ check, `examples/postgres_demo/check.sh`, uses that server, or the one
 Each of these could come in a later release without changing what is here:
 
 - **The types above** that are read as text for now.
-- **`LISTEN` and `NOTIFY`.**
 - **Migrations that go back down.** A change is undone by a new file.

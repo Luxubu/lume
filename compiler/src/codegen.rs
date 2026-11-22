@@ -643,7 +643,10 @@ impl LumePipe {
     }
 }
 pub type LumePipeRef = std::sync::Arc<std::sync::Mutex<LumePipe>>;
-fn lume_pipe<R: std::io::Read + Send + 'static>(mut r: R) -> LumePipeRef {
+/// `let_go`: stop reading once nothing can read what it keeps — for an HTTP
+/// body; a program's output is read to its end, so the program never waits
+/// on a full pipe.
+fn lume_pipe<R: std::io::Read + Send + 'static>(mut r: R, let_go: bool) -> LumePipeRef {
     let p = std::sync::Arc::new(std::sync::Mutex::new(LumePipe { buf: Vec::new(), done: false, waker: None }));
     let q = p.clone();
     std::thread::spawn(move || {
@@ -665,6 +668,10 @@ fn lume_pipe<R: std::io::Read + Send + 'static>(mut r: R) -> LumePipeRef {
             if n == 0 { g.done = true; } else { g.buf.extend_from_slice(&chunk[..n]); }
             if let Some(w) = g.waker.take() { w.wake(); }
             if n == 0 { break; }
+            // nothing reads it any more — a loop that stopped early — so the
+            // reader is let go: an HTTP body's connection closes, and the
+            // server sending it hears so
+            if let_go && std::sync::Arc::strong_count(&q) == 1 { break; }
         }
     });
     p
@@ -704,7 +711,7 @@ fn lume_hold<T: ::std::any::Any + Send>(x: T) -> i64 {
 }
 fn lume_parked_pipe(id: i64) -> LumePipeRef {
     match lume_parked().lock().unwrap().remove(&id) {
-        Some(r) => lume_pipe(r),
+        Some(r) => lume_pipe(r, true),
         None => std::sync::Arc::new(std::sync::Mutex::new(LumePipe { buf: Vec::new(), done: true, waker: None })),
     }
 }
@@ -769,8 +776,8 @@ fn lume_process_spawn(dir: Option<&str>, program: &str, args: &[String]) -> ::st
     c.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     let mut ch = c.spawn().map_err(|e| Error { message: format!("cannot run `{}`: {}", program, lume_io(&e)) })?;
     let input = ch.stdin.take();
-    let out = lume_pipe(ch.stdout.take().unwrap());
-    let err = lume_pipe(ch.stderr.take().unwrap());
+    let out = lume_pipe(ch.stdout.take().unwrap(), false);
+    let err = lume_pipe(ch.stderr.take().unwrap(), false);
     let child = std::sync::Arc::new(std::sync::Mutex::new(ch));
     let exit: std::sync::Arc<std::sync::Mutex<(Option<i64>, Option<std::task::Waker>)>> = std::sync::Arc::new(std::sync::Mutex::new((None, None)));
     // the exit code, noted when the program ends; `kill` can still reach it
@@ -7990,7 +7997,7 @@ impl Gen {
         }
         let fn_name = if is_main && self.test_mode {
             "lume_program_main".to_string()
-        } else if main_result {
+        } else if main_result || (is_main && f.is_async) {
             "lume_main".to_string()
         } else {
             rust_name(&f.name)
@@ -8116,9 +8123,6 @@ impl Gen {
         let gen = if generics.is_empty() { String::new() } else { format!("<{}>", generics.join(", ")) };
         if f.is_async {
             self.uses_async = true;
-            if is_main && !main_result && !self.test_mode {
-                self.line("#[tokio::main]");
-            }
         }
         let saved_async = self.in_async;
         self.in_async = f.is_async;
@@ -8344,15 +8348,24 @@ impl Gen {
             self.trait_extra.push_str(&body);
             self.indent = indent;
         }
-        if main_result && !self.test_mode {
-            if f.is_async {
-                self.line("#[tokio::main]");
-                self.line("async fn main() {");
-                self.line("    if let Err(e) = lume_main().await { eprintln!(\"error: {}\", e.message); std::process::exit(1); }");
+        if is_main && f.is_async && !self.test_mode {
+            // the runtime `#[tokio::main]` would start, but let go without
+            // waiting: a task still running when `main` returns — one that
+            // waits without `await`, on a thread of its own — ends with the
+            // program, as a thread does when Rust's `main` returns
+            self.line("fn main() {");
+            self.line("    let lume_rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();");
+            self.line("    let lume_r = lume_rt.block_on(lume_main());");
+            self.line("    lume_rt.shutdown_background();");
+            if main_result {
+                self.line("    if let Err(e) = lume_r { eprintln!(\"error: {}\", e.message); std::process::exit(1); }");
             } else {
-                self.line("fn main() {");
-                self.line("    if let Err(e) = lume_main() { eprintln!(\"error: {}\", e.message); std::process::exit(1); }");
+                self.line("    lume_r");
             }
+            self.line("}");
+        } else if main_result && !self.test_mode {
+            self.line("fn main() {");
+            self.line("    if let Err(e) = lume_main() { eprintln!(\"error: {}\", e.message); std::process::exit(1); }");
             self.line("}");
         }
         Ok(())
@@ -9281,7 +9294,15 @@ impl Gen {
                         }
                     }
                     None => {
-                        if self.field_type(name).is_some() {
+                        if let Some(Type::Shared(inner, true)) = self.field_type(name) {
+                            // behind its lock: changed through any `self`, as
+                            // Rust changes an `Arc<Mutex<T>>` through `&self`
+                            let v = self.expr_owned_as(value, &inner)?;
+                            self.line(&format!("{{ let lume_v = {}; *self.{}.lock().unwrap() = lume_v; }}", v, rust_name(name)));
+                        } else if let Some(Type::Shared(_, false)) = self.field_type(name) {
+                            return Err(LumeError::new(*line, *col, format!("the field `{}` is `shared` and read-only", name))
+                                .with_help(format!("declare the field `{}: shared var ...` if it is to change", name)));
+                        } else if self.field_type(name).is_some() {
                             self.require_var_self(name, *line, *col)?;
                             let ft = self.field_type(name).unwrap_or(Type::Unknown);
                             let v = self.expr_owned_as(value, &ft)?;
@@ -9385,7 +9406,20 @@ impl Gen {
                             .with_help(format!("declare it with `var {} = ...` on line {}", name, b.line)));
                     }
                     None => {
-                        if self.field_type(name).is_some() {
+                        if let Some(Type::Shared(_, true)) = self.field_type(name) {
+                            if on_list {
+                                self.line(&format!("{{ let lume_v = {}; self.{}.lock().unwrap(){}(lume_v); }}", v, rust_name(name), op));
+                            } else if self.ty_of(value).materialized() == Type::Char && self.field_type(name).map(|t| t.materialized()) == Some(Type::Str) {
+                                self.line(&format!("{{ let lume_v = {}; self.{}.lock().unwrap().push(lume_v); }}", raw, rust_name(name)));
+                            } else if op == "+=" && self.field_type(name).map(|t| t.materialized()) == Some(Type::Str) {
+                                self.line(&format!("{{ let lume_v = {}; *self.{}.lock().unwrap() += &*lume_v; }}", raw, rust_name(name)));
+                            } else {
+                                self.line(&format!("{{ let lume_v = {}; *self.{}.lock().unwrap() {} lume_v; }}", v, rust_name(name), op));
+                            }
+                        } else if let Some(Type::Shared(_, false)) = self.field_type(name) {
+                            return Err(LumeError::new(*line, *col, format!("the field `{}` is `shared` and read-only", name))
+                                .with_help(format!("declare the field `{}: shared var ...` if it is to change", name)));
+                        } else if self.field_type(name).is_some() {
                             self.require_var_self(name, *line, *col)?;
                             if on_list {
                                 self.line(&format!("self.{}{}{};", rust_name(name), op, v));
@@ -9533,6 +9567,46 @@ impl Gen {
                 let info = self.structs[&sname].clone();
                 if !info.fields.iter().any(|(n, _)| n == field) {
                     return Err(self.no_such_member(&sname, field, *line, *col));
+                }
+                // a `shared var` field is behind its lock: changed through any
+                // copy of the struct, `var` or not, as Rust changes an
+                // `Arc<Mutex<T>>` through `&`
+                let fty = info.fields.iter().find(|(n, _)| n == field).map(|(_, t)| self.ct(t)).unwrap_or(Type::Unknown);
+                if let Type::Shared(inner, writable) = &fty {
+                    if !writable {
+                        return Err(LumeError::new(*line, *col, format!("the field `{}` is `shared` and read-only", field))
+                            .with_help(format!("declare the field `{}: shared var ...` if it is to change", field)));
+                    }
+                    let inner = (**inner).clone();
+                    let r = self.expr(recv)?;
+                    let place = format!("{}.{}.lock().unwrap()", r, rust_name(field));
+                    let rhs_char = self.ty_of(value).materialized() == Type::Char;
+                    match *op {
+                        None => {
+                            let v = self.expr_owned_as(value, &inner)?;
+                            self.line(&format!("{{ let lume_v = {}; *{} = lume_v; }}", v, place));
+                        }
+                        Some("+=") if matches!(inner.materialized(), Type::List(_)) => {
+                            let v = self.expr_owned_as(value, &inner)?;
+                            self.line(&format!("{{ let lume_v = {}; {}.extend(lume_v); }}", v, place));
+                        }
+                        Some("+=") if inner.materialized() == Type::Str && rhs_char => {
+                            let v = self.expr(value)?;
+                            self.line(&format!("{{ let lume_v = {}; {}.push(lume_v); }}", v, place));
+                        }
+                        Some("+=") if inner.materialized() == Type::Str => {
+                            let v = self.expr(value)?;
+                            self.line(&format!("{{ let lume_v = {}; *{} += &*lume_v; }}", v, place));
+                        }
+                        Some(o) => {
+                            let v = self.expr(value)?;
+                            self.line(&format!("{{ let lume_v = {}; *{} {} lume_v; }}", v, place, o));
+                        }
+                    }
+                    if is_tail {
+                        return self.tail_unit(*line, *col);
+                    }
+                    return Ok(());
                 }
                 match &recv.kind {
                     ExprKind::SelfRef => self.require_var_self(field, *line, *col)?,
@@ -9920,8 +9994,11 @@ impl Gen {
                 };
                 if walks_stream {
                     // each item is awaited as it arrives
+                    // in a block of its own: a loop that stops early lets the
+                    // sequence go as it ends, as Rust's `for` drops its
+                    // iterator — an HTTP body's connection closes then
                     let sname = self.fresh("stream");
-                    self.line(&format!("let mut {} = {};", sname, it));
+                    self.line(&format!("{{ let mut {} = {};", sname, it));
                     self.line(&format!("while let Some({}) = {}.next().await {{", pattern, sname));
                 } else {
                     // in brackets: Rust reads a struct literal there as the loop's body
@@ -9964,7 +10041,7 @@ impl Gen {
                 r?;
                 self.pop_scope();
                 self.indent -= 1;
-                self.line("}");
+                self.line(if walks_stream { "} }" } else { "}" });
             }
             Stmt::Break { line, col } => {
                 self.loop_control("break", "break;", *line, *col)?;
@@ -12824,6 +12901,15 @@ impl Gen {
                     let key = self.canon(name);
                     let path = if self.paths.contains_key(&key) { self.path_of(&key) } else { rust_name(&key) };
                     format!("(*{})", path)
+                } else if let Some(Type::Shared(inner, writable)) = self.field_type(name).filter(|_| !self.want_handle) {
+                    // a `shared` field of `self`, read: the value inside
+                    let take = |g: &str| if inner.is_copy() { format!("*{}", g) } else { format!("(*{}).clone()", g) };
+                    if writable {
+                        let g = self.fresh("g");
+                        format!("({{ let {} = self.{}.lock().unwrap(); {} }})", g, rust_name(name), take(&g))
+                    } else {
+                        format!("({})", take(&format!("self.{}", rust_name(name))))
+                    }
                 } else if self.field_type(name).is_some() {
                     format!("self.{}", rust_name(name))
                 } else if let Some(m) = self.bare_method(name) {
@@ -13924,6 +14010,18 @@ impl Gen {
                             }
                             if !args.is_empty() {
                                 return Err(LumeError::new(e.line, e.col, format!("`{}` is a field of `{}`, not a method; it takes no arguments", name, tname)));
+                            }
+                            // a `shared` field read: the value inside, copied
+                            // out, under a short lock for a `shared var`
+                            if let Type::Shared(inner, writable) = Self::subst(fty, &sub) {
+                                if !self.want_handle {
+                                    let take = |g: &str| if inner.is_copy() { format!("*{}", g) } else { format!("(*{}).clone()", g) };
+                                    if writable {
+                                        let g = self.fresh("g");
+                                        return Ok(format!("({{ let {} = {}.{}.lock().unwrap(); {} }})", g, r, rust_name(name), take(&g)));
+                                    }
+                                    return Ok(format!("({})", take(&format!("{}.{}", r, rust_name(name)))));
+                                }
                             }
                             return Ok(format!("{}.{}", r, rust_name(name)));
                         }

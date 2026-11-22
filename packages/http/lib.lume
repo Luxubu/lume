@@ -166,7 +166,10 @@ pub struct Request:
     Response(status: status, headers: got, body: text)
 
   # Makes it and gives the status and headers once they arrive; the body
-  # comes after, as it arrives, through `lines` or `chunks`.
+  # comes after, as it arrives, through `lines`, `chunks` or `events`. Its
+  # timeout is how long to wait for them, and then for each piece of the
+  # body, not for all of it: a stream that sends something that often — a
+  # ping — is read for as long as it goes on.
   def open -> Opened or Error:
     # the Rust below reads these by name
     m = method
@@ -179,7 +182,9 @@ pub struct Request:
     raw: (Int, [(Str, Str)], Int) or Error = rust:
       {
         use std::io::Read;
-        let mut req = ureq::request(&m, &u).timeout(std::time::Duration::from_millis(ms.max(0) as u64));
+        let wait = std::time::Duration::from_millis(ms.max(0) as u64);
+        let agent = ureq::AgentBuilder::new().timeout_connect(wait).timeout_read(wait).timeout_write(wait).build();
+        let mut req = agent.request(&m, &u);
         for (k, v) in hs.iter() {
             req = req.set(k, v);
         }
@@ -280,6 +285,30 @@ pub struct Opened:
     s: async Iterator[Str] = rust:
       lume_parked_chunks(id)
     s
+
+  # the body as server-sent events (`text/event-stream`), each as it
+  # arrives, as a browser's `EventSource` reads them: its comments, the
+  # pings that keep it open, are passed over
+  async def events -> Iterator[Event]:
+    var name = "message"
+    var id: Str? = None
+    var data: [Str] = []
+    for line in lines:
+      if line == "":
+        yield Event(name: name, data: data.join("\n"), id: id, comment: None) if not data.empty?
+        name = "message"
+        id = None
+        data = []
+      elif not line.starts_with?(":"):
+        (field, value) = match line.index_of(":"):
+          Some(i) -> (line.slice(0, i), line.slice(i + 1, line.len))
+          None -> (line, "")
+        v = if value.starts_with?(" "): value.slice(1, value.len) else: value
+        match field:
+          "event" -> name = v
+          "data" -> data.push(v)
+          "id" -> id = Some(v)
+          _ -> ()
 
 # A request to make: `http.request("GET", url)`, then `.header`, `.with_body`
 # and `.timeout` as needed.
@@ -503,6 +532,15 @@ pub struct Server:
       Error(e) -> warn "the server at #{address} #{e.message}"
       Ok(_) -> ()
     Server(address: address, port: port, server_id: server_id, whole_up_to: whole_up_to)
+
+  # Whether it is still listening: false once it is closed, by `close` or
+  # by a signal (`close_on_signal`). Work beside the server — a loop that
+  # waits for something to send, a task that cleans up — stops when it is.
+  def open? -> Bool:
+    id = server_id
+    is: Bool = rust:
+      lume_held().lock().unwrap().contains_key(&id)
+    is
 
   # Stops listening; an `accept` waiting now gives an `Error`.
   def close -> ():
@@ -788,8 +826,10 @@ pub struct Incoming:
 
   # Sends the answer with a body of `parts`, each sent as the sequence makes
   # it, in chunks, as HTTP/1.1 sends a body whose length is not known: an
-  # export of a million rows, never held whole. `r` gives the status and
-  # headers; its body is set aside.
+  # export of a million rows, never held whole. Each part goes to the client
+  # as soon as it is made, however short. `r` gives the status and headers;
+  # its body is set aside. A client that goes away ends the sequence: it is
+  # not asked for another part.
   def respond_parts(r: Reply, parts: Iterator[Str]) -> () or Error:
     return Error("#{r.status} is not an HTTP status: one from 100 to 599") if r.status < 100 or r.status > 599
     id = answer_id
@@ -802,29 +842,74 @@ pub struct Incoming:
         match r {
           None => Err(Error { message: format!("{} has been answered already", what) }),
           Some(r) => {
-            // the parts, read as bytes as tiny_http asks for them
-            struct Parts<I: Iterator<Item = String>> { it: I, cur: Vec<u8>, at: usize }
-            impl<I: Iterator<Item = String>> std::io::Read for Parts<I> {
-              fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                while self.at >= self.cur.len() {
-                  match self.it.next() {
-                    Some(p) => { self.cur = p.into_bytes(); self.at = 0; }
-                    None => return Ok(0),
+            use std::io::Write;
+            let r = *r;
+            let heads: Vec<tiny_http::Header> = hs.iter().filter_map(|(k, v)| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).ok()).collect();
+            if r.http_version() == &tiny_http::HTTPVersion(1, 0) {
+              // a client of HTTP/1.0 knows no chunks: the body goes as it
+              // comes, and the connection ends with it, as tiny_http has it
+              struct Parts<I: Iterator<Item = String>> { it: I, cur: Vec<u8>, at: usize }
+              impl<I: Iterator<Item = String>> std::io::Read for Parts<I> {
+                fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                  while self.at >= self.cur.len() {
+                    match self.it.next() {
+                      Some(p) => { self.cur = p.into_bytes(); self.at = 0; }
+                      None => return Ok(0),
+                    }
                   }
+                  let n = buf.len().min(self.cur.len() - self.at);
+                  buf[..n].copy_from_slice(&self.cur[self.at..self.at + n]);
+                  self.at += n;
+                  Ok(n)
                 }
-                let n = buf.len().min(self.cur.len() - self.at);
-                buf[..n].copy_from_slice(&self.cur[self.at..self.at + n]);
-                self.at += n;
-                Ok(n)
+              }
+              let resp = tiny_http::Response::new(tiny_http::StatusCode(status as u16), heads, Parts { it: parts, cur: Vec::new(), at: 0 }, None, None);
+              r.respond(resp).map_err(|e| Error { message: format!("answering {}: {}", what, e) })
+            } else {
+              // written here, a chunk at a time, each sent at once: tiny_http's
+              // own writer would hold the parts until 8 KB of them had come
+              let head_only = r.method() == &tiny_http::Method::Head;
+              let mut w = r.into_writer();
+              let mut head = format!("HTTP/1.1 {} {}\r\n", status, tiny_http::StatusCode(status as u16).default_reason_phrase());
+              for h in &heads {
+                let name = h.field.as_str().as_str().to_ascii_lowercase();
+                if name == "content-length" || name == "transfer-encoding" { continue; }
+                head.push_str(&format!("{}: {}\r\n", h.field.as_str().as_str(), h.value.as_str()));
+              }
+              head.push_str(if head_only { "\r\n" } else { "Transfer-Encoding: chunked\r\n\r\n" });
+              // the client gone is the end of it, as tiny_http has it for an answer
+              let gone = |e: &std::io::Error| matches!(e.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionAborted | std::io::ErrorKind::ConnectionReset);
+              let sent = (|| -> std::io::Result<()> {
+                w.write_all(head.as_bytes())?;
+                w.flush()?;
+                if head_only { return Ok(()); }
+                for p in parts {
+                  if p.is_empty() { continue; }
+                  w.write_all(format!("{:x}\r\n", p.len()).as_bytes())?;
+                  w.write_all(p.as_bytes())?;
+                  w.write_all(b"\r\n")?;
+                  w.flush()?;
+                }
+                w.write_all(b"0\r\n\r\n")?;
+                w.flush()
+              })();
+              match sent {
+                Err(e) if !gone(&e) => Err(Error { message: format!("answering {}: {}", what, e) }),
+                _ => Ok(()),
               }
             }
-            let heads: Vec<tiny_http::Header> = hs.iter().filter_map(|(k, v)| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).ok()).collect();
-            let resp = tiny_http::Response::new(tiny_http::StatusCode(status as u16), heads, Parts { it: parts, cur: Vec::new(), at: 0 }, None, None);
-            (*r).respond(resp).map_err(|e| Error { message: format!("answering {}: {}", what, e) })
           }
         }
       }
     done
+
+  # Sends `events` as an event stream — `text/event-stream`, what a
+  # browser's `EventSource` reads — each as it is made, for as long as the
+  # sequence goes on: changes as they happen. Send `http.ping` when there has
+  # been nothing for a while (15 seconds, say), so a proxy keeps the
+  # connection, and a client that went away is found out.
+  def respond_events(events: Iterator[Event]) -> () or Error =
+    respond_parts(reply(200, "").with_body("", "text/event-stream").header("Cache-Control", "no-cache").header("X-Accel-Buffering", "no"), events.map { |e| e.text })
 
 # A part of an upload, from `save_parts`: a value of the form, or a file.
 pub struct Part:
@@ -880,6 +965,53 @@ pub struct Reply:
   def secure_cookies -> Reply:
     marked = headers.map { |k, v| if k.downcase == "set-cookie" and not v.contains?("; Secure"): (k, "#{v}; Secure") else: (k, v) }.to_list
     Reply(status: status, headers: marked, body: body, body_file: body_file)
+
+# A server-sent event, as `respond_events` sends one and `Opened.events`
+# reads it: `http.event(json.show(doc)).named("merged").with_id("42")`.
+pub struct Event:
+  # what the client listens for; "message", as a browser's `onmessage`
+  # hears, unless it is named
+  name: Str
+  # the event itself: text, of any number of lines
+  data: Str
+  # where the client is: a browser that reconnects sends the last one it
+  # had as `Last-Event-ID`
+  id: Str?
+  # a line the client passes over: a ping
+  comment: Str?
+
+  # the same event, under a name of its own
+  def named(n: Str) -> Event = Event(name: one_line(n), data: data, id: id, comment: comment)
+
+  # the same event, with an id
+  def with_id(i: Str) -> Event = Event(name: name, data: data, id: Some(one_line(i)), comment: comment)
+
+  # as it goes on the wire: its fields, a line each, and a blank line
+  def text -> Str:
+    var out = ""
+    match comment:
+      Some(c) -> out += ": #{one_line(c)}\n"
+      None -> ()
+    out += "event: #{name}\n" if name != "message"
+    match id:
+      Some(i) -> out += "id: #{i}\n"
+      None -> ()
+    if comment == None or data != "":
+      # a line ends at CR, LF or both, as the stream's own lines do
+      for l in data.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        out += "data: #{l}\n"
+    out + "\n"
+
+# An event of `data`: `http.event("{\"id\": 42}")`.
+pub def event(data: Str) -> Event = Event(name: "message", data: data, id: None, comment: None)
+
+# A comment for an event stream to send when it has had nothing to say for
+# a while: a proxy that closes a quiet connection keeps it, and a client
+# that went away is found out when it cannot be sent.
+pub def ping -> Event = Event(name: "message", data: "", id: None, comment: Some("ping"))
+
+# a name or an id is one line
+def one_line(s: Str) -> Str = s.replace("\r", " ").replace("\n", " ")
 
 # A cookie's value in a `Cookie` header, `a=1; b=2`: the first of its name.
 def cookie_in(header: Str, name: Str) -> Str? =
@@ -1134,3 +1266,17 @@ test "a body left unread says how to read it":
   long = Incoming(method: "PUT", path: "/raw", query: "", headers: [("content-length", "9000000")], body: "", body_left: true, answer_id: 0)
   assert long.json.error.map { |e| e.message } == Some("the body is 9000000 bytes, more than this server reads whole: save it with `save_body`")
   assert asked("POST", "/x").save_parts("nowhere", 10).error.map { |e| e.message } == Some("the body is not an upload (`multipart/form-data`), but has no type")
+
+test "an event as it is sent":
+  assert event("hi").text == "data: hi\n\n"
+  assert event("a\nb").named("merged").with_id("7").text == "event: merged\nid: 7\ndata: a\ndata: b\n\n"
+  assert event("a\r\nb\rc").text == "data: a\ndata: b\ndata: c\n\n"
+  assert event("").text == "data: \n\n"
+  assert ping().text == ": ping\n\n"
+  assert event("x").named("two\nlines").name == "two lines"
+
+test "a server closed says so":
+  s = listen("127.0.0.1:0")!
+  assert s.open?
+  s.close
+  assert not s.open?

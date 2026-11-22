@@ -247,6 +247,23 @@ blocks holds its thread while it waits: fine for a few, a queue for many.
 `examples/healthcheck/` checks forty slow services in the time of one this
 way.
 
+**When `main` returns, the program ends, and a task still running ends
+with it**, as Rust's threads do when its `main` returns — one that waits
+without `await` as much as one that awaits. To finish a task's work, await
+it before `main` returns; to stop one that loops, give it something to
+look at, as a server's `open?`.
+
+```lume
+def forever -> Int:
+  while true:
+    Time.sleep(100)
+  0
+
+async def main:
+  _t = spawn: forever()
+  puts "main is done, and so is the program"    #=> main is done, and so is the program
+```
+
 ## What a `spawn:` body may contain
 
 **A `spawn:` body is a block of statements, like a function body.** A task
@@ -633,7 +650,34 @@ is, is lent to the function under the lock for the length of the call.
 
 A struct field can be `shared var T` as well. Copies of the struct then
 share the value, which is how `examples/port/app_async.lume` hands one store
-to every request.
+to every request. **Such a field is changed through any copy** — assigned,
+`+=`, a method called on it — whether the struct is `var` or not, and from
+a method whose `self` is read-only: the value is behind its lock, not in
+the struct, as Rust changes an `Arc<Mutex<T>>` through `&`. Read, it gives
+the value inside, under a short lock:
+
+```lume
+struct Feed:
+  newest: shared var Int
+  heard: shared var [Str]
+
+  def hear(what: Str):
+    heard.push(what)
+    newest += 1
+
+def reset(f: Feed):
+  f.newest = 0
+
+async def main:
+  shared var newest = 0
+  shared var heard: [Str] = []
+  f = Feed(newest: newest, heard: heard)
+  await (1..3).map { |i| spawn: f.hear("change #{i}") }.to_list
+  puts f.newest       #=> 3
+  puts f.heard.len    #=> 3
+  reset(f)
+  puts newest         #=> 0
+```
 
 ## `Time.sleep`
 

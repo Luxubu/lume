@@ -82,6 +82,8 @@ why it is.
 | The `log` package: `log.debug`, `info`, `warning`, `error`, `with`, `Logger`, `Level`, `enabled?`, `LUME_LOG` and `LUME_LOG_FORMAT` | 1.6 | its fields were all `Str` in 1.7, so a JSON line wrote a number as text; since then they are any value that can be JSON, `[(Str, json.ToJson)]`, and want a release of use before they settle. A line with no fields says `[]`, as a Lume function is given every argument | [Log](reference/log.md) |
 | Signed values in the `crypto` package: `crypto.sign`, `crypto.unsign` | 1.6 | nothing has used them yet; a value that should stop being good after a while, a session say, may want a place in their shape | [Crypto](reference/crypto.md#signed-values) |
 | Another origin: `http.preflight`, `Reply.allow_origin` | 1.6 | nothing has used them yet but an example: a page served by its own service, as `verity-lume`'s is, needs neither | [HTTP](reference/http.md#another-origin) |
+| Server-sent events: `Incoming.respond_events`, `http.Event`, `http.event`, `http.ping`, `Opened.events` | 1.8 | one service and its dashboard have used them; a stream that sends its own pings, rather than one the package keeps open for it, wants more use first | [HTTP](reference/http.md#events-as-they-happen) |
+| Notices: `postgres.listen`, `Listener`, `Notice`, `Db.notify` | 1.8 | one service has used them, a listener an instance; how a lost connection is listened again is the program's for now | [PostgreSQL](reference/postgres.md#told-of-changes-listen-and-notify) |
 
 ## Not covered by the promise
 

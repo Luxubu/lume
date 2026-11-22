@@ -1,0 +1,24 @@
+warning: `n` is `shared var`: every use of it takes a lock, so tasks change it one at a time
+  --> corpus/m166/a04_shared_field.lume:32:3
+   |
+32 |   shared var n = 0
+   |   ^
+  help: fine for a store or a counter; keep the work done while it is locked short
+warning: `names` is `shared var`: every use of it takes a lock, so tasks change it one at a time
+  --> corpus/m166/a04_shared_field.lume:33:3
+   |
+33 |   shared var names: [Str] = []
+   |   ^
+  help: fine for a store or a counter; keep the work done while it is locked short
+warning: `note` is `shared var`: every use of it takes a lock, so tasks change it one at a time
+  --> corpus/m166/a04_shared_field.lume:34:3
+   |
+34 |   shared var note = ""
+   |   ^
+  help: fine for a store or a counter; keep the work done while it is locked short
+42 42 ["poked", "pushed"] +!
+52
+0 ["poked", "pushed", "reset"]
+false
+poked
+exit: 0

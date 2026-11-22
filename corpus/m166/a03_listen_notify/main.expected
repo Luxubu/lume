@@ -1,0 +1,19 @@
+["lume_m166", "Mixed Case"]
+lume_m166: hello
+nothing
+lume_m166: kept
+lume_m166: and this
+nothing
+true
+nothing
+Mixed Case: from SQL
+true
+nothing
+Error: this listener is closed
+2 notices, then closed
+Error: terminating connection due to administrator command
+Error: listening on postgresql://lume:***@127.0.0.1:5440/lume: terminating connection due to administrator command
+0
+Some("listening on postgresql://lume:***@127.0.0.1:5440/lume wants a channel to listen on")
+Some(true)
+exit: 0

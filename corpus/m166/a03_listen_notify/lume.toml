@@ -1,0 +1,6 @@
+[package]
+name = "a03_listen_notify"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

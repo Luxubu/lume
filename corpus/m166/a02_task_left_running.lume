@@ -1,0 +1,21 @@
+# Milestone 166: a task still running when `main` returns ends with the
+# program, as a thread does when Rust's `main` returns. One that waits
+# without `await` — on a thread of its own — kept the program from ending.
+
+def forever -> Int:
+  while true:
+    Time.sleep(100)
+  0
+
+async def ticks -> Int:
+  var n = 0
+  while true:
+    await Time.sleep(50)
+    n += 1
+  n
+
+async def main:
+  _blocking = spawn: forever()
+  _waiting = spawn: await ticks()
+  await Time.sleep(200)
+  puts "main is done, and so is the program"
