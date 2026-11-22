@@ -1129,6 +1129,13 @@ fn main() {
                     usage();
                 }
             }
+            // `-o out/app`: the folder is made, as cargo makes its own
+            if let Some(dir) = out.as_ref().and_then(|o| o.parent()).filter(|d| !d.as_os_str().is_empty()) {
+                if let Err(e) = fs::create_dir_all(dir) {
+                    eprintln!("error: cannot make the folder `{}` for the program: {}", dir.shown(), e);
+                    process::exit(1);
+                }
+            }
             if let Err(e) = build(&file, out, false, false, mode) {
                 eprint!("{}", e);
                 process::exit(1);

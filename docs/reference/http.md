@@ -211,6 +211,7 @@ def main -> () or Error:
 | `requests` | every request as it comes, for a `for`, until the server is closed |
 | `incoming` | the same as an async sequence: in async code, other tasks go on while it waits |
 | `close` | stops listening; an `accept` waiting then gives an `Error` |
+| `close_on_signal` | the same server, closed when the program is told to stop ([below](#stopping-when-told-to)) |
 | `whole_bodies(up_to)` | the same server, reading a body whole only up to `up_to` bytes: a longer one, and any upload, is left to be [saved as it arrives](#uploads-and-long-bodies) |
 
 **Each request is an `Incoming`**, its body read whole before it is given:
@@ -241,11 +242,12 @@ ends.
 |---|---|
 | `http.reply(status, text)` | text, as `text/plain; charset=utf-8` |
 | `http.reply_json(status, doc)` | a `Json` document, as `application/json` |
-| `.header(name, value)` | one more header; of two with one name, in any case, only the later is sent |
+| `.header(name, value)` | one more header; of two with one name, in any case, only the later is sent — but `Set-Cookie`, one for each cookie, every one |
 | `.with_body(text, content_type)` | a body, in place of the one before |
 | `.with_file(path, content_type)` | a file as the body, sent as it is on disk — an image, a font — and read as it is sent, never held whole |
 | `.set_cookie(name, value, max_age)` | a cookie the browser keeps for `max_age` seconds and sends back on each request: `HttpOnly`, so a page's scripts cannot read it, `SameSite=Lax`, and for every path |
 | `.clear_cookie(name)` | tells the browser to forget a cookie: a sign-out |
+| `.secure_cookies` | each cookie this reply sets is sent back by the browser only over HTTPS (`Secure`): for a service reached through TLS, behind a proxy that has it |
 
 **A session in a cookie**: signing in answers with
 `.set_cookie("session", token, 8 * 60 * 60)`, and each request after it
@@ -257,6 +259,32 @@ is looked up; `verity-lume` does so.
 answered. A `for` over it ends when the server is closed, or at a `break`,
 or after `.take(n)`. To answer many at once, walk `incoming` in async code and give
 each request to a task, as `spawn: answer(req)`.
+
+### Stopping when told to
+
+**`.close_on_signal` closes the server when the program is told to
+stop** — SIGTERM, which Docker, Fly and systemd send before they end a
+service, or Ctrl-C — as `close` closes it: `requests` and `incoming` end.
+A program that goes on to finish what it is answering, then returns,
+stops cleanly, with nothing cut off; a second signal ends it at once.
+
+```lume-skip
+async def main -> () or Error:
+  server = http.listen("0.0.0.0:8080")?.close_on_signal
+  var answering: [Task[() or Error]] = []
+  for req in server.incoming:
+    answering.push(spawn: answer(req))
+  log.info("stopping", [("still answering", answering.len)])
+  for t in answering:
+    await t?
+  ()
+```
+
+Without it, a signal ends the program at once, mid-answer — and a program
+that is the first process of its container is not ended by SIGTERM at all,
+so it is killed when the container's time to stop runs out. `verity-lume`
+serves this way in its Docker image, keeping at most 64 requests in hand
+with `next_done`.
 
 `examples/http_server/` is a server and its own client in one program: it
 listens on a port the system picks, and a task makes the requests it
@@ -390,8 +418,8 @@ Each of these could come later without changing what is here:
 
 - **Cookies, for a client:** there is no cookie jar. Send and read the
   `Cookie` and `Set-Cookie` headers yourself; a server has `req.cookie`
-  and `.set_cookie`. A cookie with a `Domain`, or `Secure` for `https://`,
-  is a `Set-Cookie` header written as `.header` writes any.
+  and `.set_cookie`. A cookie with a `Domain` is a `Set-Cookie` header
+  written as `.header` writes any.
 - **For serving**: TLS (`https://`): serve behind a proxy that has it, as
   most services do. A body read a line at a time as it arrives, rather
   than saved: save it, then read the file.

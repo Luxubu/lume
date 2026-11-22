@@ -1,0 +1,6 @@
+# for an image built with this repository as a context, as verity-lume's
+# is: what is built here, not what it is built from
+**/target
+**/.lume
+**/node_modules
+.git

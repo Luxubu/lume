@@ -21,7 +21,7 @@ log = { git = "https://github.com/Luxubu/lume", tag = "…" }
 import log
 
 log.info("serving", [("address", server.address)])
-log.warning("slow query", [("ms", ms.to_s), ("sql", short)])
+log.warning("slow query", [("ms", ms), ("sql", short)])
 log.error("a batch failed", [("why", e.message)])
 ```
 
@@ -40,18 +40,22 @@ writes
 | `log.warning(message, fields)` | what is not right, though the program goes on |
 | `log.error(message, fields)` | what failed |
 
-`fields` are names and values, `[(Str, Str)]`, written in their order;
-`[]` for none. The time is UTC, to the millisecond. A value with a space, a
-quote or `=`, or an empty one, is quoted, as JSON quotes it.
+`fields` are names and values, `[(Str, json.ToJson)]`, written in their
+order; `[]` for none. A value is anything that can be JSON — a string, a
+number, `true`, an optional value, a list, a type of the program's own —
+and need not be the same type as the next: `[("status", 200), ("path",
+req.path)]`. A string is written as it is, but quoted when it has a space,
+a quote or `=`, or is empty, as JSON quotes it; anything else as JSON
+writes it, `41`, `true`, `null`. The time is UTC, to the millisecond.
 
 **`log.with(fields)` gives a `Logger` whose every line has those fields** —
 a request's id, a batch's number — with `debug`, `info`, `warning` and
 `error` of its own, and `with` for more:
 
 ```lume-skip
-at = log.with([("batch", id.to_s), ("source", source)])
+at = log.with([("batch", id), ("source", source)])
 at.info("reading a batch", [("file", name)])
-at.info("read a batch", [("rows", n.to_s)])
+at.info("read a batch", [("rows", n)])
 ```
 
 `log.enabled?(log.Level.Debug)` says whether a level is written, for a line
@@ -68,10 +72,12 @@ whose fields take work to make.
 | `off` | nothing |
 
 **`LUME_LOG_FORMAT=json` writes each line as a JSON object**, with `time`,
-`level` and `message` first, then the fields:
+`level` and `message` first, then the fields, a number as a number, so a
+log store can add them up:
 
 ```text
 {"time":"2026-11-21T13:29:24.502Z","level":"info","message":"serving","address":"http://127.0.0.1:8080"}
+{"time":"2026-11-21T13:29:25.117Z","level":"info","message":"answered","method":"GET","path":"/api/health","status":200,"ms":0}
 ```
 
 Both are read when the program starts.

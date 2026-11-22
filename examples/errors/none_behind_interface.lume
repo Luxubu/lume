@@ -1,0 +1,14 @@
+# `None` where a value goes behind an interface: what it would hold is not
+# said, and nothing else says it, so there is no type to put there.
+interface Shown:
+  def shown -> Str
+
+extend Int with Shown:
+  def shown -> Str = "#{self}"
+
+extend Int? with Shown:
+  def shown -> Str = "maybe"
+
+def main:
+  xs: [Shown] = [1, None]
+  puts xs.len

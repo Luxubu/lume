@@ -26,6 +26,7 @@
 
 import rust.ureq
 import rust.tiny_http
+import rust.ctrlc
 import json
 import json.Json
 
@@ -387,6 +388,8 @@ def unescape(text: Str, plus: Bool) -> Str or Error:
 #   parts = req.save_parts("uploads", most)?  # an upload, written as it arrives
 #   req.respond_parts(reply, rows())?         # a body made as it is sent
 #
+#   server = http.listen("0.0.0.0:8080")?.close_on_signal   # SIGTERM ends `requests`
+#
 # It is built on the Rust crate tiny_http.
 
 # A server listening for requests, from `http.listen`.
@@ -460,6 +463,46 @@ pub struct Server:
       match await t:
         Ok(r) -> yield r
         Error(_) -> return
+
+  # The same server, closed when the program is told to stop — SIGTERM, as
+  # Docker, Fly and systemd send before they end it, or Ctrl-C — as `close`
+  # closes it: `requests` and `incoming` end, so a program that goes on to
+  # finish what it is answering, and then returns, stops cleanly. A second
+  # Ctrl-C or SIGTERM ends the program at once.
+  def close_on_signal -> Server:
+    id = server_id
+    set: () or Error = rust:
+      {
+        use std::sync::{Mutex, OnceLock};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // the servers to close, and whether a signal came already
+        static SERVERS: OnceLock<Mutex<Vec<i64>>> = OnceLock::new();
+        static TOLD: AtomicBool = AtomicBool::new(false);
+        let mut first = false;
+        let servers = SERVERS.get_or_init(|| { first = true; Mutex::new(Vec::new()) });
+        servers.lock().unwrap().push(id);
+        if first {
+          let set = ctrlc::set_handler(|| {
+            if TOLD.swap(true, Ordering::SeqCst) {
+              std::process::exit(130);
+            }
+            let ids: Vec<i64> = SERVERS.get().map(|m| m.lock().unwrap().drain(..).collect()).unwrap_or_default();
+            for id in ids {
+              let s = lume_held().lock().unwrap().remove(&id);
+              if let Some(s) = s.and_then(|b| b.downcast::<std::sync::Arc<tiny_http::Server>>().ok()) {
+                s.unblock();
+              }
+            }
+          });
+          set.map_err(|e| Error { message: format!("cannot be told to stop: {}", e) })
+        } else {
+          Ok(())
+        }
+      }
+    match set:
+      Error(e) -> warn "the server at #{address} #{e.message}"
+      Ok(_) -> ()
+    Server(address: address, port: port, server_id: server_id, whole_up_to: whole_up_to)
 
   # Stops listening; an `accept` waiting now gives an `Error`.
   def close -> ():
@@ -831,16 +874,27 @@ pub struct Reply:
   # the cookie `name` gone from the client: set empty, to last no time
   def clear_cookie(name: Str) -> Reply = set_cookie(name, "", 0)
 
+  # The same reply, each cookie it sets sent back by the browser only over
+  # HTTPS (`Secure`): for a service whose clients reach it through TLS, as
+  # behind Fly's proxy, or most.
+  def secure_cookies -> Reply:
+    marked = headers.map { |k, v| if k.downcase == "set-cookie" and not v.contains?("; Secure"): (k, "#{v}; Secure") else: (k, v) }.to_list
+    Reply(status: status, headers: marked, body: body, body_file: body_file)
+
 # A cookie's value in a `Cookie` header, `a=1; b=2`: the first of its name.
 def cookie_in(header: Str, name: Str) -> Str? =
   header.split(";").map { |p| p.trim }.find { |p| p.starts_with?("#{name}=") }.map { |p| p.slice(name.len + 1, p.len - name.len - 1) }
 
 # The headers as they are sent: one of each name, in any case, the later
-# taking the place of the earlier where it stood.
+# taking the place of the earlier where it stood — but `Set-Cookie`, one for
+# each cookie, every one sent.
 def sent(headers: [(Str, Str)]) -> [(Str, Str)]:
   var out: [(Str, Str)] = []
   for k, v in headers:
-    out = out.reject { |h| h.0.downcase == k.downcase }.to_list + [(k, v)]
+    if k.downcase == "set-cookie":
+      out.push((k, v))
+    else:
+      out = out.reject { |h| h.0.downcase == k.downcase }.to_list + [(k, v)]
   out
 
 # An answer of text: `http.reply(404, "not here")`.
@@ -1056,6 +1110,13 @@ test "a cookie sent, and one set":
   r = reply(200, "ok").set_cookie("sid", "t0k3n", 3600)
   assert r.headers.find { |k, _| k == "Set-Cookie" }.map { |kv| kv.1 } == Some("sid=t0k3n; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax")
   assert reply(200, "").clear_cookie("sid").headers.any? { |k, v| k == "Set-Cookie" and v.contains?("Max-Age=0") }
+
+test "two cookies set, both sent, and only over HTTPS":
+  r = reply(200, "ok").set_cookie("a", "1", 60).set_cookie("b", "2", 60).header("X-A", "1").header("x-a", "2").secure_cookies
+  got = sent(r.headers)
+  assert got.filter { |k, _| k == "Set-Cookie" }.map { |kv| kv.1 }.to_list == ["a=1; Path=/; Max-Age=60; HttpOnly; SameSite=Lax; Secure", "b=2; Path=/; Max-Age=60; HttpOnly; SameSite=Lax; Secure"]
+  assert got.filter { |k, _| k.downcase == "x-a" }.to_list == [("x-a", "2")]
+  assert r.secure_cookies.headers == r.headers
 
 
 test "a browser's question first, from an origin allowed or not":

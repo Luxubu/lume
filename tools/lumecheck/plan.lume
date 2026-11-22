@@ -67,6 +67,8 @@ pub UNIX_ONLY = [
   "corpus/m120/b05_run_edges",
   # `lume run` naming the signal that stopped a program
   "lume run, a program a signal stops",
+  # a server closed by the SIGTERM it sends itself with `kill`
+  "corpus/m165/a03_close_on_signal",
 ]
 
 pub def checks -> [Check] or Error:
@@ -122,6 +124,9 @@ rm -rf tests/stops/.lume tests/stops/shop/.lume"""
   # (under `timeout` where there is one: a server that never answers fails
   # the check in two minutes rather than holding up the suite)
   all.push(script("lume lsp", "T=; command -v timeout >/dev/null && T='timeout 120'; $T compiler/target/lumecheck lsp \"$LUME\"", "tests/lsp_test.expected"))
+
+  # `lume build -o` into a folder not there yet: it is made
+  all.push(script("lume build -o, a new folder", "D=$(mktemp -d); \"$LUME\" build examples/fib.lume -o \"$D/out/bin/fib\" >/dev/null 2>&1; echo \"exit: $?\"; [ -n \"$(ls \"$D/out/bin\" 2>/dev/null)\" ] && echo \"made in a new folder\"; rm -rf \"$D\"", "tests/build_out.expected"))
 
   # the json and http packages, their tests and programs that use them
   all.push(script("json package tests", "cd packages/json && \"$LUME\" test; echo \"exit: $?\"", "packages/json/test.expected"))

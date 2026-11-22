@@ -1,0 +1,30 @@
+# Milestone 165: a server that stops when the program is told to, as
+# Docker and Fly tell it with SIGTERM before they end it. The signal closes
+# the server, so `incoming` ends; what it is answering is finished, and the
+# program returns on its own, with 0. Unix only: it signals itself with
+# `kill`.
+
+import http
+
+def answer(req: http.Incoming) -> () or Error:
+  if req.path == "/slow":
+    # told to stop while this one is being answered
+    Process.run("sh", ["-c", "kill -TERM $PPID"])?
+    Time.sleep(300)
+  req.respond(http.reply(200, "answered #{req.path}"))
+
+async def main -> () or Error:
+  server = http.listen("127.0.0.1:0")?.close_on_signal
+  url = "http://#{server.address}"
+  asking = spawn: http.get("#{url}/slow")
+  var answering: [Task[() or Error]] = []
+  for req in server.incoming:
+    answering.push(spawn: answer(req))
+  puts "the server closed"
+  for t in answering:
+    await t?
+  got = (await asking)?
+  puts "#{got.status} #{got.body}"
+  # closed: nothing listens there now
+  puts http.get("#{url}/after").error?
+  ()

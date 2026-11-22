@@ -1,6 +1,7 @@
 test a line as text ... ok
 test a line as JSON ... ok
+test a logger's fields, and more ... ok
 test the least written ... ok
 
-3 tests: 3 passed, 0 failed
+4 tests: 4 passed, 0 failed
 exit: 0

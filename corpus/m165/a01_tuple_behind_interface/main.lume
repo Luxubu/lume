@@ -1,0 +1,51 @@
+# Milestone 165: a tuple with an interface in one of its places,
+# `(Str, ToJson)`, and lists of them — fields a log line writes, each a
+# value of its own type. Each part that goes behind the interface is boxed:
+# in a literal, in a list of them, added with `+` and `+=`, pushed, and
+# from a list of plain tuples passed, kept, or added where these are wanted.
+
+import json
+import json.ToJson
+
+def line(fields: [(Str, ToJson)]) -> Str =
+  json.show(json.obj(fields.map { |k, v| (k, v.to_json) }.to_list))
+
+def one(f: (Str, ToJson)) -> Str = "#{f.0}: #{json.show(f.1.to_json)}"
+
+struct Logger:
+  fields: [(Str, ToJson)]
+
+  def with(more: [(Str, ToJson)]) -> Logger = Logger(fields: fields + more)
+  def say(more: [(Str, ToJson)]) -> Str = line(fields + more)
+
+def main:
+  ms = 41
+  name = "ann"
+  who: Str? = None
+  puts line([("ms", ms), ("path", "/x"), ("ok", true), ("rate", 1.5), ("who", Some(name)), ("nobody", who), ("ids", [1, 2])])
+  puts line([])
+  puts one(("p", "x"))
+  kept: (Str, ToJson) = ("n", 3)
+  puts one(kept)
+
+  var fs: [(Str, ToJson)] = []
+  fs += [("a", 1)]
+  fs.push(("b", "two"))
+  puts line(fs + [("c", false)])
+  puts line([("first", 0)] + fs)
+
+  plain = [("x", "1"), ("y", "2")]
+  puts line(plain)
+  puts line(plain + fs)
+  puts line([("ms", ms)] + fs)
+  also: [(Str, ToJson)] = plain
+  puts also.len
+  puts plain
+
+  numbers = [1, 2, 3]
+  each: [ToJson] = numbers
+  puts each.len
+
+  at = Logger(fields: [("batch", 7)]).with([("source", "EHR")])
+  puts at.say([("rows", 2)])
+  puts name

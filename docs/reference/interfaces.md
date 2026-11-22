@@ -298,6 +298,37 @@ def main:
                        #=> hello, Argo
 ```
 
+**A tuple may hold an interface value in one of its places**, and a list
+of such tuples is how values of different types travel with their names —
+the fields of a log line, say. Each part is the type its place says, and a
+list of plain values, or of plain tuples, is taken where these are wanted,
+each item boxed as it is passed:
+
+```lume
+interface Shown:
+  def shown -> Str
+
+extend Int with Shown:
+  def shown -> Str = "#{self}"
+
+extend Str with Shown:
+  def shown -> Str = "\"#{self}\""
+
+def line(fields: [(Str, Shown)]) -> Str =
+  fields.map { |k, v| "#{k}=#{v.shown}" }.join(" ")
+
+def main:
+  puts line([("status", 200), ("path", "/api")])    #=> status=200 path="/api"
+  names = [("who", "ann")]
+  puts line(names + [("age", 41)])                  #=> who="ann" age=41
+  var more: [(Str, Shown)] = []
+  more += [("n", 3)]
+  puts line(more)                                   #=> n=3
+```
+
+`None` or `[]` alone in such a place is refused: nothing says what it would
+hold. Name it with its type first, `nobody: Str? = None`.
+
 **The annotation on `mixed` is doing work.** A list literal of two different
 structs has no single element type, so say `[Shape]` when you mean the
 mixture:

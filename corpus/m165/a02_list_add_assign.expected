@@ -1,0 +1,12 @@
+warning: `seen` is `shared var`: every use of it takes a lock, so tasks change it one at a time
+  --> corpus/m165/a02_list_add_assign.lume:26:3
+   |
+26 |   shared var seen: [Str] = []
+   |   ^
+  help: fine for a store or a counter; keep the work done while it is locked short
+[3, 4]
+[1, 2, 3, 4, 10, 20, 30, 40]
+["a", "b"]
+[7, 8, 9]
+["from a task"]
+exit: 0

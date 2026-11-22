@@ -1,0 +1,21 @@
+warning: `each` holds values of different types behind `json.ToJson`, so calls on its items go through a pointer
+  --> corpus/m165/a01_tuple_behind_interface/main.lume:46:3
+   |
+46 |   each: [ToJson] = numbers
+   |   ^
+  help: fine for most code; use a single concrete type or an enum if this is a hot loop
+{"ms":41,"path":"/x","ok":true,"rate":1.5,"who":"ann","nobody":null,"ids":[1,2]}
+{}
+p: "x"
+n: 3
+{"a":1,"b":"two","c":false}
+{"first":0,"a":1,"b":"two"}
+{"x":"1","y":"2"}
+{"x":"1","y":"2","a":1,"b":"two"}
+{"ms":41,"a":1,"b":"two"}
+2
+[("x", "1"), ("y", "2")]
+3
+{"batch":7,"source":"EHR","rows":2}
+ann
+exit: 0

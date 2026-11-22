@@ -3,18 +3,24 @@
 # its shape may change in a 1.x release.
 #
 #   log.info("serving", [("address", server.address)])
-#   log.warning("slow query", [("ms", ms.to_s)])
+#   log.warning("slow query", [("ms", ms), ("rows", n)])
 #   req = log.with([("request", id)])     # fields every line of it has
-#   req.info("answered", [("status", "200")])
+#   req.info("answered", [("status", 200)])
 #
 # LUME_LOG says the least that is written: `debug`, `info` (unless it says
 # otherwise), `warning`, `error`, or `off`. LUME_LOG_FORMAT=json writes each
 # line as a JSON object, for a program that reads them.
 #
 #   2026-11-21T13:10:47.123Z INFO answered status=200 path=/api/masters
-#   {"time":"2026-11-21T13:10:47.123Z","level":"info","message":"answered","status":"200"}
+#   {"time":"2026-11-21T13:10:47.123Z","level":"info","message":"answered","status":200}
+#
+# A field's value is anything that can be JSON — a string, a number, `true`,
+# an optional value, a list, a type of the program's own — and a JSON line
+# writes it as JSON does: a number is a number.
 
 import json
+import json.Json
+import json.ToJson
 
 pub enum Level:
   Debug
@@ -57,43 +63,48 @@ pub def stamp(ms: Int) -> Str:
   pad = if part < 10: "00" elif part < 100: "0" else: ""
   "#{Time.format(ms / 1000, "%Y-%m-%dT%H:%M:%S")}.#{pad}#{part}Z"
 
-# a field's value as a text line writes it: quoted when it has a space, a
-# quote or `=`, or is empty
-def shown(v: Str) -> Str:
-  plain = not v.empty? and not v.chars.any? { |c| c == " " or c == "\"" or c == "=" or c == "\n" or c == "\t" }
-  if plain: v else: json.show(v.to_json)
+# a field's value as a text line writes it: a string as it is, but quoted
+# when it has a space, a quote or `=`, or is empty; anything else as JSON
+# writes it, `41`, `true`, `null`, `[1,2]`
+def shown(v: Json) -> Str:
+  match v:
+    Json.Str(s) ->
+      plain = not s.empty? and not s.chars.any? { |c| c == " " or c == "\"" or c == "=" or c == "\n" or c == "\t" }
+      if plain: s else: json.show(v)
+    _ -> json.show(v)
 
 # One line, as it is written: text, or a JSON object.
-pub def line(level: Level, message: Str, fields: [(Str, Str)], at_ms: Int, as_json: Bool) -> Str:
+pub def line(level: Level, message: Str, fields: [(Str, ToJson)], at_ms: Int, as_json: Bool) -> Str:
+  values = fields.map { |k, v| (k, v.to_json) }.to_list
   if as_json:
-    pairs = [("time", stamp(at_ms).to_json), ("level", level.name.to_json), ("message", message.to_json)] + fields.map { |k, v| (k, v.to_json) }.to_list
+    pairs = [("time", stamp(at_ms).to_json), ("level", level.name.to_json), ("message", message.to_json)] + values
     return json.show(json.obj(pairs))
-  extra = fields.map { |k, v| " #{k}=#{shown(v)}" }.join("")
+  extra = values.map { |k, v| " #{k}=#{shown(v)}" }.join("")
   "#{stamp(at_ms)} #{level.name.upcase} #{message}#{extra}"
 
 # Writes what happened, at a level, with fields that every line of it has.
 pub struct Logger:
-  fields: [(Str, Str)]
+  fields: [(Str, ToJson)]
 
   # the same, with more fields on every line
-  def with(more: [(Str, Str)]) -> Logger = Logger(fields: fields + more)
+  def with(more: [(Str, ToJson)]) -> Logger = Logger(fields: fields + more)
 
-  def write(level: Level, message: Str, more: [(Str, Str)]):
+  def write(level: Level, message: Str, more: [(Str, ToJson)]):
     if enabled?(level):
       warn line(level, message, fields + more, Time.now_ms, AS_JSON)
 
-  def debug(message: Str, more: [(Str, Str)]) = write(Level.Debug, message, more)
-  def info(message: Str, more: [(Str, Str)]) = write(Level.Info, message, more)
-  def warning(message: Str, more: [(Str, Str)]) = write(Level.Warning, message, more)
-  def error(message: Str, more: [(Str, Str)]) = write(Level.Error, message, more)
+  def debug(message: Str, more: [(Str, ToJson)]) = write(Level.Debug, message, more)
+  def info(message: Str, more: [(Str, ToJson)]) = write(Level.Info, message, more)
+  def warning(message: Str, more: [(Str, ToJson)]) = write(Level.Warning, message, more)
+  def error(message: Str, more: [(Str, ToJson)]) = write(Level.Error, message, more)
 
 # a logger whose every line has these fields
-pub def with(fields: [(Str, Str)]) -> Logger = Logger(fields: fields)
+pub def with(fields: [(Str, ToJson)]) -> Logger = Logger(fields: fields)
 
-pub def debug(message: Str, fields: [(Str, Str)]) = Logger(fields: []).debug(message, fields)
-pub def info(message: Str, fields: [(Str, Str)]) = Logger(fields: []).info(message, fields)
-pub def warning(message: Str, fields: [(Str, Str)]) = Logger(fields: []).warning(message, fields)
-pub def error(message: Str, fields: [(Str, Str)]) = Logger(fields: []).error(message, fields)
+pub def debug(message: Str, fields: [(Str, ToJson)]) = Logger(fields: []).debug(message, fields)
+pub def info(message: Str, fields: [(Str, ToJson)]) = Logger(fields: []).info(message, fields)
+pub def warning(message: Str, fields: [(Str, ToJson)]) = Logger(fields: []).warning(message, fields)
+pub def error(message: Str, fields: [(Str, ToJson)]) = Logger(fields: []).error(message, fields)
 
 test "a line as text":
   at = 1795266647123
@@ -101,9 +112,16 @@ test "a line as text":
   assert stamp(5) == "1970-01-01T00:00:00.005Z"
   assert line(Level.Info, "answered", [("status", "200"), ("path", "/api/x")], at, false) == "2026-11-21T13:10:47.123Z INFO answered status=200 path=/api/x"
   assert line(Level.Warning, "slow", [("sql", "SELECT 1"), ("note", ""), ("q", "a=b")], at, false) == "2026-11-21T13:10:47.123Z WARNING slow sql=\"SELECT 1\" note=\"\" q=\"a=b\""
+  who: Str? = None
+  assert line(Level.Info, "read", [("rows", 41), ("ok", true), ("rate", 0.5), ("who", who), ("ids", [1, 2])], at, false) == "2026-11-21T13:10:47.123Z INFO read rows=41 ok=true rate=0.5 who=null ids=[1,2]"
 
 test "a line as JSON":
   assert line(Level.Error, "it \"broke\"", [("id", "7")], 1795266647123, true) == "{\"time\":\"2026-11-21T13:10:47.123Z\",\"level\":\"error\",\"message\":\"it \\\"broke\\\"\",\"id\":\"7\"}"
+  assert line(Level.Info, "answered", [("status", 200), ("ms", 3)], 1795266647123, true) == "{\"time\":\"2026-11-21T13:10:47.123Z\",\"level\":\"info\",\"message\":\"answered\",\"status\":200,\"ms\":3}"
+
+test "a logger's fields, and more":
+  at = with([("batch", 7)]).with([("source", "EHR")])
+  assert line(Level.Info, "read", at.fields + [("rows", 2)], 0, true) == "{\"time\":\"1970-01-01T00:00:00.000Z\",\"level\":\"info\",\"message\":\"read\",\"batch\":7,\"source\":\"EHR\",\"rows\":2}"
 
 test "the least written":
   assert threshold("debug") == 0

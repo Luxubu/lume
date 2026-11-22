@@ -79,7 +79,7 @@ why it is.
 
 | part | since | why it is still a preview | where it is described |
 |---|---|---|---|
-| The `log` package: `log.debug`, `info`, `warning`, `error`, `with`, `Logger`, `Level`, `enabled?`, `LUME_LOG` and `LUME_LOG_FORMAT` | 1.6 | every field is a `Str`, so a JSON line writes a number as text, `"ms": "41"`, which a log store cannot add up; and a line with no fields still needs `[]`. Both may change | [Log](reference/log.md) |
+| The `log` package: `log.debug`, `info`, `warning`, `error`, `with`, `Logger`, `Level`, `enabled?`, `LUME_LOG` and `LUME_LOG_FORMAT` | 1.6 | its fields were all `Str` in 1.7, so a JSON line wrote a number as text; since then they are any value that can be JSON, `[(Str, json.ToJson)]`, and want a release of use before they settle. A line with no fields says `[]`, as a Lume function is given every argument | [Log](reference/log.md) |
 | Signed values in the `crypto` package: `crypto.sign`, `crypto.unsign` | 1.6 | nothing has used them yet; a value that should stop being good after a while, a session say, may want a place in their shape | [Crypto](reference/crypto.md#signed-values) |
 | Another origin: `http.preflight`, `Reply.allow_origin` | 1.6 | nothing has used them yet but an example: a page served by its own service, as `verity-lume`'s is, needs neither | [HTTP](reference/http.md#another-origin) |
 

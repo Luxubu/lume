@@ -1,0 +1,6 @@
+error: `None` here is a `Shown`, but of what is not said, and nothing else here says it
+  --> examples/errors/none_behind_interface.lume:13:21
+   |
+13 |   xs: [Shown] = [1, None]
+   |                     ^
+  help: name it with its type first, as `nothing: Str? = None`, and use the name; or write the value it would hold

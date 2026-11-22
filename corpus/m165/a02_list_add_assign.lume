@@ -1,0 +1,30 @@
+# Milestone 165: `xs += ys` on a list adds the items in place — on a local,
+# a field, and a `shared var` — as `xs = xs + ys` already did; Rust's `Vec`
+# has no `+=`, and Lume asked it for one.
+
+struct Bag:
+  items: [Int]
+
+  def add(var self, more: [Int]):
+    items += more
+
+async def main:
+  var xs = [1]
+  xs += [2]
+  ys = [3, 4]
+  xs += ys
+  puts ys
+  xs += xs.map { |x| x * 10 }.to_list
+  puts xs
+  var words: [Str] = []
+  words += "a b".split(" ").to_list
+  puts words
+  var b = Bag(items: [])
+  b.add([7])
+  b.add([8, 9])
+  puts b.items
+  shared var seen: [Str] = []
+  t = spawn:
+    seen += ["from a task"]
+  await t
+  puts seen

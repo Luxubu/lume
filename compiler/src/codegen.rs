@@ -3317,6 +3317,43 @@ impl Gen {
         matches!(t, Type::Named(n) | Type::App(n, _) if self.interfaces.contains_key(&self.canon(n)))
     }
 
+    /// For `xs + [...]` and `xs += [...]`, where `xs` holds values behind an
+    /// interface, or tuples with one: the item type the list written out is
+    /// built as.
+    fn boxed_list_item(&self, op: &str, lt: &Type, rhs: &Expr) -> Option<Type> {
+        if !matches!(op, "+" | "+=") || !matches!(rhs.kind, ExprKind::List(_)) {
+            return None;
+        }
+        match lt {
+            Type::List(el) if self.is_interface(el) || self.tuple_with_iface(el) => Some((**el).clone()),
+            _ => None,
+        }
+    }
+
+    /// For `xs + ys`, where `ys` holds values behind an interface, or
+    /// tuples with one, and `xs` holds the plain values that go there: the
+    /// type `xs` is built as, `ys`'s.
+    fn boxed_left(&mut self, op: &str, lt: &Type, rhs: &Expr) -> Option<Type> {
+        if op != "+" {
+            return None;
+        }
+        let Type::List(h) = lt else { return None };
+        match self.ty_of(rhs).materialized() {
+            Type::List(el) if (self.is_interface(&el) || self.tuple_with_iface(&el)) && self.items_boxed(h, &el) => Some(Type::List(el)),
+            _ => None,
+        }
+    }
+
+    /// A tuple with an interface in one of its places, `(Str, ToJson)`, at
+    /// any depth: a literal of it is built a part at a time, each part
+    /// that goes behind an interface boxed.
+    fn tuple_with_iface(&self, t: &Type) -> bool {
+        match t {
+            Type::Tuple(ts) => ts.iter().any(|x| self.is_interface(x) || self.tuple_with_iface(x)),
+            _ => false,
+        }
+    }
+
     /// The key under which `extend` methods and conformance are recorded
     /// for a type: its name for structs/enums, its spelling for built-ins.
     fn type_key(&self, t: &Type) -> String {
@@ -3950,13 +3987,61 @@ impl Gen {
         }
     }
 
+    /// Whether a list of `from` items becomes a list of `to` items only by
+    /// boxing each, or its parts, behind an interface: `[Int]` where
+    /// `[ToJson]` is wanted, `[(Str, Str)]` where `[(Str, ToJson)]` is.
+    fn items_boxed(&self, from: &Type, to: &Type) -> bool {
+        match (from, to) {
+            (_, Type::Unknown) | (Type::Unknown, _) => false,
+            (f, t) if self.is_interface(t) => !self.is_interface(f) && !matches!(f, Type::Var(_)),
+            (Type::Tuple(fs), Type::Tuple(ts)) => fs.len() == ts.len() && fs.iter().zip(ts).any(|(f, t)| self.items_boxed(f, t)) && fs.iter().zip(ts).all(|(f, t)| f == t || self.items_boxed(f, t)),
+            _ => false,
+        }
+    }
+
+    /// An owned `from` value, `text`, as the `to` it is stored as: boxed
+    /// where `to` is an interface, part by part in a tuple.
+    fn boxed_item(&self, text: &str, from: &Type, to: &Type, depth: usize, line: usize, col: usize) -> Result<String> {
+        match (from, to) {
+            (Type::Tuple(fs), Type::Tuple(ts)) if fs.len() == ts.len() => {
+                let names: Vec<String> = (0..fs.len()).map(|k| format!("lume_p{}_{}", depth, k)).collect();
+                let mut parts = Vec::new();
+                for (k, (f, t)) in fs.iter().zip(ts).enumerate() {
+                    parts.push(self.boxed_item(&names[k], f, t, depth + 1, line, col)?);
+                }
+                Ok(format!("{{ let ({},) = {}; ({},) }}", names.join(", "), text, parts.join(", ")))
+            }
+            _ => self.coerce(text.to_string(), from, to, line, col),
+        }
+    }
+
     /// Boxes a concrete value where an interface value is stored.
     fn coerce(&self, text: String, from: &Type, to: &Type, line: usize, col: usize) -> Result<String> {
         if *from == Type::Char && *to == Type::Str {
             return Ok(format!("({}).to_string()", text));
         }
+        // a list whose items go behind an interface where it is kept: each
+        // item boxed, a new list made
+        if let (Type::List(f), Type::List(t)) = (from, to) {
+            if self.items_boxed(f, t) {
+                let one = self.boxed_item("lume_x", f, t, 0, line, col)?;
+                return Ok(format!("({}).into_iter().map(|lume_x| {}).collect::<Vec<_>>()", text, one));
+            }
+        }
         if let Type::Named(_) | Type::App(..) = to {
             if self.is_interface(to) && !self.is_interface(from) && *from != Type::Unknown {
+                // `None` or `[]` alone says nothing of what it would hold,
+                // and behind an interface nothing else says it either
+                let (empty, kind) = match from {
+                    Type::Option(i) if **i == Type::Unknown => (true, "`None`"),
+                    Type::List(i) if **i == Type::Unknown => (true, "`[]`"),
+                    Type::Map(k, v) if **k == Type::Unknown && **v == Type::Unknown => (true, "`{}`"),
+                    _ => (false, ""),
+                };
+                if empty {
+                    return Err(LumeError::new(line, col, format!("{} here is a `{}`, but of what is not said, and nothing else here says it", kind, type_name(to)))
+                        .with_help("name it with its type first, as `nothing: Str? = None`, and use the name; or write the value it would hold"));
+                }
                 self.require_conforms(from, to, line, col)?;
                 return Ok(format!("(::std::boxed::Box::new({}) as ::std::boxed::Box<dyn {}>)", text, self.rust_iface(to)));
             }
@@ -5590,6 +5675,10 @@ impl Gen {
                 }
                 match *op {
                     "==" | "!=" | "<" | "<=" | ">" | ">=" | "and" | "or" => Type::Bool,
+                    "+" if {
+                        let lt = self.ty_of(lhs).materialized();
+                        self.boxed_left(op, &lt, rhs).is_some()
+                    } => self.ty_of(rhs).materialized(),
                     _ => {
                         let l = self.ty_of(lhs);
                         if l == Type::Unknown { self.ty_of(rhs) } else { l }
@@ -5951,6 +6040,16 @@ impl Gen {
     /// `Float`s, `+` also joins two `Str`s, ordering needs numbers or strings
     /// of one kind, `==` needs one type on both sides, `and`/`or` need `Bool`.
     fn check_operands(&mut self, op: &str, lt: &Type, rhs: &Expr, line: usize, col: usize) -> Result<()> {
+        // `fields + [("ms", 41)]` where the fields are `[(Str, ToJson)]`:
+        // the list written out is of the left's type, each item checked
+        if let Some(el) = self.boxed_list_item(op, lt, rhs) {
+            if let ExprKind::List(items) = &rhs.kind {
+                for i in items {
+                    self.check_assign(i, &el, &format!("the items of this list are {}", a_type(&el)))?;
+                }
+            }
+            return Ok(());
+        }
         let rt = self.ty_of(rhs).materialized();
         if rt == Type::Unknown {
             return Ok(());
@@ -9221,7 +9320,11 @@ impl Gen {
                         self.check_operands(*op, &bt, value, *line, *col)?;
                     }
                 }
-                let v = self.expr(value)?;
+                let boxed = self.lookup(name).map(|b| b.ty.materialized()).filter(|bt| self.boxed_list_item(op, bt, value).is_some());
+                let v = match boxed {
+                    Some(bt) => self.expr_owned_as(value, &bt)?,
+                    None => self.expr(value)?,
+                };
                 let is_str = matches!(self.lookup(name).map(|b| b.ty.materialized()), Some(Type::Str));
                 let rhs_char = self.ty_of(value).materialized() == Type::Char;
                 // `text += x`: append in place, whatever form `x` has
@@ -9236,7 +9339,25 @@ impl Gen {
                 let push_char = is_str && *op == "+=" && rhs_char;
                 let raw = v.clone();
                 let v = if push_char { format!("&({}).to_string()", v) } else if is_str && *op == "+=" { format!("&({})", v) } else { v };
+                // `xs += ys` on a list: Rust's `Vec` has no `+=`, so the items
+                // are added in place, given away as `+` gives them
+                let on_list = *op == "+="
+                    && match self.lookup(name).map(|b| b.ty.materialized()).or_else(|| self.field_type(name).map(|t| t.materialized())) {
+                        Some(Type::List(_)) => true,
+                        Some(Type::Shared(t, _)) => matches!(*t, Type::List(_)),
+                        _ => false,
+                    };
+                let (op, v): (&str, String) = if on_list {
+                    let fresh = matches!(value.kind, ExprKind::Call { .. } | ExprKind::Binary { .. }) || is_built(value);
+                    let add = if fresh || self.can_consume(value) { format!("({})", v) } else { format!("({}).iter().cloned()", v) };
+                    (".extend", format!("({})", add))
+                } else {
+                    (*op, v)
+                };
                 match self.lookup(name).cloned() {
+                    Some(Binding { ty: Type::Shared(_, true), .. }) if on_list => {
+                        self.line(&format!("{{ let lume_v = {}; {}.lock().unwrap(){}(lume_v); }}", v, rust_name(name), op));
+                    }
                     Some(Binding { ty: Type::Shared(_, true), .. }) => {
                         self.line(&format!("{{ let lume_v = {}; *{}.lock().unwrap() {} lume_v; }}", v, rust_name(name), op));
                     }
@@ -9246,6 +9367,9 @@ impl Gen {
                     }
                     Some(b) if b.mutable && push_char => {
                         self.line(&format!("{}.push({});", rust_name(name), raw));
+                    }
+                    Some(b) if b.mutable && on_list => {
+                        self.line(&format!("{}{}{};", rust_name(name), op, v));
                     }
                     Some(b) if b.mutable => {
                         self.line(&format!("{} {} {};", rust_name(name), op, v));
@@ -9263,7 +9387,11 @@ impl Gen {
                     None => {
                         if self.field_type(name).is_some() {
                             self.require_var_self(name, *line, *col)?;
-                            self.line(&format!("self.{} {} {};", rust_name(name), op, v));
+                            if on_list {
+                                self.line(&format!("self.{}{}{};", rust_name(name), op, v));
+                            } else {
+                                self.line(&format!("self.{} {} {};", rust_name(name), op, v));
+                            }
                         } else {
                             return Err(self.unknown_name(name, *line, *col));
                         }
@@ -10502,6 +10630,31 @@ impl Gen {
                 }
                 Ok(format!("LumeMap::from([{}])", parts.join(", ")))
             }
+            // `names + [("age", 41)]` where `[(Str, Shown)]` is wanted: each
+            // side built as it, then joined
+            (ExprKind::Binary { op: "+", lhs, rhs }, Type::List(el)) if self.is_interface(el) || self.tuple_with_iface(el) => {
+                for side in [lhs, rhs] {
+                    self.check_assign(side, expected, &format!("this is added to make {}", a_type(expected)))?;
+                }
+                self.rest_stack.push(vec![Stmt::Expr((**rhs).clone())]);
+                let l = self.expr_owned_as(lhs, expected);
+                self.rest_stack.pop();
+                let (l, r) = (l?, self.expr_owned_as(rhs, expected)?);
+                Ok(format!("{{ let mut lume_v = {}; lume_v.extend({}); lume_v }}", l, r))
+            }
+            // `("ms", 41)` where `(Str, ToJson)` is wanted: each part as its
+            // place has it, boxed where that is an interface
+            (ExprKind::Tuple(items), Type::Tuple(ts)) if items.len() == ts.len() && self.tuple_with_iface(expected) => {
+                let mut parts = Vec::new();
+                for (k, (i, t)) in items.iter().zip(ts).enumerate() {
+                    let later: Vec<Stmt> = items[k + 1..].iter().map(|x| Stmt::Expr(x.clone())).collect();
+                    self.rest_stack.push(later);
+                    let v = self.expr_owned_as(i, t);
+                    self.rest_stack.pop();
+                    parts.push(v?);
+                }
+                Ok(if parts.len() == 1 { format!("({},)", parts[0]) } else { format!("({})", parts.join(", ")) })
+            }
             (ExprKind::Some(inner), Type::Option(t)) if self.is_interface(t) => {
                 let it = self.ty_of(inner).materialized();
                 let v = self.expr_owned(inner)?;
@@ -10541,9 +10694,21 @@ impl Gen {
         }
         // a list or map literal of values behind an interface, lent: built
         // as the parameter's type, each value the pointer it holds
-        if matches!(e.kind, ExprKind::List(_) | ExprKind::MapLit(_)) {
+        if let (Type::List(want_item), Type::List(have_item)) = (t, self.ty_of(e).materialized()) {
+            if !matches!(e.kind, ExprKind::List(_) | ExprKind::Binary { op: "+", .. }) && self.items_boxed(&have_item, want_item) {
+                let v = self.expr_val(e)?;
+                let one = self.boxed_item("lume_x", &have_item, want_item, 0, e.line, e.col)?;
+                return Ok(format!("&({}).iter().cloned().map(|lume_x| {}).collect::<Vec<_>>()", v, one));
+            }
+        }
+        if matches!(e.kind, ExprKind::Tuple(_)) && self.tuple_with_iface(t) {
+            let built = self.expr_owned_as(e, t)?;
+            return Ok(format!("&{}", built));
+        }
+        let added = matches!(e.kind, ExprKind::Binary { op: "+", .. }) && matches!(t, Type::List(_));
+        if matches!(e.kind, ExprKind::List(_) | ExprKind::MapLit(_)) || added {
             if let Type::List(v) | Type::Map(_, v) = t {
-                if self.is_interface(v) {
+                if self.is_interface(v) || self.tuple_with_iface(v) {
                     let built = self.expr_owned_as(e, t)?;
                     return Ok(format!("&{}", built));
                 }
@@ -12715,6 +12880,23 @@ impl Gen {
                         }
                     }
                 }
+                // `[(Str, ToJson)]`: each item is the wanted tuple, its
+                // parts behind the interface boxed
+                if let Some(Type::List(w)) = self.want.last().cloned() {
+                    if self.tuple_with_iface(&w) {
+                        let w = *w;
+                        let mut parts = Vec::new();
+                        for (k, i) in items.iter().enumerate() {
+                            self.check_assign(i, &w, &format!("the items of this list are {}", a_type(&w)))?;
+                            let later: Vec<Stmt> = items[k + 1..].iter().map(|x| Stmt::Expr(x.clone())).collect();
+                            self.rest_stack.push(later);
+                            let v = self.expr_owned_as(i, &w);
+                            self.rest_stack.pop();
+                            parts.push(v?);
+                        }
+                        return Ok(format!("vec![{}]", parts.join(", ")));
+                    }
+                }
                 // `[Shape]` holds mixed types, so a literal whose items
                 // disagree is read as the wanted interface rather than as
                 // its first item
@@ -13090,6 +13272,10 @@ impl Gen {
                     return self.expr(&turned);
                 }
                 let lt = self.ty_of(lhs).materialized();
+                // `[("ms", 41)] + fields`, the fields `[(Str, ToJson)]`: the
+                // left is built as the right's type
+                let lifted = self.boxed_left(op, &lt, rhs);
+                let lt = lifted.clone().unwrap_or(lt);
                 if lt != Type::Unknown {
                     self.check_operands(op, &lt, rhs, e.line, e.col)?;
                 }
@@ -13173,10 +13359,12 @@ impl Gen {
                 let text_op = lt == Type::Str && matches!(*op, "+" | "==" | "!=" | "<" | "<=" | ">" | ">=");
                 let mut l = match str_literal(lhs) {
                     Some(t) if text_op => t,
+                    _ if lifted.is_some() => self.expr_owned_as(lhs, &lt)?,
                     _ => self.expr_val(lhs)?,
                 };
                 let mut r = match str_literal(rhs) {
                     Some(t) if text_op => t,
+                    _ if self.boxed_list_item(op, &lt, rhs).is_some() => self.expr_owned_as(rhs, &lt)?,
                     _ => self.expr_val(rhs)?,
                 };
                 // `xs == []`: the empty side is of the other side's type, said,

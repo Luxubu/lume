@@ -1,5 +1,38 @@
 # Changes
 
+## Unreleased
+
+Milestone 165: `verity-lume` in a container, on Docker and on Fly, and
+what that wanted.
+
+- **Preview: `log`'s fields are any value that can be JSON**,
+  `[(Str, json.ToJson)]`: `[("status", 200), ("path", req.path)]`. A JSON
+  line writes a number as a number, `"ms":41`, and a text line writes
+  anything but a string as JSON does. A program that gave strings gives
+  them still, and needs no change.
+- **`Server.close_on_signal`** (`http`): the server closes when the
+  program is told to stop — SIGTERM, as Docker, Fly and systemd send, or
+  Ctrl-C — so `requests` and `incoming` end and the program finishes what
+  it is answering; a second signal ends it at once.
+- **`Reply.secure_cookies`** (`http`): each cookie the reply sets goes back
+  only over HTTPS, for a service behind a proxy that has TLS.
+- **A tuple may hold an interface value in one of its places**, as
+  `(Str, ToJson)`, and a list of them: written out, added with `+` and
+  `+=`, pushed, and from a list of plain values or plain tuples where these
+  are wanted, each item boxed as it is passed. `None` or `[]` alone in such
+  a place is refused, saying to name it with its type.
+- **Fixed**: `xs += ys` on a list — a local, a field, a `shared var` — had
+  Lume ask Rust for a `+=` that `Vec` does not have, and rustc refused. It
+  adds the items in place, as `xs = xs + ys` already did.
+- **Fixed**: a list of plain values where a list of interface values is
+  wanted — a `[Int]` given for a `[ToJson]` — had rustc refuse the program;
+  each item is boxed as it is passed.
+- **Fixed**: a reply that set two cookies sent only the second: of two
+  headers with one name only the later is sent, but `Set-Cookie` is one for
+  each cookie, and every one is sent now.
+- **`lume build -o out/bin/app`** makes the folder when it is not there, as
+  cargo does; it said it could not copy a file it had made.
+
 ## 1.7.0 — what a web app was built on, settled
 
 Five milestones after 1.6.0 (159–162 and 164). `verity-lume`, the
