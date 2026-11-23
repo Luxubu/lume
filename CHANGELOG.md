@@ -1,5 +1,28 @@
 # Changes
 
+## Unreleased
+
+Milestone 169: the editor catches up — what `lume lsp` answers, and so
+what every editor that speaks the protocol gets.
+
+- **`lume lsp` answers `references`, `rename` and `prepareRename`,
+  `formatting`, `documentSymbol`, `signatureHelp` and `codeAction`**:
+  - find all references and rename, across a program's modules, from what
+    the compiler resolved — each place a name is written, used, or named an
+    argument by, `Person(name: ..)`. A rename is refused, with why, for a
+    name built into Lume or a package's, a keyword, a new name that changes
+    a capital or a `?`, and while the program has errors;
+  - formatting, `lume fmt`'s, on the text not saved yet;
+  - the outline: functions, types and their fields, variants and methods,
+    constants and tests;
+  - signature help: a function's parameters, or a struct's fields, as its
+    call is written, the one being written marked;
+  - quick fixes, where a message's help names the change exactly: `_x` for
+    a name not used, the name a misspelling meant, `var`, `await`.
+- **The VS Code extension**: Lume: Run This File and Lume: Run the Tests,
+  in a terminal, from the palette or the title bar; a `rust:` block
+  highlighted as Rust.
+
 ## 1.8.0 — a service in a container, its changes as they happen, and letting go
 
 Four milestones after 1.7.0 (165–168). `verity-lume` went into a Docker

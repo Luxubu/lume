@@ -25,7 +25,8 @@ this folder in a window of its own:
     code --extensionDevelopmentPath="$PWD" path/to/your/program
 
 `tools/lumecheck/lsp.lume` drives `lume lsp` with the messages VS Code sends —
-opening and changing files, hover, go to definition and completion — and
+opening and changing files, hover, go to definition, completion, the
+outline, references, rename, signature help, formatting and quick fixes — and
 `tests/lumecheck.sh keywords` checks that the highlighting knows every
 keyword; both run in `tests/run.sh`.
 
@@ -34,7 +35,20 @@ Hover over a name to see its type or signature. Go to definition
 packages. Completion offers a value's fields and methods after `.`, a
 module's items after its name and `.`, and the names in scope elsewhere.
 
-## What it does not do yet
+Find all references (Shift-F12) and rename (F2) cover every place a name
+the project defines stands, across its modules; rename is refused, with
+why, for a built-in, a keyword, or while the program has errors. Format
+Document is `lume fmt`'s. The outline and Go to Symbol list a file's
+functions, types, fields, variants, methods and tests. Typing a call shows
+its parameters, the one being written marked. A message whose help names
+an exact fix — `_x` for a name not used, the name a misspelling meant,
+`var`, `await` — offers it as a quick fix (Cmd/Ctrl-.).
 
-Rename and find-all-references. The server answers those
-requests with "not supported", and editors carry on.
+**Lume: Run This File** and **Lume: Run the Tests**, from the command
+palette or the buttons on a Lume file's title bar, run it in a terminal:
+`lume run` on the file, and `lume test` on its package, or on the file
+when it has none. A `rust:` block is highlighted as Rust.
+
+The server answers what the `lume` it runs knows: these need Lume 1.9 or
+later; an older `lume` gives highlighting, errors as you type, hover, go
+to definition, completion and the commands.

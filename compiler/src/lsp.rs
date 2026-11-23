@@ -20,7 +20,7 @@ use crate::{diag, loader, manifest};
 pub fn serve() {
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
-    let mut server = Server { open: HashMap::new(), published: HashMap::new(), index: HashMap::new(), shutting_down: false };
+    let mut server = Server { open: HashMap::new(), published: HashMap::new(), index: HashMap::new(), clean: HashMap::new(), shutting_down: false };
     loop {
         let msg = match read_message(&mut input) {
             Ok(m) => m,
@@ -109,6 +109,9 @@ struct Server {
     /// about names (a file that does not parse, as while typing `x.`,
     /// leaves the one before in place)
     index: HashMap<PathBuf, diag::Index>,
+    /// for each program, whether its last check found no error: renaming
+    /// wants every use known
+    clean: HashMap<PathBuf, bool>,
     shutting_down: bool,
 }
 
@@ -125,7 +128,13 @@ impl Server {
                         "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
                         "hoverProvider": true,
                         "completionProvider": { "triggerCharacters": ["."] },
-                        "definitionProvider": true
+                        "definitionProvider": true,
+                        "referencesProvider": true,
+                        "renameProvider": { "prepareProvider": true },
+                        "documentFormattingProvider": true,
+                        "documentSymbolProvider": true,
+                        "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
+                        "codeActionProvider": { "codeActionKinds": ["quickfix"] }
                     },
                     "serverInfo": { "name": "lume", "version": env!("CARGO_PKG_VERSION") }
                 }}));
@@ -192,6 +201,47 @@ impl Server {
                 };
                 send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
             }
+            "textDocument/formatting" => {
+                let result = uri_to_path(&str_at(&params, &["textDocument", "uri"])).map(|p| formatting(&p)).unwrap_or(Value::Null);
+                send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+            }
+            "textDocument/documentSymbol" => {
+                let result = uri_to_path(&str_at(&params, &["textDocument", "uri"])).map(|p| symbols(&p)).unwrap_or(Value::Null);
+                send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+            }
+            "textDocument/references" | "textDocument/rename" | "textDocument/prepareRename" => {
+                let path = uri_to_path(&str_at(&params, &["textDocument", "uri"]));
+                let line = params.pointer("/position/line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let character = params.pointer("/position/character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let answer = match path {
+                    None => Ok(Value::Null),
+                    Some(p) => match method {
+                        "textDocument/references" => {
+                            let with_decl = params.pointer("/context/includeDeclaration").and_then(|v| v.as_bool()).unwrap_or(true);
+                            Ok(self.references(&p, line, character, with_decl))
+                        }
+                        "textDocument/prepareRename" => self.prepare_rename(&p, line, character),
+                        _ => self.rename(&p, line, character, &str_at(&params, &["newName"])),
+                    },
+                };
+                match answer {
+                    Ok(result) => send(&json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+                    // why it cannot be renamed, for the editor to show
+                    Err(why) => send(&json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32803, "message": why } })),
+                }
+            }
+            "textDocument/signatureHelp" => {
+                let path = uri_to_path(&str_at(&params, &["textDocument", "uri"]));
+                let line = params.pointer("/position/line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let character = params.pointer("/position/character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let result = path.map(|p| self.signature_help(&p, line, character)).unwrap_or(Value::Null);
+                send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+            }
+            "textDocument/codeAction" => {
+                let uri = str_at(&params, &["textDocument", "uri"]);
+                let result = uri_to_path(&uri).map(|p| code_actions(&uri, &p, &params)).unwrap_or(Value::Null);
+                send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+            }
             _ => {
                 // a request we do not answer still gets an answer
                 if id.is_some() && !method.is_empty() {
@@ -214,6 +264,7 @@ impl Server {
                     self.index.insert(entry.clone(), ix);
                 }
                 ds.extend(warnings.iter().flat_map(|w| diag::parse(w)));
+                self.clean.insert(entry.clone(), r.is_ok());
                 if let Err(e) = r {
                     ds.extend(diag::parse(&e));
                 }
@@ -578,4 +629,503 @@ fn path_to_uri(p: &Path) -> String {
         }
     }
     s
+}
+
+// ---- formatting, the outline, references, rename, signatures, quick fixes
+
+/// A range from `(line, char)` to `(line, char)`, in characters of `text`,
+/// as the protocol has it: in UTF-16 units.
+fn range_of(text: &str, line: usize, start: usize, end_line: usize, end: usize) -> Value {
+    json!({
+        "start": { "line": line, "character": utf16_col(text, line, start) },
+        "end": { "line": end_line, "character": utf16_col(text, end_line, end) }
+    })
+}
+
+/// The file as `lume fmt` would write it: one edit for the whole of it, none
+/// when it is formatted already, and `null` when it cannot be read as Lume.
+fn formatting(path: &Path) -> Value {
+    let text = match diag::read_source(path) {
+        Ok(t) => t,
+        Err(_) => return Value::Null,
+    };
+    match crate::fmt::format_source(&text) {
+        Ok(f) if f == text => json!([]),
+        Ok(f) => {
+            let last = text.split('\n').count().saturating_sub(1);
+            let end = text.split('\n').last().unwrap_or("").chars().count();
+            json!([{ "range": range_of(&text, 0, 0, last, end), "newText": f }])
+        }
+        Err(_) => Value::Null,
+    }
+}
+
+/// The line an item that starts on `line` (zero-based) ends on: the last
+/// line indented more deeply than it, before the next that is not.
+fn item_end(lines: &[&str], line: usize) -> usize {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let own = lines.get(line).map(|l| indent(l)).unwrap_or(0);
+    let mut end = line;
+    for (i, l) in lines.iter().enumerate().skip(line + 1) {
+        if l.trim().is_empty() || l.trim_start().starts_with('#') {
+            continue;
+        }
+        if indent(l) <= own {
+            break;
+        }
+        end = i;
+    }
+    end
+}
+
+/// A symbol of the outline: its name, what it is, and where.
+fn symbol(text: &str, lines: &[&str], name: &str, detail: &str, kind: u8, line1: usize, children: Vec<Value>) -> Value {
+    let line = line1.saturating_sub(1);
+    let end = item_end(lines, line);
+    let end_col = lines.get(end).map(|l| l.chars().count()).unwrap_or(0);
+    let at = lines.get(line).and_then(|l| find_word(l, name)).unwrap_or(0);
+    let indent = lines.get(line).map(|l| l.chars().take_while(|c| c.is_whitespace()).count()).unwrap_or(0);
+    json!({
+        "name": name,
+        "detail": detail,
+        "kind": kind,
+        "range": range_of(text, line, indent, end, end_col),
+        "selectionRange": range_of(text, line, at, line, at + name.chars().count()),
+        "children": children
+    })
+}
+
+/// What a definition's first line says, without its body: `def older(p:
+/// Person, by: Int) -> Person`.
+fn signature_line(lines: &[&str], line1: usize) -> String {
+    let l = lines.get(line1.saturating_sub(1)).map(|l| l.trim()).unwrap_or("");
+    let l = l.split(" = ").next().unwrap_or(l);
+    l.trim_end_matches(':').trim().to_string()
+}
+
+/// The outline of a file: its functions, types, their fields, variants and
+/// methods, its constants and tests. `null` when it does not parse.
+fn symbols(path: &Path) -> Value {
+    use crate::ast::Item;
+    let text = match diag::read_source(path) {
+        Ok(t) => t,
+        Err(_) => return Value::Null,
+    };
+    let items = match crate::lexer::lex(&text).and_then(crate::parser::parse_program) {
+        Ok(items) => items,
+        Err(_) => return Value::Null,
+    };
+    let lines: Vec<&str> = text.split('\n').collect();
+    let methods = |fs: &[crate::ast::FnDef]| -> Vec<Value> {
+        fs.iter().map(|f| symbol(&text, &lines, &f.name, &signature_line(&lines, f.line), 6, f.line, Vec::new())).collect()
+    };
+    let mut out = Vec::new();
+    for item in &items {
+        match item {
+            Item::Fn(f) => out.push(symbol(&text, &lines, &f.name, &signature_line(&lines, f.line), 12, f.line, Vec::new())),
+            Item::Const(c) => out.push(symbol(&text, &lines, &c.name, "", 14, c.line, Vec::new())),
+            Item::Struct(st) => {
+                let mut kids: Vec<Value> = st.fields.iter().map(|p| symbol(&text, &lines, &p.name, &crate::fmt::type_str(&p.ty), 8, p.line, Vec::new())).collect();
+                kids.extend(methods(&st.methods));
+                out.push(symbol(&text, &lines, &st.name, "struct", 23, st.line, kids));
+            }
+            Item::Enum(en) => {
+                let mut kids: Vec<Value> = en.variants.iter().map(|v| symbol(&text, &lines, &v.name, "", 22, v.line, Vec::new())).collect();
+                kids.extend(methods(&en.methods));
+                out.push(symbol(&text, &lines, &en.name, "enum", 10, en.line, kids));
+            }
+            Item::Interface(i) => {
+                let mut kids = methods(&i.required);
+                kids.extend(methods(&i.defaults));
+                out.push(symbol(&text, &lines, &i.name, "interface", 11, i.line, kids));
+            }
+            Item::Extend(x) => {
+                let name = format!("extend {} with {}", crate::fmt::type_str(&x.target), crate::fmt::type_str(&x.iface));
+                let line = x.line.saturating_sub(1);
+                let end = item_end(&lines, line);
+                let end_col = lines.get(end).map(|l| l.chars().count()).unwrap_or(0);
+                let first = lines.get(line).map(|l| l.chars().count()).unwrap_or(0);
+                out.push(json!({ "name": name, "kind": 5, "range": range_of(&text, line, 0, end, end_col), "selectionRange": range_of(&text, line, 0, line, first), "children": methods(&x.methods) }));
+            }
+            Item::Test(t) => {
+                let line = t.line.saturating_sub(1);
+                let end = item_end(&lines, line);
+                let end_col = lines.get(end).map(|l| l.chars().count()).unwrap_or(0);
+                let first = lines.get(line).map(|l| l.chars().count()).unwrap_or(0);
+                out.push(json!({ "name": format!("test \"{}\"", t.name), "kind": 12, "range": range_of(&text, line, 0, end, end_col), "selectionRange": range_of(&text, line, 0, line, first), "children": [] }));
+            }
+            Item::Import(_) => {}
+        }
+    }
+    Value::Array(out)
+}
+
+/// A place a name stands: its file, and its line and column, both from 1.
+type Place = (PathBuf, usize, usize);
+
+impl Server {
+    /// The name at a position, and the place it is defined: from a use the
+    /// last check resolved there, or — the cursor on a definition itself —
+    /// from the uses that name it.
+    fn target_at(&mut self, path: &Path, line: usize, character: usize) -> Option<(String, Option<Place>, PathBuf)> {
+        let entry = entry_for(path);
+        if !self.index.contains_key(&entry) {
+            self.check(path);
+        }
+        let text = diag::read_source(path).ok()?;
+        let (word, start) = word_at(&text, line, character)?;
+        let me = crate::canonical(path).unwrap_or(path.to_path_buf());
+        let ix = self.index.get(&entry)?;
+        let mut texts: HashMap<PathBuf, String> = HashMap::new();
+        let here = (me.clone(), line + 1, start + 1);
+        let at_use = ix.uses.iter().find(|u| u.name == word && u.line == line + 1 && u.col == start + 1 && place_of_file(&u.file) == me);
+        let def = match at_use {
+            Some(u) => match &u.def {
+                Some(d) => Some(def_place(d, &u.name, &mut texts)),
+                // built in: a use with nowhere to go
+                None => None,
+            },
+            None => {
+                // the definition itself, if some use names it
+                if ix.uses.iter().any(|u| u.name == word && u.def.as_ref().map(|d| def_place(d, &u.name, &mut texts) == here).unwrap_or(false)) {
+                    Some(here.clone())
+                } else {
+                    return None;
+                }
+            }
+        };
+        Some((word, def, entry))
+    }
+
+    /// Every place the name defined at `def` stands: its definition, and
+    /// each use the last check resolved to it.
+    fn places_of(&self, entry: &Path, word: &str, def: &Place) -> Vec<Place> {
+        let mut texts: HashMap<PathBuf, String> = HashMap::new();
+        let mut out = vec![def.clone()];
+        if let Some(ix) = self.index.get(entry) {
+            for u in &ix.uses {
+                if u.name != word {
+                    continue;
+                }
+                if let Some(d) = &u.def {
+                    if &def_place(d, &u.name, &mut texts) == def {
+                        let p = (place_of_file(&u.file), u.line, u.col);
+                        if !out.contains(&p) {
+                            out.push(p);
+                        }
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    fn location(&self, p: &Place, word: &str) -> Value {
+        let text = diag::read_source(&p.0).unwrap_or_default();
+        let l = p.1.saturating_sub(1);
+        let c = p.2.saturating_sub(1);
+        json!({ "uri": self.uri_for(&p.0), "range": range_of(&text, l, c, l, c + word.chars().count()) })
+    }
+
+    fn references(&mut self, path: &Path, line: usize, character: usize, with_decl: bool) -> Value {
+        let (word, def, entry) = match self.target_at(path, line, character) {
+            Some((w, Some(d), e)) => (w, d, e),
+            _ => return Value::Null,
+        };
+        let places = self.places_of(&entry, &word, &def);
+        Value::Array(places.iter().filter(|p| with_decl || **p != def).map(|p| self.location(p, &word)).collect())
+    }
+
+    /// Whether the name at a position may be renamed: its range, or why not.
+    fn rename_target(&mut self, path: &Path, line: usize, character: usize) -> Result<(String, Place, PathBuf), String> {
+        let (word, def, entry) = match self.target_at(path, line, character) {
+            Some(t) => t,
+            None => return Err("there is no name here that this program defines".into()),
+        };
+        let def = match def {
+            Some(d) => d,
+            None => return Err(format!("`{}` is built into Lume, and cannot be renamed", word)),
+        };
+        if !self.clean.get(&entry).copied().unwrap_or(false) {
+            return Err(format!("this program has errors, so not every use of `{}` is known: fix them first", word));
+        }
+        // only what the project holds: a package's own file is not changed
+        let root = crate::canonical(&std::env::current_dir().unwrap_or_default()).unwrap_or_default();
+        if !def.0.starts_with(&root) || def.0.components().any(|c| c.as_os_str() == ".lume") {
+            return Err(format!("`{}` is defined in {}, outside this project, and cannot be renamed here", word, def.0.shown()));
+        }
+        Ok((word, def, entry))
+    }
+
+    fn prepare_rename(&mut self, path: &Path, line: usize, character: usize) -> Result<Value, String> {
+        let (word, _, _) = self.rename_target(path, line, character)?;
+        let text = diag::read_source(path).unwrap_or_default();
+        let (_, start) = word_at(&text, line, character).ok_or("there is no name here")?;
+        Ok(json!({ "range": range_of(&text, line, start, line, start + word.chars().count()), "placeholder": word }))
+    }
+
+    fn rename(&mut self, path: &Path, line: usize, character: usize, new_name: &str) -> Result<Value, String> {
+        let (word, def, entry) = self.rename_target(path, line, character)?;
+        check_new_name(&word, new_name)?;
+        let mut changes: serde_json::Map<String, Value> = serde_json::Map::new();
+        for p in self.places_of(&entry, &word, &def) {
+            let loc = self.location(&p, &word);
+            let uri = loc["uri"].as_str().unwrap_or("").to_string();
+            let edit = json!({ "range": loc["range"], "newText": new_name });
+            match changes.get_mut(&uri) {
+                Some(Value::Array(list)) => list.push(edit),
+                _ => {
+                    changes.insert(uri, json!([edit]));
+                }
+            }
+        }
+        Ok(json!({ "changes": changes }))
+    }
+}
+
+/// A file named in the index, as one path.
+fn place_of_file(f: &str) -> PathBuf {
+    let p = std::env::current_dir().unwrap_or_default().join(f);
+    crate::canonical(&p).unwrap_or(p)
+}
+
+/// A definition's place, its column found on its line when the index gives
+/// 0 for it.
+fn def_place(d: &(String, usize, usize), name: &str, texts: &mut HashMap<PathBuf, String>) -> Place {
+    let file = place_of_file(&d.0);
+    let col = if d.2 > 0 {
+        d.2
+    } else {
+        let text = texts.entry(file.clone()).or_insert_with(|| diag::read_source(&file).unwrap_or_default());
+        text.lines().nth(d.1.saturating_sub(1)).and_then(|l| find_word(l, name)).map(|c| c + 1).unwrap_or(1)
+    };
+    (file, d.1, col)
+}
+
+/// A new name must be a name, not a keyword, and keep what its first letter
+/// says: a type, a variant or a constant begins with a capital, the rest do
+/// not; and a `?` or `!` at the end stays.
+fn check_new_name(old: &str, new: &str) -> Result<(), String> {
+    let mut cs = new.chars();
+    let first = cs.next().ok_or("a name cannot be empty")?;
+    let body: String = new.trim_end_matches(|c| c == '?' || c == '!').to_string();
+    if !(first.is_alphabetic() || first == '_') || !body.chars().all(|c| c.is_alphanumeric() || c == '_') || new.trim_end_matches(|c| c == '?' || c == '!').len() + 1 < new.len() {
+        return Err(format!("`{}` is not a name", new));
+    }
+    if crate::lexer::is_keyword(new) {
+        return Err(format!("`{}` is a keyword", new));
+    }
+    let upper = |s: &str| s.chars().next().map(|c| c.is_uppercase()).unwrap_or(false);
+    if upper(old) != upper(new) {
+        return Err(format!("`{}` begins with {} letter, so its new name does too", old, if upper(old) { "a capital" } else { "a small" }));
+    }
+    let tail = |s: &str| s.chars().last().filter(|c| *c == '?' || *c == '!');
+    if tail(old) != tail(new) {
+        return Err(match tail(old) {
+            Some(c) => format!("`{}` ends with `{}`, so its new name does too", old, c),
+            None => format!("`{}` ends with no `?` or `!`, so its new name does not either", old),
+        });
+    }
+    Ok(())
+}
+
+impl Server {
+    /// The function a call is being written to, and which of its arguments
+    /// the cursor is in: `older(ann, |` gives `def older(p: Person, by: Int)
+    /// -> Person`, the second.
+    fn signature_help(&mut self, path: &Path, line: usize, character: usize) -> Value {
+        let entry = entry_for(path);
+        if !self.index.contains_key(&entry) {
+            self.check(path);
+        }
+        let text = diag::read_source(path).unwrap_or_default();
+        let l: Vec<char> = text.lines().nth(line).unwrap_or("").chars().collect();
+        // the cursor, from UTF-16 units to characters
+        let mut at = l.len();
+        let mut units = 0;
+        for (i, c) in l.iter().enumerate() {
+            if units >= character {
+                at = i;
+                break;
+            }
+            units += c.len_utf16();
+        }
+        // back to the `(` this argument list opened with, counting commas
+        let mut depth = 0i32;
+        let mut commas = 0;
+        let mut open = None;
+        let mut i = at;
+        let mut quoted = false;
+        while i > 0 {
+            i -= 1;
+            match l[i] {
+                '"' => quoted = !quoted,
+                _ if quoted => {}
+                ')' | ']' | '}' => depth += 1,
+                '(' | '[' | '{' if depth > 0 => depth -= 1,
+                '(' => {
+                    open = Some(i);
+                    break;
+                }
+                '[' | '{' => return Value::Null,
+                ',' if depth == 0 => commas += 1,
+                _ => {}
+            }
+        }
+        let open = match open {
+            Some(o) => o,
+            None => return Value::Null,
+        };
+        let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '?' || c == '!';
+        let mut s = open;
+        while s > 0 && is_word(l[s - 1]) {
+            s -= 1;
+        }
+        let name: String = l[s..open].iter().collect();
+        if name.is_empty() {
+            return Value::Null;
+        }
+        let me = crate::canonical(path).unwrap_or(path.to_path_buf());
+        let ix = match self.index.get(&entry) {
+            Some(ix) => ix,
+            None => return Value::Null,
+        };
+        // what the name was shown as where it was last resolved: here first
+        let shown = ix
+            .uses
+            .iter()
+            .filter(|u| u.name == name && u.hover.contains('(') && !u.hover.starts_with("struct "))
+            .min_by_key(|u| (place_of_file(&u.file) != me, (u.line as i64 - line as i64 - 1).abs()))
+            .map(|u| u.hover.clone());
+        // a struct is built with its fields: `Person(name: Str, age: Int)`
+        let built = ix.uses.iter().find(|u| u.name == name && u.hover.starts_with(&format!("struct {}\n", name))).map(|u| {
+            let fields: Vec<&str> = u.hover.lines().skip(1).map(|l| l.trim()).collect();
+            format!("{}({})", name, fields.join(", "))
+        });
+        let label = match shown.or(built) {
+            Some(h) => h,
+            None => return Value::Null,
+        };
+        let params = params_of(&label);
+        if params.is_empty() && !label.contains("()") {
+            return Value::Null;
+        }
+        json!({
+            "signatures": [{ "label": label, "parameters": params.iter().map(|p| json!({ "label": p })).collect::<Vec<_>>() }],
+            "activeSignature": 0,
+            "activeParameter": commas.min(params.len().saturating_sub(1))
+        })
+    }
+}
+
+/// The parameters of a signature as it is shown: `def f(a: Int, b: [Str])`
+/// gives `a: Int` and `b: [Str]`.
+fn params_of(label: &str) -> Vec<String> {
+    let start = match label.find('(') {
+        Some(s) => s + 1,
+        None => return Vec::new(),
+    };
+    let mut depth = 0;
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in label[start..].chars() {
+        match c {
+            '(' | '[' | '{' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' if depth == 0 => break,
+            ')' | ']' | '}' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            ',' if depth == 0 => {
+                out.push(cur.trim().to_string());
+                cur.clear();
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+/// The text between the first two backquotes after `after` in `s`.
+fn quoted_after(s: &str, after: &str) -> Option<String> {
+    let rest = &s[s.find(after)? + after.len()..];
+    let a = rest.find('`')?;
+    let b = rest[a + 1..].find('`')?;
+    Some(rest[a + 1..a + 1 + b].to_string())
+}
+
+/// The fixes a message's help names exactly, each one click: a name not
+/// used, named `_x`; a misspelling, as the name it meant; a binding that is
+/// changed, declared `var`; a call whose result arrives later, awaited.
+fn code_actions(uri: &str, path: &Path, params: &Value) -> Value {
+    let text = diag::read_source(path).unwrap_or_default();
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out = Vec::new();
+    let empty = Vec::new();
+    let diags = params.pointer("/context/diagnostics").and_then(|d| d.as_array()).unwrap_or(&empty);
+    for d in diags {
+        if d.get("source").and_then(|s| s.as_str()) != Some("lume") {
+            continue;
+        }
+        let message = d.get("message").and_then(|m| m.as_str()).unwrap_or("");
+        let help = message.split("\nhelp: ").nth(1).unwrap_or("");
+        let range = d.get("range").cloned().unwrap_or(Value::Null);
+        let line = range.pointer("/start/line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        // the range's start, from UTF-16 units to characters
+        let units = range.pointer("/start/character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let lchars: Vec<char> = lines.get(line).unwrap_or(&"").chars().collect();
+        let mut start = lchars.len();
+        let mut u = 0;
+        for (i, c) in lchars.iter().enumerate() {
+            if u >= units {
+                start = i;
+                break;
+            }
+            u += c.len_utf16();
+        }
+        let edit = |r: Value, new: String| json!({ "changes": { uri: [{ "range": r, "newText": new }] } });
+        let mut fix = |title: String, e: Value| {
+            out.push(json!({ "title": title, "kind": "quickfix", "diagnostics": [d], "edit": e, "isPreferred": true }));
+        };
+        if let Some(new) = quoted_after(help, "name it ").filter(|n| n.starts_with('_')) {
+            // the name itself, where it stands from the message's place on:
+            // `for i in` is reported at `for`
+            let old = new.trim_start_matches('_');
+            let rest: String = lchars[start.min(lchars.len())..].iter().collect();
+            if let Some(k) = find_word(&rest, old) {
+                let at = start + k;
+                fix(format!("Name it `{}`", new), edit(range_of(&text, line, at, line, at + old.chars().count()), new.clone()));
+            }
+        } else if let Some(meant) = quoted_after(help, "did you mean ") {
+            fix(format!("Change to `{}`", meant), edit(range.clone(), meant));
+        } else if let Some(decl) = quoted_after(help, "declare it with ") {
+            // `var x = ...` on line N: `var ` before the name where it is bound
+            let name = decl.trim_start_matches("var ").split(' ').next().unwrap_or("").to_string();
+            let on = help.split(" on line ").nth(1).and_then(|n| n.trim_end_matches('.').trim().parse::<usize>().ok());
+            if let Some(n) = on {
+                let bl = n.saturating_sub(1);
+                let l = lines.get(bl).unwrap_or(&"");
+                let t = l.trim_start();
+                if t.starts_with(&format!("{} ", name)) || t.starts_with(&format!("{}:", name)) || t.starts_with(&format!("{}=", name)) {
+                    let at = l.chars().count() - t.chars().count();
+                    fix(format!("Declare `{}` with `var`", name), edit(range_of(&text, bl, at, bl, at), "var ".to_string()));
+                }
+            }
+        } else if help.starts_with("write `await` in front of the call") {
+            // the start of the call: back over its name and receiver
+            let mut s = start;
+            while s > 0 && (lchars[s - 1].is_alphanumeric() || matches!(lchars[s - 1], '_' | '.' | '?' | '!')) {
+                s -= 1;
+            }
+            fix("Write `await` in front of the call".to_string(), edit(range_of(&text, line, s, line, s), "await ".to_string()));
+        }
+    }
+    Value::Array(out)
 }

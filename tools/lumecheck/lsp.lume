@@ -212,6 +212,121 @@ SEQ_TEXT = r"""
     puts bag.doubled.to_list
   """
 
+# `line:col-col` for a range, from 1
+def span(r: Json) -> Str:
+  (l0, l1) = (int_at(r, "start.line").or(-1) + 1, int_at(r, "end.line").or(-1) + 1)
+  ends = if l1 == l0: "" else: "#{l1}:"
+  "#{l0}:#{int_at(r, "start.character").or(-1) + 1}-#{ends}#{int_at(r, "end.character").or(-1) + 1}"
+
+# the outline's symbols, each as `name (kind)`, its children after it
+def outline(items: [Json], depth: Int) -> [Str]:
+  var out: [Str] = []
+  for it in items:
+    out.push("#{"  ".repeat(depth)}#{text_at(it, "name").or("?")} (#{int_at(it, "kind").or(0)}) #{span(it.get("selectionRange").or(Null))}")
+    out = out + outline(it.get("children").map { |c| c.items }.or([]), depth + 1)
+  out
+
+# each edit of a rename, as `place -> new text`
+def edits_of(result: Json) -> [Str]:
+  var out: [Str] = []
+  for _, list in result.get("changes").map { |c| c.pairs }.or([]):
+    for e in list.items:
+      out.push("#{span(e.get("range").or(Null))} -> #{text_at(e, "newText").or("")}")
+  out
+
+# each with one mistake whose help names its fix
+FIXES = [
+  "def main:\n  for i in 1..3:\n    puts \"hi\"\n",
+  "def main:\n  total = 2\n  puts totl\n",
+  "def main:\n  total = 2\n  total += 1\n  puts total\n",
+  "async def f -> Int = 1\n\nasync def main:\n  x = Time.sleep(1)\n  puts f()\n",
+]
+
+MESSY_TEXT = "def main:\n    x=[1,2]\n    puts x\n"
+
+# The requests milestone 169 answers: the outline, references, rename,
+# signature help, formatting and quick fixes.
+async def editing(s: Server, tmp: Str, nav: Str, nav_text: Str, first_id: Int) -> Int or Error:
+  var id = first_id
+  s.send("textDocument/didChange", changed(s.uri(nav), 20, nav_text), None)?
+  await s.skip_to_diagnostics(nav)?
+  lines = nav_text.split("\n").to_list
+
+  puts "--- the outline"
+  s.send("textDocument/documentSymbol", json.obj([("textDocument", doc(s.uri(nav)))]), Some(id))?
+  id += 1
+  for l in outline((await s.recv)?.get("result").map { |r| r.items }.or([]), 0):
+    puts l
+
+  puts "--- references and rename"
+  for what, token, nth, line_has in [
+    ("a field, from where it is written", "name", 1, "name: Str"),
+    ("a local, from a use", "ann", 1, "older(ann"),
+    ("a function, from its definition", "older", 1, "def older"),
+  ]:
+    s.send("textDocument/references", json.obj([("textDocument", doc(s.uri(nav))), ("position", find_at(lines, token, nth, line_has)?), ("context", json.obj([("includeDeclaration", true.to_json)]))]), Some(id))?
+    id += 1
+    places = (await s.recv)?.get("result").map { |r| r.items.map { |x| span(x.get("range").or(Null)) }.to_list }.or([])
+    puts "#{what.pad_right(36)} #{places.join(", ")}"
+  for what, token, nth, line_has, new in [
+    ("a field", "name", 1, "name: Str", "full_name"),
+    ("a parameter", "by", 1, "def older", "years"),
+    ("a built-in", "upcase", 1, "upcase", "shout"),
+    ("to a keyword", "ann", 1, "older(ann", "while"),
+    ("a type to a small letter", "Person", 1, "ann = Person", "person"),
+  ]:
+    s.send("textDocument/rename", json.obj([("textDocument", doc(s.uri(nav))), ("position", find_at(lines, token, nth, line_has)?), ("newName", new.to_json)]), Some(id))?
+    id += 1
+    m = (await s.recv)?
+    shown = match m.get("result"):
+      Some(r) if r.kind == "object" -> edits_of(r).join(", ")
+      _ -> "refused: #{text_at(m, "error.message").or("?")}"
+    puts "rename #{what.pad_right(25)} #{shown}"
+
+  puts "--- signature help"
+  for typed in ["puts older(ann, ", "puts older(", "x = Person(name: \"a\", "]:
+    text = nav_text + "  " + typed + "\n"
+    s.send("textDocument/didChange", changed(s.uri(nav), 21, text), None)?
+    await s.skip_to_diagnostics(nav)?
+    line = text.split("\n").to_list.len - 2
+    s.send("textDocument/signatureHelp", at_position(s.uri(nav), pos(line, ("  " + typed).len)), Some(id))?
+    id += 1
+    h = (await s.recv)?.get("result")
+    shown = match h:
+      Some(r) if r.kind == "object" -> "#{text_at(r, "signatures.0.label").or("?")}, argument #{int_at(r, "activeParameter").or(-1) + 1}"
+      _ -> "null"
+    puts "#{typed.pad_right(26)} -> #{shown}"
+  s.send("textDocument/didChange", changed(s.uri(nav), 22, nav_text), None)?
+  await s.skip_to_diagnostics(nav)?
+
+  puts "--- formatting"
+  messy = write_file(tmp, "fmt/messy.lume", MESSY_TEXT)?
+  s.send("textDocument/didOpen", opened(s.uri(messy), MESSY_TEXT), None)?
+  await s.skip_to_diagnostics(messy)?
+  s.send("textDocument/formatting", json.obj([("textDocument", doc(s.uri(messy))), ("options", json.obj([("tabSize", 2.to_json), ("insertSpaces", true.to_json)]))]), Some(id))?
+  id += 1
+  f = (await s.recv)?.path("result.0")
+  puts "#{f.and_then { |e| e.get("range") }.map { |r| span(r) }.or("none")} -> #{quoted(f.and_then { |e| text_at(e, "newText") }.or(""))}"
+
+  puts "--- quick fixes"
+  for text in FIXES:
+    fix = write_file(tmp, "fix/main.lume", text)?
+    s.send("textDocument/didOpen", opened(s.uri(fix), text), None)?
+    var diags: [Json] = []
+    while true:
+      m = (await s.recv)?
+      if text_at(m, "params.uri") == Some(s.uri(fix)):
+        diags = m.path("params.diagnostics").map { |d| d.items }.or([])
+        break
+    s.send("textDocument/codeAction", json.obj([("textDocument", doc(s.uri(fix))), ("range", json.obj([("start", pos(0, 0)), ("end", pos(0, 0))])), ("context", json.obj([("diagnostics", Arr(diags))]))]), Some(id))?
+    id += 1
+    for a in (await s.recv)?.get("result").map { |r| r.items }.or([]):
+      e = a.path("edit.changes").and_then { |c| c.pairs.first }.and_then { |kv| kv.1.at(0) }
+      puts "#{text_at(a, "title").or("?")}: #{e.and_then { |x| x.get("range") }.map { |r| span(r) }.or("?")} -> #{quoted(e.and_then { |x| text_at(x, "newText") }.or(""))}"
+    s.send("textDocument/didClose", json.obj([("textDocument", doc(s.uri(fix)))]), None)?
+    _ = (await s.recv)?
+  Ok(id)
+
 pub async def run(lume_arg: Str) -> Int or Error:
   # absolute as given (`/x`, or `C:/x` on Windows), or under the folder it runs in
   absolute = lume_arg.starts_with?("/") or lume_arg.contains?(":/") or lume_arg.contains?(":\\")
@@ -331,8 +446,10 @@ pub async def run(lume_arg: Str) -> Int or Error:
   s.send("textDocument/didChange", changed(s.uri(seq), 3, bad), None)?
   await s.diagnostics_until(seq)?
 
+  id = (await editing(s, tmp, nav, nav_text, id))?
+
   puts "--- a request it does not answer, then shutdown"
-  s.send("textDocument/rename", json.obj([("textDocument", doc(s.uri(one))), ("position", pos(0, 0)), ("newName", "x".to_json)]), Some(id))?
+  s.send("textDocument/codeLens", json.obj([("textDocument", doc(s.uri(one)))]), Some(id))?
   s.show((await s.recv)?)
   s.send("shutdown", Null, Some(id + 1))?
   s.show((await s.recv)?)

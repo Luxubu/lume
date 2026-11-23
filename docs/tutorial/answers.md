@@ -1170,10 +1170,10 @@ and a completion request at its end — line 4 (from 0), character 13:
 **4.**
 
 ```lume-skip
-  s.send(request(5, "textDocument/rename", json.obj([("textDocument", json.obj([("uri", uri.to_json)])), ("position", at), ("newName", "twice".to_json)])))?
+  s.send(request(5, "textDocument/codeLens", json.obj([("textDocument", json.obj([("uri", uri.to_json)]))])))?
   refused = (await s.answer(5) { |m| () })?
   puts refused.path("error.message").map { |x| x.str.or("") }.or("")
-  # `textDocument/rename` is not supported
+  # `textDocument/codeLens` is not supported
 ```
 
 ## Lunch 27

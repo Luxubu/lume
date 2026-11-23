@@ -245,7 +245,7 @@ version of this conversation against every change to the compiler.
    while you type `total.`, so the server answers from the last version
    that checked cleanly, where `total` was an `Int`.)
 4. Send a request the server does not support, such as
-   `textDocument/rename`, and print the error it answers with.
+   `textDocument/codeLens`, and print the error it answers with.
 
 ## Recap
 

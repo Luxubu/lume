@@ -168,9 +168,23 @@ only when the program compiles, so a file with an error shows its errors.
 
 `lume lsp` speaks the protocol's own messages — `initialize`,
 `textDocument/didOpen`, `didChange`, `didSave` and `didClose`,
-`publishDiagnostics`, `hover`, `definition` and `completion` — and those
-are settled as the protocol defines them. What a hover or a completion
-says is not, as no message's words are. `LUME_LSP_LOG=<file>` makes the
+`publishDiagnostics`, `hover`, `definition` and `completion`, and since
+1.9 `references`, `rename` and `prepareRename`, `formatting`,
+`documentSymbol`, `signatureHelp` and `codeAction` — and those are settled
+as the protocol defines them. What a hover, a completion or a quick fix
+says is not, as no message's words are, and neither is which fixes are
+offered.
+
+- **Rename** changes every place a name the project defines stands: where
+  it is written, each use, and each argument named by it, `Person(name:
+  ..)`. It is refused for a name built into Lume or written in a package
+  outside the project, for a keyword, for a new name that changes what its
+  first letter says (a type's capital) or its `?` or `!`, and while the
+  program has errors, when not every use is known.
+- **Formatting** is `lume fmt`'s, on the text not saved yet.
+- **Quick fixes** are the changes a message's help names exactly: `_x` for
+  a name not used, the name a misspelling meant, `var` for a binding that is
+  changed, `await` for a call whose result arrives later. `LUME_LSP_LOG=<file>` makes the
 server write each message it reads, and why it stops, to that file.
 
 ## What to read next

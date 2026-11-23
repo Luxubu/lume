@@ -8758,7 +8758,7 @@ impl Gen {
                     }
                 }
             }
-            ExprKind::Call { name, .. } => {
+            ExprKind::Call { name, args } => {
                 if let Some(b) = self.lookup(name).cloned() {
                     self.note_at(e.line, e.col, name, format!("{}: {}", name, type_name(&b.ty)), Some((self.this_file.clone(), b.line, 0)));
                     return;
@@ -8768,8 +8768,27 @@ impl Gen {
                 if let Some(info) = self.structs.get(&key).cloned() {
                     let fields: Vec<String> = info.fields.iter().map(|(f, t)| format!("  {}: {}", f, type_name(t))).collect();
                     self.note_at(e.line, e.col, name, format!("struct {}\n{}", name, fields.join("\n")), site);
+                    // `Person(name: ..)`: each field named, a use of the field
+                    for a in args {
+                        if let (Some(n), Some(at)) = (&a.name, self.arg_name_at(a)) {
+                            if let Some((_, ft)) = info.fields.iter().find(|(f, _)| f == n) {
+                                let fsite = self.def_sites.get(&format!("{}::{}", key, n)).cloned();
+                                self.note_at(at.0, at.1, n, format!("{}.{}: {}", name, n, type_name(ft)), fsite);
+                            }
+                        }
+                    }
                 } else if let Some(sg) = self.fns.get(&key).cloned() {
-                    self.note_at(e.line, e.col, name, format!("def {}{}", name, self.hover_sig(&sg)), site);
+                    self.note_at(e.line, e.col, name, format!("def {}{}", name, self.hover_sig(&sg)), site.clone());
+                    // `older(p: ann, by: 1)`: each parameter named, a use of it
+                    if let Some((file, line, _)) = site {
+                        for a in args {
+                            if let (Some(n), Some(at)) = (&a.name, self.arg_name_at(a)) {
+                                if let Some((_, pt)) = sg.params.iter().find(|(p, _)| p == n) {
+                                    self.note_at(at.0, at.1, n, format!("{}: {}", n, type_name(pt)), Some((file.clone(), line, 0)));
+                                }
+                            }
+                        }
+                    }
                 }
             }
             ExprKind::Method { recv, name, .. } if name != "()" => {
@@ -8825,6 +8844,44 @@ impl Gen {
             }
             _ => {}
         }
+    }
+
+    /// Where a named argument's name stands — `name` in `Person(name: x)`
+    /// — found on the line before its value, as the parser keeps only the
+    /// value's place.
+    fn arg_name_at(&self, a: &Arg) -> Option<(usize, usize)> {
+        let n = a.name.as_ref()?;
+        let text = crate::diag::read_source(std::path::Path::new(&self.this_file)).ok()?;
+        let l: Vec<char> = text.lines().nth(a.value.line.checked_sub(1)?)?.chars().collect();
+        // where the value begins: `p.name` begins at `p`
+        let mut v = &a.value;
+        loop {
+            match &v.kind {
+                ExprKind::Method { recv, .. } | ExprKind::Index { recv, .. } | ExprKind::TupleIndex { recv, .. } => v = recv,
+                ExprKind::Binary { lhs, .. } => v = lhs,
+                _ => break,
+            }
+        }
+        if v.line != a.value.line {
+            return None;
+        }
+        let mut i = v.col.checked_sub(1)?.min(l.len());
+        // back over the spaces and the `:` before the value
+        while i > 0 && l[i - 1] == ' ' {
+            i -= 1;
+        }
+        if i == 0 || l[i - 1] != ':' {
+            return None;
+        }
+        i -= 1;
+        while i > 0 && l[i - 1] == ' ' {
+            i -= 1;
+        }
+        let w: Vec<char> = n.chars().collect();
+        if i < w.len() || l[i - w.len()..i] != w[..] {
+            return None;
+        }
+        Some((a.value.line, i - w.len() + 1))
     }
 
     /// `(a: Int, b: Str) -> Bool`, as hover shows a signature.

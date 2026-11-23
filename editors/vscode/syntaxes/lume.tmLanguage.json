@@ -7,6 +7,9 @@
       "include": "#comment"
     },
     {
+      "include": "#rust-block"
+    },
+    {
       "include": "#raw-triple"
     },
     {
@@ -236,6 +239,32 @@
         {
           "name": "keyword.operator.lume",
           "match": "\\*\\*=?|[-+*/%]=?|==|!=|<=|>=|<|>|=|\\?|!"
+        }
+      ]
+    },
+    "rust-block": {
+      "comment": "a `rust:` block: Rust, to where the indentation comes back",
+      "begin": "^([ \\t]*)(.*?)\\b(rust)(:)[ \\t]*$",
+      "beginCaptures": {
+        "2": {
+          "patterns": [
+            {
+              "include": "$self"
+            }
+          ]
+        },
+        "3": {
+          "name": "keyword.other.rust-block.lume"
+        },
+        "4": {
+          "name": "punctuation.separator.lume"
+        }
+      },
+      "end": "^(?![ \\t]*$)(?!\\1[ \\t]+\\S)",
+      "contentName": "meta.embedded.block.rust",
+      "patterns": [
+        {
+          "include": "source.rust"
         }
       ]
     }

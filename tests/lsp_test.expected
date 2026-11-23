@@ -1,5 +1,5 @@
 --- initialize
-{"id": 1, "jsonrpc": "2.0", "result": {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}, "definitionProvider": true, "hoverProvider": true, "textDocumentSync": {"change": 1, "openClose": true, "save": {"includeText": false}}}, "serverInfo": {"name": "lume", "version": "1.8.0"}}}
+{"id": 1, "jsonrpc": "2.0", "result": {"capabilities": {"codeActionProvider": {"codeActionKinds": ["quickfix"]}, "completionProvider": {"triggerCharacters": ["."]}, "definitionProvider": true, "documentFormattingProvider": true, "documentSymbolProvider": true, "hoverProvider": true, "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "textDocumentSync": {"change": 1, "openClose": true, "save": {"includeText": false}}}, "serverInfo": {"name": "lume", "version": "1.8.0"}}}
 --- a file with an error, then fixed
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"diagnostics": [{"message": "unknown name `nope`\nhelp: names must be bound with `name = value` or `var name = value` before use", "range": {"end": {"character": 11, "line": 1}, "start": {"character": 7, "line": 1}}, "severity": 1, "source": "lume"}], "uri": "<tmp>/one/hello.lume"}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"diagnostics": [], "uri": "<tmp>/one/hello.lume"}}
@@ -38,7 +38,34 @@ next on it                     hover "Iterator[Int].next -> Int?" | definition N
 a generator default            hover "def Bag.doubled -> Iterator[Int]" | definition <tmp>/mods/seq.lume:3:7
 puts g.            -> offers next, take, filter, to_list, zip
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"diagnostics": [{"message": "`main` hands out items with `yield`, so it gives `Iterator[T]`\nhelp: say what it gives: `def main(...) -> Iterator[Int]:`, with the type its `yield`s have", "range": {"end": {"character": 3, "line": 16}, "start": {"character": 0, "line": 16}}, "severity": 1, "source": "lume"}], "uri": "<tmp>/mods/seq.lume"}}
+--- the outline
+Person (23) 3:8-14
+  name (8) 4:3-7
+  age (8) 5:3-6
+  greet (6) 7:7-12
+older (12) 9:5-10
+main (12) 11:5-9
+--- references and rename
+a field, from where it is written    4:3-7, 7:28-32, 9:50-54, 9:58-62, 12:16-20, 15:14-18
+a local, from a use                  12:3-6, 13:21-24
+a function, from its definition      9:5-10, 13:15-20
+rename a field                   4:3-7 -> full_name, 7:28-32 -> full_name, 9:50-54 -> full_name, 9:58-62 -> full_name, 12:16-20 -> full_name, 15:14-18 -> full_name
+rename a parameter               9:22-24 -> years, 9:77-79 -> years
+rename a built-in                refused: `upcase` is built into Lume, and cannot be renamed
+rename to a keyword              refused: `while` is a keyword
+rename a type to a small letter  refused: `Person` begins with a capital letter, so its new name does too
+--- signature help
+puts older(ann,            -> def older(p: Person, by: Int) -> Person, argument 2
+puts older(                -> def older(p: Person, by: Int) -> Person, argument 1
+x = Person(name: "a",      -> Person(name: Str, age: Int), argument 2
+--- formatting
+1:1-4:1 -> "def main:\n  x = [1, 2]\n  puts x\n"
+--- quick fixes
+Name it `_i`: 2:7-8 -> "_i"
+Change to `total`: 3:8-12 -> "total"
+Declare `total` with `var`: 2:3-3 -> "var "
+Write `await` in front of the call: 4:7-7 -> "await "
 --- a request it does not answer, then shutdown
-{"error": {"code": -32601, "message": "`textDocument/rename` is not supported"}, "id": 35, "jsonrpc": "2.0"}
-{"id": 36, "jsonrpc": "2.0", "result": null}
+{"error": {"code": -32601, "message": "`textDocument/codeLens` is not supported"}, "id": 52, "jsonrpc": "2.0"}
+{"id": 53, "jsonrpc": "2.0", "result": null}
 exit: 0

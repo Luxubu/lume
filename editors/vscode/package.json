@@ -1,26 +1,48 @@
 {
   "name": "lume",
   "displayName": "Lume",
-  "description": "Lume: syntax highlighting, errors as you type, hover, go to definition and completion, from `lume lsp`",
+  "description": "Lume: syntax highlighting, errors as you type, hover, go to definition, completion, references, rename, formatting, the outline, signature help and quick fixes, from `lume lsp`; run a file or its tests",
   "version": "1.8.0",
   "publisher": "luxubu",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/Luxubu/lume" },
-  "engines": { "vscode": "^1.82.0" },
-  "categories": ["Programming Languages", "Linters"],
-  "activationEvents": ["onLanguage:lume"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Luxubu/lume"
+  },
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "activationEvents": [
+    "onLanguage:lume"
+  ],
   "main": "./extension.js",
   "contributes": {
     "languages": [
       {
         "id": "lume",
-        "aliases": ["Lume", "lume"],
-        "extensions": [".lume"],
+        "aliases": [
+          "Lume",
+          "lume"
+        ],
+        "extensions": [
+          ".lume"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
-      { "language": "lume", "scopeName": "source.lume", "path": "./syntaxes/lume.tmLanguage.json" }
+      {
+        "language": "lume",
+        "scopeName": "source.lume",
+        "path": "./syntaxes/lume.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.rust": "rust"
+        }
+      }
     ],
     "configuration": {
       "title": "Lume",
@@ -31,6 +53,44 @@
           "description": "The `lume` command, or the full path to it."
         }
       }
+    },
+    "commands": [
+      {
+        "command": "lume.run",
+        "title": "Run This File",
+        "category": "Lume",
+        "icon": "$(play)"
+      },
+      {
+        "command": "lume.test",
+        "title": "Run the Tests",
+        "category": "Lume",
+        "icon": "$(beaker)"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "lume.run",
+          "when": "resourceLangId == lume",
+          "group": "navigation@1"
+        },
+        {
+          "command": "lume.test",
+          "when": "resourceLangId == lume",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "lume.run",
+          "when": "editorLangId == lume"
+        },
+        {
+          "command": "lume.test",
+          "when": "editorLangId == lume"
+        }
+      ]
     }
   },
   "dependencies": {
