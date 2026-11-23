@@ -115,25 +115,26 @@ pub def each(path: Str) -> Iterator[(Int, [Str]) or Error]:
   opened = open_rows(path)
   match opened:
     Error(e) -> yield Error(e.message)
-    Ok(id) ->
+    Ok(file) ->
       while true:
-        match next_row(id, path):
+        match next_row(file.id, path):
           Ok(Some(r)) -> yield Ok(r)
           Ok(None) -> return
           Error(e) ->
             yield Error(e.message)
             return
 
-# the file, set aside to be read a row at a time
-def open_rows(path: Str) -> Int or Error:
-  id: Int or Error = rust:
+# the file, set aside to be read a row at a time, and closed when what
+# reads it stops, at the end or before
+def open_rows(path: Str) -> Held or Error:
+  file: Held or Error = rust:
     match std::fs::File::open(&*path) {
       // the reader, the lines read so far, whether it is at the start, and
       // what is left of a line after a lone `\r`
-      Ok(f) => Ok(lume_hold((std::io::BufReader::with_capacity(64 * 1024, f), 0i64, true, String::new()))),
+      Ok(f) => Ok(lume_handle(lume_hold((std::io::BufReader::with_capacity(64 * 1024, f), 0i64, true, String::new())))),
       Err(e) => Err(Error { message: format!("{}: {}", path, lume_io(&e)) }),
     }
-  id
+  file
 
 # the next row of a file set aside, with the line it starts on; `None` at
 # its end, when the file is let go
@@ -141,9 +142,9 @@ def next_row(id: Int, path: Str) -> (Int, [Str])? or Error:
   got: (Int, [Str])? or Error = rust:
     {
       use std::io::BufRead;
-      type Held = (std::io::BufReader<std::fs::File>, i64, bool, String);
+      type Rows = (std::io::BufReader<std::fs::File>, i64, bool, String);
       let mut held = lume_held().lock().unwrap().remove(&id);
-      let state = held.as_mut().and_then(|b| b.downcast_mut::<Held>());
+      let state = held.as_mut().and_then(|b| b.downcast_mut::<Rows>());
       match state {
         None => Ok(None),
         Some(st) => {

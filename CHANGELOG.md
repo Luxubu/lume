@@ -64,6 +64,24 @@ outbox, a feed of it, and the dashboard showing each change live.
   the loop ends, so an HTTP body's connection closes then. The thread
   reading a body stops once nothing can read it.
 
+Milestone 167: what a value holds is let go with its last copy, as Rust
+lets an `Arc`'s value go — the gap milestone 166 found, a listener a
+generator held and never closed.
+
+- **Preview: `Held`**, what a package's Rust keeps — a connection, a
+  server, a file — shared by every copy of the value holding it and let
+  go with the last: `lume_handle(lume_hold(x))` in a `rust:` block, `h.id`
+  its number. `Held(...)` in Lume is refused.
+- **`postgres`**: a `Db`'s connections end when its last copy goes, and a
+  `Listener`'s when its does — a generator holding one, stopped early,
+  ends it. A transaction's `Db` let go without `finish` is undone, and
+  its connection goes back clean; it went back still in the transaction.
+- **`http`**: a request let go unanswered is answered `500` at once — it
+  waited until the program ended; a `Server` let go stops listening; a
+  body `open`ed and never read closes its connection.
+- **`csv`**: `csv.each`'s file is closed when a loop stops early; it was
+  kept open until the program ended.
+
 ## 1.7.0 — what a web app was built on, settled
 
 Five milestones after 1.6.0 (159–162 and 164). `verity-lume`, the

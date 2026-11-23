@@ -51,7 +51,12 @@ certificate; `sslmode=verify-full` checks it, and the host's name in it;
 | `batch(sql)` | `() or Error` | statements with no parameters, any number of them: a schema, say |
 | `transaction { \|tx\| ... }` | what the block gives | the block's statements, kept together or undone together |
 | `copy(target, rows)` | `Int or Error` | many rows at once, with `COPY`: how many went in |
-| `close` | `()` | ends every connection; using the `Db` after is an `Error` |
+| `close` | `()` | ends every connection now; using the `Db` after is an `Error` |
+
+**A `Db`'s connections end when its last copy goes**: one made in a
+function for a while, a `pool` a task kept, is let go with it, as Rust lets
+a value go at the end of its scope; `close` ends them sooner. Copies share
+the connections, so a copy going ends nothing while another is still held.
 
 **Parameters are `$1`, `$2` and so on in the SQL, and a list of values
 beside it.** A value goes to the server apart from the query's text, so what
@@ -146,6 +151,10 @@ transaction is undone, and gives
 ``a statement in the transaction failed, so all of it was undone``. Inside
 another transaction, only its own part is undone:
 ``a statement in the transaction inside failed, so that part was undone``.
+
+**A transaction's `Db` let go without being ended** — `db.begin` without
+its `finish`, the function that held it gone — is undone, and its
+connection goes back to the others clean.
 
 **Inside a transaction, use `tx`.** `transaction` and `copy` on `tx` are
 parts of it, each kept or undone on its own — an `Error` in one undoes only
@@ -254,7 +263,7 @@ for got in l.notices:
 |---|---|
 | `wait(ms)` | `Notice? or Error`: the next notice, waiting at most `ms` milliseconds; `None` when none came |
 | `notices` | `Iterator[Notice or Error]`: each as it comes, for a `for`, until the listener is closed |
-| `close` | stops listening, and ends its connection; a `wait` or `notices` going on ends too |
+| `close` | stops listening, and ends its connection; a `wait` or `notices` going on ends too. A `Listener` let go — its last copy, as a generator that held one and was stopped early — does the same |
 | `channels` | the channels it listens on |
 
 A `Notice` has the `channel`, the `payload` and the `process_id` of the

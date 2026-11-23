@@ -1,0 +1,46 @@
+# Milestone 167: what a value holds is let go when its last copy goes. A
+# request a handler drops without answering is answered 500 at once, not
+# left to wait for ever; a body opened and never read closes its
+# connection, so the stream sending it ends; a server let go stops
+# listening.
+
+import http
+
+def unanswered(req: http.Incoming) -> () or Error:
+  Error("gave up on #{req.path} before answering it")
+
+def endless() -> Iterator[http.Event]:
+  var n = 0
+  while true:
+    n += 1
+    yield http.event("#{n}")
+    Time.sleep(50)
+
+# opens a body, reads none of it, and lets it go
+def peek(url: Str) -> Int or Error:
+  opened = http.request("GET", url).open?
+  opened.status
+
+def a_server_for_a_while() -> Str or Error:
+  s = http.listen("127.0.0.1:0")?
+  "http://#{s.address}"
+
+async def main -> () or Error:
+  server = http.listen("127.0.0.1:0")?
+  url = "http://#{server.address}"
+
+  answering = spawn: unanswered(server.accept?)
+  asked = spawn: http.request("GET", "#{url}/slow").timeout(5000).send
+  why = (await answering).error.map { |e| e.message }
+  puts why
+  got = (await asked)?
+  puts "the client got #{got.status}"
+
+  streaming = spawn: server.accept?.respond_events(endless())
+  puts "opened: #{peek("#{url}/events")?}"
+  await streaming?
+  puts "the stream ended when its client let go"
+
+  gone = a_server_for_a_while()?
+  puts http.request("GET", gone).timeout(2000).send.error?
+  ()

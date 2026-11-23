@@ -1,0 +1,6 @@
+[package]
+name = "a01_let_go_pg"
+version = "0.1.0"
+
+[dependencies]
+postgres = { path = "../../../packages/postgres" }

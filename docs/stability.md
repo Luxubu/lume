@@ -83,6 +83,7 @@ why it is.
 | Signed values in the `crypto` package: `crypto.sign`, `crypto.unsign` | 1.6 | nothing has used them yet; a value that should stop being good after a while, a session say, may want a place in their shape | [Crypto](reference/crypto.md#signed-values) |
 | Another origin: `http.preflight`, `Reply.allow_origin` | 1.6 | nothing has used them yet but an example: a page served by its own service, as `verity-lume`'s is, needs neither | [HTTP](reference/http.md#another-origin) |
 | Server-sent events: `Incoming.respond_events`, `http.Event`, `http.event`, `http.ping`, `Opened.events` | 1.8 | one service and its dashboard have used them; a stream that sends its own pings, rather than one the package keeps open for it, wants more use first | [HTTP](reference/http.md#events-as-they-happen) |
+| `Held`, what a package's Rust keeps, let go with the last copy of what holds it | 1.8 | the packages Lume has are what has used it: one written elsewhere may want what it holds closed by its own code, not only by the Rust value's `Drop` | [Rust crates](reference/crates.md#when-the-bridge-cannot-rust) |
 | Notices: `postgres.listen`, `Listener`, `Notice`, `Db.notify` | 1.8 | one service has used them, a listener an instance; how a lost connection is listened again is the program's for now | [PostgreSQL](reference/postgres.md#told-of-changes-listen-and-notify) |
 
 ## Not covered by the promise

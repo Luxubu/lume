@@ -208,17 +208,17 @@ def floor_div(a: Int, b: Int) -> Int:
 pub struct Db:
   # where it is, without the password
   shown: Str
-  # the connections, set aside under a number; Lume's own
-  db_id: Int
+  # the connections, held until the last copy of the `Db` goes, or `close`
+  held: Held
 
   # Runs a statement and gives how many rows it changed.
   def execute(sql: Str, params: [Value]) -> Int or Error:
-    (n, _, _) = op("execute", db_id, sql, params, [])?
+    (n, _, _) = op("execute", held.id, sql, params, [])?
     Ok(n)
 
   # Runs a query and gives its rows.
   def query(sql: Str, params: [Value]) -> [Row] or Error:
-    (_, columns, rows) = op("query", db_id, sql, params, [])?
+    (_, columns, rows) = op("query", held.id, sql, params, [])?
     Ok(rows.map { |vs| Row(columns: columns, values: vs) }.to_list)
 
   # Runs a query and gives its rows as they arrive, a few hundred at a time,
@@ -229,7 +229,7 @@ pub struct Db:
   # with none free — a transaction, or a pool of one — it is an `Error`, as
   # it would wait forever.
   def each(sql: Str, params: [Value]) -> Iterator[Row or Error]:
-    begun: (Int, [Str], Str) = match op("stream", db_id, sql, params, []):
+    begun: (Int, [Str], Str) = match op("stream", held.id, sql, params, []):
       Ok((r, cs, _)) -> (r, cs, "")
       Error(e) -> (0, [], e.message)
     rows_of(begun.0, begun.1, begun.2, short(sql))
@@ -248,7 +248,7 @@ pub struct Db:
 
   # Runs SQL with no parameters, any number of statements: a schema, say.
   def batch(sql: Str) -> () or Error:
-    _ = op("batch", db_id, sql, [], [])?
+    _ = op("batch", held.id, sql, [], [])?
     Ok(())
 
   # Runs `work` in a transaction, on one connection kept for it: what `work`
@@ -304,18 +304,18 @@ pub struct Db:
 
   # A transaction's own `Db`, on one connection kept for it.
   def begin -> Db or Error:
-    (session, _, _) = op("begin", db_id, "BEGIN", [], [])?
-    Ok(Db(shown: shown, db_id: session))
+    (session, _, _) = op("begin", held.id, "BEGIN", [], [])?
+    Ok(Db(shown: shown, held: handle(session)))
 
   # Ends this transaction, keeping what it did or undoing it, and lets its
   # connection go back to the others.
   def finish(keep: Bool) -> () or Error:
-    _ = op("end", db_id, if keep: "COMMIT" else: "ROLLBACK", [], [])?
+    _ = op("end", held.id, if keep: "COMMIT" else: "ROLLBACK", [], [])?
     ()
 
   # Ends every connection; using the `Db` after is an `Error`.
   def close -> ():
-    _ = op("close", db_id, "", [], [])
+    _ = op("close", held.id, "", [], [])
     ()
 
   # Sends `payload` to whoever listens on `channel` (`postgres.listen`), as
@@ -364,11 +364,11 @@ def copy_parts(tx: Db, target: Str, rows: Iterator[[Value]]) -> Int or Error:
   for row in rows:
     part.push(row)
     if part.len == 5000:
-      (n, _, _) = op("copy", tx.db_id, target, [], part)?
+      (n, _, _) = op("copy", tx.held.id, target, [], part)?
       total += n
       part = []
   if not part.empty?:
-    (n, _, _) = op("copy", tx.db_id, target, [], part)?
+    (n, _, _) = op("copy", tx.held.id, target, [], part)?
     total += n
   Ok(total)
 
@@ -388,7 +388,7 @@ pub def pool(url: Str, size: Int) -> Db or Error:
   return Error("a pool needs at least one connection, not #{size}") if size < 1
   shown = hide_password(url)
   (id, _, _) = op("connect", size, url, [], []).map_error { |e| Error("cannot connect to #{shown}: #{e.message}") }?
-  Db(shown: shown, db_id: id)
+  Db(shown: shown, held: handle(id))
 
 # A URL with its password, if it has one, written as `***`: the
 # `user:password@` of a URL — up to its last `@`, since a password may hold
@@ -456,14 +456,15 @@ pub struct Listener:
   # where it is, without the password
   shown: Str
   channels: [Str]
-  # its connection, set aside under a number; Lume's own
-  listener_id: Int
+  # its connection, held until the last copy of the `Listener` goes, or
+  # `close`
+  held: Held
 
   # The next notice, waiting at most `ms` milliseconds for it: `None` when
   # none came. An `Error` once the connection is lost, or the listener is
   # closed.
   def wait(ms: Int) -> Notice? or Error:
-    id = listener_id
+    id = held.id
     got: (Int, Str, Str)? or Error = rust:
       {
         use std::sync::{mpsc, Arc, Mutex};
@@ -502,7 +503,7 @@ pub struct Listener:
   # Stops listening, and ends its connection; a `wait` or `notices` going on
   # ends too.
   def close -> ():
-    id = listener_id
+    id = held.id
     gone: () = rust:
       {
         use std::sync::{mpsc, Arc, Mutex};
@@ -522,7 +523,12 @@ pub def listen(url: Str, channels: [Str]) -> Listener or Error:
   shown = hide_password(url)
   return Error("listening on #{shown} wants a channel to listen on") if channels.empty?
   (id, _, _) = op("listen", 0, url, channels.map { |c| c.sql }.to_list, []).map_error { |e| Error("cannot listen on #{shown}: #{e.message}") }?
-  Listener(shown: shown, channels: channels, listener_id: id)
+  Listener(shown: shown, channels: channels, held: handle(id))
+
+# What is set aside under `id`, held until the last copy of what holds it
+# goes: then it is let go, and its own Rust ends it.
+def handle(id: Int) -> Held = rust:
+  lume_handle(id)
 
 # Every operation goes here, to the Rust below.
 #
@@ -877,6 +883,11 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
         static SIZES: std::sync::OnceLock<Mutex<std::collections::HashMap<i64, usize>>> = std::sync::OnceLock::new();
         SIZES.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
       }
+      // each transaction's word that `end` ended it, and its number
+      fn endings() -> &'static Mutex<std::collections::HashMap<i64, Arc<(std::sync::atomic::AtomicBool, std::sync::atomic::AtomicI64)>>> {
+        static ENDINGS: std::sync::OnceLock<Mutex<std::collections::HashMap<i64, Arc<(std::sync::atomic::AtomicBool, std::sync::atomic::AtomicI64)>>>> = std::sync::OnceLock::new();
+        ENDINGS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+      }
       // the connections of each queue kept by an `each` whose rows are being
       // read, by the thread reading them
       fn busy() -> &'static Mutex<std::collections::HashMap<i64, Vec<std::thread::ThreadId>>> {
@@ -977,6 +988,10 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
           let q = lume_held().lock().unwrap().get(&id).and_then(|b| b.downcast_ref::<mpsc::Sender<Job>>()).cloned();
           let depth = txs().lock().unwrap().get(&id).copied().unwrap_or(0);
           let start = if depth == 0 { String::from("BEGIN") } else { format!("SAVEPOINT lume_{}", depth) };
+          let undo = if depth == 0 { String::from("ROLLBACK") } else { format!("ROLLBACK TO SAVEPOINT lume_{}", depth) };
+          // whether `end` ended it, and its number once it has one
+          let ending = Arc::new((std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicI64::new(0)));
+          let ended = ending.clone();
           match q {
             None => Err(String::from("this Db is closed")),
             Some(q) => {
@@ -987,6 +1002,16 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
                     let (own, own_jobs) = mpsc::channel::<Job>();
                     let _ = give.send(Ok(own));
                     while let Ok(job) = own_jobs.recv() { job(c); }
+                    // let go without `end` — its `Db` dropped, its block
+                    // gone by a way that skipped it: what it did is undone,
+                    // so the connection goes back to the others clean
+                    if !ended.0.load(std::sync::atomic::Ordering::SeqCst) {
+                      let _ = c.batch_execute(&undo);
+                      let tx = ended.1.load(std::sync::atomic::Ordering::SeqCst);
+                      txs().lock().unwrap().remove(&tx);
+                      sizes().lock().unwrap().remove(&tx);
+                      endings().lock().unwrap().remove(&tx);
+                    }
                   }
                 }
               }));
@@ -995,8 +1020,10 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
                 Ok(()) => match given.recv() {
                   Ok(Ok(own)) => {
                     let tx = lume_hold(own);
+                    ending.1.store(tx, std::sync::atomic::Ordering::SeqCst);
                     txs().lock().unwrap().insert(tx, depth + 1);
                     sizes().lock().unwrap().insert(tx, 1);
+                    endings().lock().unwrap().insert(tx, ending);
                     Ok((tx, Vec::new(), Vec::new()))
                   }
                   Ok(Err(m)) => Err(m),
@@ -1011,6 +1038,8 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
           // statement that failed, even one its block went on past, has
           // left it undoable, and then it is undone, and says so
           let depth = txs().lock().unwrap().remove(&id).unwrap_or(1);
+          sizes().lock().unwrap().remove(&id);
+          if let Some(e) = endings().lock().unwrap().remove(&id) { e.0.store(true, std::sync::atomic::Ordering::SeqCst); }
           let (commit, undo) = if depth <= 1 {
             (String::from("COMMIT"), String::from("ROLLBACK"))
           } else {
@@ -1156,7 +1185,8 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
                   }
                 }
                 let _ = ready.send(Ok(()));
-                while !stopped.load(Ordering::SeqCst) {
+                // until it is closed, or the last `Listener` holding it goes
+                while !stopped.load(Ordering::SeqCst) && Arc::strong_count(&stopped) > 1 {
                   let mut ns = c.notifications();
                   let mut it = ns.timeout_iter(std::time::Duration::from_millis(200));
                   loop {

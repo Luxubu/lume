@@ -240,8 +240,11 @@ def main -> () or Error:
 /menu has been answered already`` — and so is a status outside 100 to 599:
 ``600 is not an HTTP status: one from 100 to 599``. A refused answer sends
 nothing, so the request can still be answered.
-A request never answered keeps its connection open until the program
-ends.
+A request never answered — a handler that gave up, an `Error` passed on
+before `respond` — is answered `500` as soon as the last copy of it goes,
+so its client is not left waiting. **A server, too, is let go with its
+last copy**: it stops listening, as `close` would. And a body `open`ed and
+never read closes its connection when the `Opened` goes.
 
 **An answer is a `Reply`**, built as a request is:
 

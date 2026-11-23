@@ -124,7 +124,7 @@ a body:
 
 ```lume-skip
   def lines -> async Iterator[Str]:
-    id = body_id
+    id = held.id
     s: async Iterator[Str] = rust:
       lume_parked_lines(id)
     s
@@ -132,3 +132,29 @@ a body:
 
 Inside a method, the Rust names a field as `self.field`; binding it to a
 name first, as here, keeps the Rust short.
+
+**What a package's Rust keeps — a connection, a server, a file — is held
+by a `Held`**, so it is let go when the last copy of the value holding it
+goes, as Rust lets an `Arc`'s value go with its last clone.
+`lume_hold(x)` sets `x` aside under a number, `lume_handle(n)` gives the
+`Held` for it (`lume_parked_handle(n)` for one `lume_park` set aside), and
+the Lume struct keeps that in a field; `h.id` is the number, for the Rust
+to find `x` again. When the last copy goes, `x` is taken out and dropped,
+and its own `Drop` ends it — a channel's other end hears it, a socket
+closes. Copies of the struct share the one `Held`, so a copy going ends
+nothing while another is held; a `close` that takes `x` out sooner is
+still the way to end it at a time of the program's choosing. A `Held` is
+made only so: `Held(...)` in Lume is refused. *A preview*, new in 1.8.
+
+```lume-skip
+pub struct Db:
+  shown: Str
+  held: Held
+
+def handle(id: Int) -> Held = rust:
+  lume_handle(id)
+
+pub def pool(url: Str, size: Int) -> Db or Error:
+  (id, _, _) = op("connect", size, url, [], [])?
+  Db(shown: hide_password(url), held: handle(id))
+```

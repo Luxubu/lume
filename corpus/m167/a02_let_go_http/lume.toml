@@ -1,0 +1,6 @@
+[package]
+name = "a02_let_go_http"
+version = "0.1.0"
+
+[dependencies]
+http = { path = "../../../packages/http" }

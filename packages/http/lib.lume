@@ -99,7 +99,7 @@ pub struct Request:
   # Makes it and waits for the whole answer.
   def send -> Response or Error:
     opened = open()?
-    id = opened.body_id
+    id = opened.held.id
     u = url
     text: Str or Error = rust:
       {
@@ -257,14 +257,15 @@ pub struct Request:
         }
       }
     (status, got, id) = raw?
-    Opened(status: status, headers: got, body_id: id)
+    Opened(status: status, headers: got, held: parked_handle(id))
 
 # A response whose body has not been read yet.
 pub struct Opened:
   status: Int
   headers: [(Str, Str)]
-  # the body, set aside until it is walked; it can be walked once
-  body_id: Int
+  # the body, set aside until it is walked; it can be walked once. Let go,
+  # with its connection, when the last copy goes unwalked
+  held: Held
 
   def ok? -> Bool = status >= 200 and status < 300
 
@@ -274,14 +275,14 @@ pub struct Opened:
 
   # the body a line at a time, without line endings, as it arrives
   def lines -> async Iterator[Str]:
-    id = body_id
+    id = held.id
     s: async Iterator[Str] = rust:
       lume_parked_lines(id)
     s
 
   # the body in the pieces it arrives in
   def chunks -> async Iterator[Str]:
-    id = body_id
+    id = held.id
     s: async Iterator[Str] = rust:
       lume_parked_chunks(id)
     s
@@ -426,8 +427,9 @@ pub struct Server:
   # the address it listens on, with the port it was given: `127.0.0.1:8080`
   address: Str
   port: Int
-  # the server, set aside under a number; Lume's own
-  server_id: Int
+  # the server, held until the last copy of it goes — then it stops
+  # listening — or `close`
+  held: Held
   # the longest body `accept` reads whole; -1, as `listen` gives, for any.
   # Set with `whole_bodies`
   whole_up_to: Int
@@ -435,14 +437,14 @@ pub struct Server:
   # The same server, reading a body whole only up to `up_to` bytes: a
   # longer one, and any upload (`multipart/form-data`), is left for
   # `save_body` or `save_parts` to write to disk as it arrives.
-  def whole_bodies(up_to: Int) -> Server = Server(address: address, port: port, server_id: server_id, whole_up_to: up_to.max(0))
+  def whole_bodies(up_to: Int) -> Server = Server(address: address, port: port, held: held, whole_up_to: up_to.max(0))
 
   # Waits for the next request, and gives it with its whole body read —
   # unless the server reads `whole_bodies` up to a length, and it is an
   # upload or longer, which is left for `save_parts` or `save_body` to write
   # to disk as it arrives. An `Error` once the server is closed.
   def accept -> Incoming or Error:
-    id = server_id
+    id = held.id
     whole = whole_up_to
     raw: (Str, Str, [(Str, Str)], Str, Bool, Int) or Error = rust:
       {
@@ -475,7 +477,7 @@ pub struct Server:
     (path, query) = match url.index_of("?"):
       Some(i) -> (url.slice(0, i), url.slice(i + 1, url.len))
       None -> (url, "")
-    Incoming(method: method, path: path, query: query, headers: got, body: body, body_left: left, answer_id: rid)
+    Incoming(method: method, path: path, query: query, headers: got, body: body, body_left: left, held: handle(rid))
 
   # Every request, as it comes, until the server is closed: for a `for`.
   def requests -> Iterator[Incoming]:
@@ -486,7 +488,7 @@ pub struct Server:
 
   # The same, waited for in async code: other tasks go on meanwhile.
   async def incoming -> Iterator[Incoming]:
-    s = Server(address: address, port: port, server_id: server_id, whole_up_to: whole_up_to)
+    s = Server(address: address, port: port, held: held, whole_up_to: whole_up_to)
     while true:
       t = spawn: s.accept
       match await t:
@@ -499,7 +501,7 @@ pub struct Server:
   # finish what it is answering, and then returns, stops cleanly. A second
   # Ctrl-C or SIGTERM ends the program at once.
   def close_on_signal -> Server:
-    id = server_id
+    id = held.id
     set: () or Error = rust:
       {
         use std::sync::{Mutex, OnceLock};
@@ -531,20 +533,20 @@ pub struct Server:
     match set:
       Error(e) -> warn "the server at #{address} #{e.message}"
       Ok(_) -> ()
-    Server(address: address, port: port, server_id: server_id, whole_up_to: whole_up_to)
+    Server(address: address, port: port, held: held, whole_up_to: whole_up_to)
 
   # Whether it is still listening: false once it is closed, by `close` or
   # by a signal (`close_on_signal`). Work beside the server — a loop that
   # waits for something to send, a task that cleans up — stops when it is.
   def open? -> Bool:
-    id = server_id
+    id = held.id
     is: Bool = rust:
       lume_held().lock().unwrap().contains_key(&id)
     is
 
   # Stops listening; an `accept` waiting now gives an `Error`.
   def close -> ():
-    id = server_id
+    id = held.id
     gone: () = rust:
       {
         let s = lume_held().lock().unwrap().remove(&id);
@@ -568,8 +570,9 @@ pub struct Incoming:
   # an upload, or a body longer than the server reads whole: not read yet,
   # for `save_parts` or `save_body` to write to disk as it arrives
   body_left: Bool
-  # the connection waiting for the answer; Lume's own
-  answer_id: Int
+  # the connection waiting for the answer, held until it is answered or the
+  # last copy of the request goes: then it is answered `500`
+  held: Held
 
   def header(name: Str) -> Str?:
     n = name.downcase
@@ -597,7 +600,7 @@ pub struct Incoming:
       return Error("the body is #{body.len} bytes, more than #{most}") if body.len > most
       File.write(path, body)?
       return body.len
-    id = answer_id
+    id = held.id
     what = "#{method} #{self.path}"
     to = path
     raw: Int or Error = rust:
@@ -644,7 +647,7 @@ pub struct Incoming:
     return Error("the upload says no `boundary`") if boundary == ""
     return Error("the upload was read whole, as `http.listen` reads every body: listen with `.whole_bodies(up_to)` to have uploads left to `save_parts`") if not body_left
     Dir.make(dir)?
-    id = answer_id
+    id = held.id
     what = "#{method} #{path}"
     folder = dir
     raw: [(Str, Str?, Str, Str?, Str, Int)] or Error = rust:
@@ -788,7 +791,7 @@ pub struct Incoming:
   # Sends the answer. A request is answered once: a second time is an `Error`.
   def respond(r: Reply) -> () or Error:
     return Error("#{r.status} is not an HTTP status: one from 100 to 599") if r.status < 100 or r.status > 599
-    id = answer_id
+    id = held.id
     status = r.status
     hs = sent(r.headers)
     text = r.body
@@ -832,7 +835,7 @@ pub struct Incoming:
   # not asked for another part.
   def respond_parts(r: Reply, parts: Iterator[Str]) -> () or Error:
     return Error("#{r.status} is not an HTTP status: one from 100 to 599") if r.status < 100 or r.status > 599
-    id = answer_id
+    id = held.id
     status = r.status
     hs = sent(r.headers)
     what = "#{method} #{path}"
@@ -1135,6 +1138,15 @@ pub def serve_app(root: Str, req: Incoming) -> Reply?:
 
 # Listens at `address` — `"127.0.0.1:8080"`, or port 0 for one the system
 # picks, which `port` then says.
+# What is set aside under `id`, held until the last copy of what holds it
+# goes: then it is let go, and its own Rust ends it. 0 holds nothing.
+def handle(id: Int) -> Held = rust:
+  lume_handle(id)
+
+# A body parked under `id`, held the same way.
+def parked_handle(id: Int) -> Held = rust:
+  lume_parked_handle(id)
+
 pub def listen(address: Str) -> Server or Error:
   raw: (Int, Int) or Error = rust:
     {
@@ -1150,7 +1162,7 @@ pub def listen(address: Str) -> Server or Error:
   # the host as it was given, before the last `:`, with the port it got
   parts = address.split(":").to_list
   host = parts.take(parts.len - 1).join(":")
-  Server(address: "#{host}:#{port}", port: port, server_id: id, whole_up_to: -1)
+  Server(address: "#{host}:#{port}", port: port, held: handle(id), whole_up_to: -1)
 
 test "a request that cannot be made is an Error":
   r = get("not a url")
@@ -1205,7 +1217,7 @@ test "a request gets a form, or a query":
   assert r.body == "name=Ada"
   assert r.headers == [("Content-Type", "application/x-www-form-urlencoded")]
 
-def asked(method: Str, path: Str) -> Incoming = Incoming(method: method, path: path, query: "", headers: [], body: "", body_left: false, answer_id: 0)
+def asked(method: Str, path: Str) -> Incoming = Incoming(method: method, path: path, query: "", headers: [], body: "", body_left: false, held: handle(0))
 
 test "what a file is, by its name":
   assert content_type("a/b/index.HTML") == "text/html; charset=utf-8"
@@ -1252,7 +1264,7 @@ test "two cookies set, both sent, and only over HTTPS":
 
 
 test "a browser's question first, from an origin allowed or not":
-  ask = Incoming(method: "OPTIONS", path: "/api", query: "", headers: [("origin", "https://app.example"), ("access-control-request-method", "POST")], body: "", body_left: false, answer_id: 0)
+  ask = Incoming(method: "OPTIONS", path: "/api", query: "", headers: [("origin", "https://app.example"), ("access-control-request-method", "POST")], body: "", body_left: false, held: handle(0))
   ok = preflight(ask, ["https://app.example"])
   assert ok.map { |r| r.status } == Some(204)
   assert ok.map { |r| sent(r.headers).find { |h| h.0 == "Access-Control-Allow-Origin" }.map { |h| h.1 } } == Some(Some("https://app.example"))
@@ -1260,10 +1272,10 @@ test "a browser's question first, from an origin allowed or not":
   assert preflight(asked("GET", "/api"), ["*"]) == None
 
 test "a body left unread says how to read it":
-  up = Incoming(method: "POST", path: "/up", query: "", headers: [("content-type", "multipart/form-data; boundary=x")], body: "", body_left: true, answer_id: 0)
+  up = Incoming(method: "POST", path: "/up", query: "", headers: [("content-type", "multipart/form-data; boundary=x")], body: "", body_left: true, held: handle(0))
   assert up.upload?
   assert up.json.error.map { |e| e.message } == Some("the body is an upload: save it with `save_parts`")
-  long = Incoming(method: "PUT", path: "/raw", query: "", headers: [("content-length", "9000000")], body: "", body_left: true, answer_id: 0)
+  long = Incoming(method: "PUT", path: "/raw", query: "", headers: [("content-length", "9000000")], body: "", body_left: true, held: handle(0))
   assert long.json.error.map { |e| e.message } == Some("the body is 9000000 bytes, more than this server reads whole: save it with `save_body`")
   assert asked("POST", "/x").save_parts("nowhere", 10).error.map { |e| e.message } == Some("the body is not an upload (`multipart/form-data`), but has no type")
 

@@ -71,7 +71,8 @@ five fields are read in 0.13 s in under 2 MB. The header is a row like any
 other, each row comes with the line it starts on, and each may be any
 length: what to do with a short row is the program's to say. What is not
 CSV is an `Error`, naming the file and the line, and ends it; a file that
-cannot be read is an `Error` at the start.
+cannot be read is an `Error` at the start. The file is closed at its end,
+or as soon as a loop stops early, with `break` or `return`.
 
 ```lume-skip
 var header: [Str] = []

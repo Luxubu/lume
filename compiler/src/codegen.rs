@@ -133,6 +133,37 @@ pub struct LumeAssert(String);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Error { message: String }
 impl LumeShow for Error { fn lume_str(&self) -> String { format!("Error({})", lume_quote(&self.message)) } }
+/// `Held` in Lume: what a package's Rust keeps under a number — a
+/// connection, a server, a file — shared by every copy of the value that
+/// holds it, as an `Arc` is, and let go when the last copy goes: its entry
+/// is taken from `lume_held` (or `lume_parked`), and the Rust value's own
+/// `Drop` closes it. Made by `lume_handle(id)` or `lume_parked_handle(id)`;
+/// `id` is the number, 0 for nothing held.
+#[derive(Clone)]
+pub struct LumeHeld { pub id: i64, keep: ::std::sync::Arc<LumeLetGo> }
+pub struct LumeLetGo { id: i64, parked: bool }
+impl Drop for LumeLetGo {
+    fn drop(&mut self) {
+        if self.id == 0 { return; }
+        // taken out under the lock, and let go after it: closing may itself
+        // want what is held
+        if self.parked {
+            let gone = lume_parked().lock().map(|mut m| m.remove(&self.id)).ok().flatten();
+            drop(gone);
+        } else {
+            let gone = lume_held().lock().map(|mut m| m.remove(&self.id)).ok().flatten();
+            drop(gone);
+        }
+    }
+}
+impl ::std::fmt::Debug for LumeHeld { fn fmt(&self, f: &mut ::std::fmt::Formatter) -> ::std::fmt::Result { write!(f, "Held({})", self.id) } }
+impl PartialEq for LumeHeld { fn eq(&self, o: &Self) -> bool { self.id == o.id } }
+impl Eq for LumeHeld {}
+impl ::std::hash::Hash for LumeHeld { fn hash<H: ::std::hash::Hasher>(&self, h: &mut H) { self.id.hash(h) } }
+impl LumeShow for LumeHeld { fn lume_str(&self) -> String { format!("Held({})", self.id) } }
+impl LumeHeld { pub fn id(&self) -> i64 { self.id } }
+fn lume_handle(id: i64) -> LumeHeld { LumeHeld { id, keep: ::std::sync::Arc::new(LumeLetGo { id, parked: false }) } }
+fn lume_parked_handle(id: i64) -> LumeHeld { LumeHeld { id, keep: ::std::sync::Arc::new(LumeLetGo { id, parked: true }) } }
 impl<T: LumeShow, E: LumeShow> LumeShow for ::std::result::Result<T, E> {
     fn lume_str(&self) -> String { match self { Ok(x) => format!("Ok({})", x.lume_in()), Err(e) => e.lume_str() } }
 }
@@ -1763,6 +1794,10 @@ pub fn generate_module(program: &[Item], rust_mod: Option<&str>, module_id: &str
     // `Child` takes the name instead.
     g.structs.insert("Child".into(), StructInfo { generics: Vec::new(), fields: Vec::new(), methods: child_methods(), statics: HashMap::new() });
     g.paths.insert("Child".into(), "LumeChild".into());
+    // What a package's Rust keeps, let go with the last copy: `LumeHeld` in
+    // the prelude. A program's own `Held` takes the name instead.
+    g.structs.insert("Held".into(), StructInfo { generics: Vec::new(), fields: vec![("id".into(), Type::Int)], methods: HashMap::new(), statics: HashMap::new() });
+    g.paths.insert("Held".into(), "LumeHeld".into());
     g.is_entry = rust_mod.is_none();
     // `import lib.one` and a `def one` in the same file: one name, two
     // things. The import used to win without a word, so the file's own
@@ -4559,8 +4594,8 @@ impl Gen {
                     let generics = self.norm_generics(&s.generics);
                     self.register_statics(&s.name, &s.name, &generics, &statics);
                     self.structs.insert(s.name.clone(), StructInfo { generics, fields, methods, statics });
-                    if s.name == "Child" {
-                        self.paths.remove("Child");
+                    if s.name == "Child" || s.name == "Held" {
+                        self.paths.remove(&s.name);
                     }
                 }
                 Item::Enum(e) => {
@@ -4569,6 +4604,11 @@ impl Gen {
                     if e.name == "Child" && self.paths.get("Child").map(|p| p == "LumeChild").unwrap_or(false) {
                         self.paths.remove("Child");
                         self.structs.remove("Child");
+                    }
+                    // so does an enum's variant of the name: `Held(x)` is it
+                    if (e.name == "Held" || e.variants.iter().any(|v| v.name == "Held")) && self.paths.get("Held").map(|p| p == "LumeHeld").unwrap_or(false) {
+                        self.paths.remove("Held");
+                        self.structs.remove("Held");
                     }
                     if !seen.insert(e.name.clone()) {
                         return Err(LumeError::new(e.line, e.col, format!("`{}` is defined twice", e.name)));
@@ -13576,6 +13616,10 @@ impl Gen {
                     };
                     format!("{}({})", callee, parts.join(", "))
                 } else if let Some(info) = self.structs.get(name).cloned() {
+                    if name == "Held" && self.paths.get("Held").map(|p| p == "LumeHeld").unwrap_or(false) {
+                        return Err(LumeError::new(e.line, e.col, "a `Held` is made by a package's Rust, not by `Held(...)`: it lets go of what it holds when its last copy goes")
+                            .with_help("in a `rust:` block, `lume_handle(lume_hold(x))` holds `x`; `h.id` is its number"));
+                    }
                     let info = self.instantiate_struct(name, &info, args, e.line, e.col)?;
                     let bound = self.bind_args(&format!("`{}`", name), &info.fields, args, e.line, e.col)?;
                     let mut parts = Vec::new();

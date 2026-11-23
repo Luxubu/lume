@@ -1,0 +1,9 @@
+to begin: 1
+listening: 2 connections
+after the loop: 1
+after twenty listeners made and dropped: 1
+a pool in a function: 1
+after it: 1
+rows after a transaction let go: 0
+and the connection after it is its own: 1
+exit: 0
