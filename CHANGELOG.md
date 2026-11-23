@@ -1,86 +1,129 @@
 # Changes
 
-## Unreleased
+## 1.8.0 — a service in a container, its changes as they happen, and letting go
 
-Milestone 165: `verity-lume` in a container, on Docker and on Fly, and
-what that wanted.
+Four milestones after 1.7.0 (165–168). `verity-lume` went into a Docker
+image beside PostgreSQL, with a `fly.toml`; it came to note each change to
+its masters as Verity's outbox does, and to send each as it happens to its
+dashboard; and what a value holds — a connection, a listener, a server —
+came to be let go with its last copy, as Rust lets an `Arc`'s value go.
+The `log` package is settled. Nothing settled has changed but for the
+faults below.
 
-- **Preview: `log`'s fields are any value that can be JSON**,
-  `[(Str, json.ToJson)]`: `[("status", 200), ("path", req.path)]`. A JSON
-  line writes a number as a number, `"ms":41`, and a text line writes
-  anything but a string as JSON does. A program that gave strings gives
-  them still, and needs no change.
+### Install
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.8.0
+./install.sh
+lume run examples/fib.lume
+```
+
+It needs a Rust toolchain (<https://rustup.rs>). On Windows, run it from
+Git's bash. See `docs/install.md`, and on a Mac `docs/macos.md`. Take the
+packages with `tag = "v1.8.0"`; `http`, `json`, `postgres`, `csv`,
+`crypto` and `log` are at 1.8.0.
+
+### Settled in this release
+
+- **The `log` package** (a preview since 1.6), with its fields any value
+  that can be JSON, `[(Str, json.ToJson)]` — `[("status", 200), ("path",
+  req.path)]` — since milestone 165; a JSON line writes a number as a
+  number. `verity-lume` wrote every line of its log with it, in a
+  container and out. A line with no fields still says `[]`, as a Lume
+  function is given every argument.
+
+### New, and settled with what they belong to
+
 - **`Server.close_on_signal`** (`http`): the server closes when the
   program is told to stop — SIGTERM, as Docker, Fly and systemd send, or
   Ctrl-C — so `requests` and `incoming` end and the program finishes what
   it is answering; a second signal ends it at once.
-- **`Reply.secure_cookies`** (`http`): each cookie the reply sets goes back
-  only over HTTPS, for a service behind a proxy that has TLS.
-- **A tuple may hold an interface value in one of its places**, as
-  `(Str, ToJson)`, and a list of them: written out, added with `+` and
-  `+=`, pushed, and from a list of plain values or plain tuples where these
-  are wanted, each item boxed as it is passed. `None` or `[]` alone in such
-  a place is refused, saying to name it with its type.
-- **Fixed**: `xs += ys` on a list — a local, a field, a `shared var` — had
-  Lume ask Rust for a `+=` that `Vec` does not have, and rustc refused. It
-  adds the items in place, as `xs = xs + ys` already did.
-- **Fixed**: a list of plain values where a list of interface values is
-  wanted — a `[Int]` given for a `[ToJson]` — had rustc refuse the program;
-  each item is boxed as it is passed.
-- **Fixed**: a reply that set two cookies sent only the second: of two
-  headers with one name only the later is sent, but `Set-Cookie` is one for
-  each cookie, and every one is sent now.
-- **`lume build -o out/bin/app`** makes the folder when it is not there, as
-  cargo does; it said it could not copy a file it had made.
-
-Milestone 166: what changed in `verity-lume`, told as it happens — Verity's
-outbox, a feed of it, and the dashboard showing each change live.
-
-- **Preview: server-sent events** (`http`): `req.respond_events(events)`
-  sends `http.event(data)`s, `.named` and `.with_id`, each as it is made,
-  with `http.ping()` for a quiet while; `Opened.events` reads them at the
-  other end, as a browser's `EventSource` does.
-- **Preview: `LISTEN` and `NOTIFY`** (`postgres`): `db.notify(channel,
-  payload)` sends a notice — in a transaction, when it is kept —
-  and `postgres.listen(url, channels)` hears each as it is sent, with
-  `wait(ms)`, `notices` and `close`.
-- **`Server.open?`** (`http`): false once the server is closed, by `close`
-  or a signal, for work beside it to stop with it.
-- **`Opened`'s timeout is for each piece of the body** (`http`), as for
-  the status and headers, not for all of it: a stream that sends something
-  that often is read as long as it goes on. It ended any body still coming
-  after 30 seconds.
+- **`Server.open?`**: false once the server is closed, by `close` or a
+  signal, for work beside it to stop with it.
+- **`Reply.secure_cookies`**: each cookie the reply sets goes back only over
+  HTTPS, for a service behind a proxy that has TLS.
+- **`Opened`'s timeout is for each piece of the body**, as for the status
+  and headers, not for all of it: a stream that sends something that often
+  is read as long as it goes on. It ended any body still coming after 30
+  seconds.
+- **A tuple may hold an interface value in one of its places**, as `(Str,
+  ToJson)`, and a list of them: written out, added with `+` and `+=`,
+  pushed, and from a list of plain values or plain tuples where these are
+  wanted, each item boxed as it is passed. `None` or `[]` alone in such a
+  place is refused, saying to name it with its type.
 - **A struct's `shared var` field is changed through any copy** — assigned,
   `+=`, from outside the struct or in a method whose `self` is read-only —
-  and read from outside it, each under its lock. Asking for `var` was
-  needless, and once given, each of these reached rustc.
-- **Fixed**: `respond_parts` held the parts until 8 KB of them had come
-  (tiny_http's own writer); each is sent as it is made now.
-- **Fixed**: a program whose `main` had returned waited for ever for a task
-  still running that waits without `await`. It ends with `main`, as Rust's
+  and read from outside it, each under its lock.
+- **What `http`, `postgres` and `csv` hold is let go with the last copy of
+  the value holding it**: a `Db`'s connections, a `Listener`'s, a server's
+  socket, a body not read, a file `csv.each` was reading when its loop
+  stopped early. A request let go unanswered is answered `500` at once;
+  a transaction's `Db` let go without `finish` is undone, and its
+  connection goes back clean.
+- **`lume build -o out/bin/app`** makes the folder when it is not there, as
+  cargo does.
+
+### Previews, new in this release
+
+Each says why in [what is settled](docs/stability.md#previews).
+
+- **Server-sent events** (`http`): `req.respond_events(events)` sends
+  `http.event(data)`s, `.named` and `.with_id`, each as it is made, with
+  `http.ping()` for a quiet while; `Opened.events` reads them at the other
+  end, as a browser's `EventSource` does.
+- **`LISTEN` and `NOTIFY`** (`postgres`): `db.notify(channel, payload)`
+  sends a notice — in a transaction, when it is kept — and
+  `postgres.listen(url, channels)` hears each as it is sent, with
+  `wait(ms)`, `notices` and `close`.
+- **`Held`**, what a package's Rust keeps, shared by every copy of the
+  value holding it and let go with the last: `lume_handle(lume_hold(x))`
+  in a `rust:` block, `h.id` its number. `Held(...)` in Lume is refused; a
+  program's own `Held`, a type or a variant, takes the name.
+
+### Still previews
+
+- **Signed values**, `crypto.sign` and `crypto.unsign`, and **another
+  origin**, `http.preflight` and `Reply.allow_origin`: nothing but an
+  example has used them yet.
+
+### Fixed
+
+Each was in 1.7.0.
+
+- `xs += ys` on a list — a local, a field, a `shared var` — had Lume ask
+  Rust for a `+=` that `Vec` does not have, and rustc refused. It adds the
+  items in place, as `xs = xs + ys` already did.
+- A list of plain values where a list of interface values is wanted — a
+  `[Int]` given for a `[ToJson]` — had rustc refuse the program; each item
+  is boxed as it is passed.
+- A reply that set two cookies sent only the second: of two headers with
+  one name only the later is sent, but `Set-Cookie` is one for each cookie,
+  and every one is sent now.
+- `respond_parts` held the parts until 8 KB of them had come (tiny_http's
+  own writer); each is sent as it is made.
+- A program whose `main` had returned waited for ever for a task still
+  running that waits without `await`. It ends with `main`, as Rust's
   threads do, and as a task that awaits already did.
-- **Fixed**: a `for` over an async sequence that stopped early, with
-  `break`, held the sequence until its function returned; it is let go as
-  the loop ends, so an HTTP body's connection closes then. The thread
-  reading a body stops once nothing can read it.
+- A `for` over an async sequence that stopped early, with `break`, held the
+  sequence until its function returned; it is let go as the loop ends, so
+  an HTTP body's connection closes then.
+- A `shared var` field of a struct, assigned or read from outside it,
+  reached rustc, and asked for `var` it did not need.
+- A request a handler dropped unanswered kept its client waiting until the
+  program ended; a transaction let go unfinished gave its connection back
+  still in the transaction.
 
-Milestone 167: what a value holds is let go with its last copy, as Rust
-lets an `Arc`'s value go — the gap milestone 166 found, a listener a
-generator held and never closed.
+### How it was checked
 
-- **Preview: `Held`**, what a package's Rust keeps — a connection, a
-  server, a file — shared by every copy of the value holding it and let
-  go with the last: `lume_handle(lume_hold(x))` in a `rust:` block, `h.id`
-  its number. `Held(...)` in Lume is refused.
-- **`postgres`**: a `Db`'s connections end when its last copy goes, and a
-  `Listener`'s when its does — a generator holding one, stopped early,
-  ends it. A transaction's `Db` let go without `finish` is undone, and
-  its connection goes back clean; it went back still in the transaction.
-- **`http`**: a request let go unanswered is answered `500` at once — it
-  waited until the program ended; a `Server` let go stops listening; a
-  body `open`ed and never read closes its connection.
-- **`csv`**: `csv.each`'s file is closed when a loop stops early; it was
-  kept open until the program ended.
+- **The suite**: `tests/run.sh`, 1545 checks and 719 docs examples, byte
+  for byte, on Linux, macOS and Windows (where twelve that drive Unix
+  programs as Unix has them are left out). PostgreSQL's checks run where
+  there is a server: on Linux in CI, and in Docker on a Mac.
+- **`verity-lume`**: its own tests and its check — an event stream heard
+  while its client works among them — built and run on the release
+  installed from a clean copy; its Docker image built on it.
+- **The benchmarks**, all within budget.
+- Installed from a clean copy and run.
 
 ## 1.7.0 — what a web app was built on, settled
 

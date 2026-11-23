@@ -11,7 +11,7 @@ Get Lume's source at a release, and install it:
 ```sh
 git clone https://github.com/Luxubu/lume
 cd lume
-git checkout v1.7.0
+git checkout v1.8.0
 ./install.sh
 ```
 

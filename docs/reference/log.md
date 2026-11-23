@@ -1,9 +1,8 @@
 # Log
 
 > A first-party package, not part of the language: `packages/log/` in this
-> repository. **A preview**, new in 1.6: its shape may change in a 1.x
-> release, each change listed in `CHANGELOG.md` under **Preview:**
-> ([what is settled](../stability.md#previews)).
+> repository. **Settled in 1.8**, after a preview from 1.6: a program that
+> works with it keeps working across 1.x ([what is settled](../stability.md)).
 
 What a program does, written to standard error as it happens: when, how
 much it matters, what happened, and fields that say more. A service reads

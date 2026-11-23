@@ -1,6 +1,6 @@
 # log — what a program does, written to standard error as it happens: when,
-# how much it matters, what happened, and fields that say more. A preview:
-# its shape may change in a 1.x release.
+# how much it matters, what happened, and fields that say more. Settled in
+# 1.8.
 #
 #   log.info("serving", [("address", server.address)])
 #   log.warning("slow query", [("ms", ms), ("rows", n)])

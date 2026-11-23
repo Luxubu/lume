@@ -1,6 +1,6 @@
 # What is settled, and what may change
 
-Lume is at 1.7, and still growing. This page says which parts of it you can
+Lume is at 1.8, and still growing. This page says which parts of it you can
 build on — write programs in, teach, write tutorials about — and
 what the promise does not cover. It also says how a settled part is allowed
 to change, so that what you write keeps working.
@@ -54,12 +54,12 @@ a release says so; from then on the promise above covers it.
 | Tests: `test` blocks, `assert`, `lume test` and its name filter, `async test` (settled in 0.7) | [Tests](reference/testing.md), lunch 14 |
 | Packages: `lume.toml`, dependencies by path and git, `lume.lock` | [Packages](reference/packages.md), lunch 13 |
 | The `json` package | [JSON](reference/json.md) |
-| The `http` package's requests — settled in 0.8 — and its URL and form helpers, `encode`, `decode`, `form`, `parse_form`, `.with_form` and `.with_query` (1.1), and `value` (1.2). A `Request` and an `Opened` may gain fields: read them freely, but build a request with `http.request` and its steps rather than by naming every field, and do not depend on how one prints; `Opened.body_id`, the number a body not yet read is kept under, is Lume's own | [HTTP](reference/http.md), lunch 21 |
+| The `http` package's requests — settled in 0.8 — and its URL and form helpers, `encode`, `decode`, `form`, `parse_form`, `.with_form` and `.with_query` (1.1), and `value` (1.2). A `Request` and an `Opened` may gain fields: read them freely, but build a request with `http.request` and its steps rather than by naming every field, and do not depend on how one prints; `Opened.held`, what a body not yet read is kept by, is Lume's own | [HTTP](reference/http.md), lunch 21 |
 | The commands: `lume run`, `build`, `check`, `test`, `fmt`, `new`, `clean`, `update` | [Install](install.md#the-commands) |
 | Rust crates: `import rust.<crate>`, `[rust]` in `lume.toml`, how a crate's types are read, builders, `lume crate` — settled in 0.8 | [Rust crates](reference/crates.md) |
-| Serving HTTP: `http.listen`, `Server`, `Incoming`, `Reply` — settled in 1.2. An `Incoming` and a `Reply` may gain fields, as a `Request` may: build a reply with `http.reply` and its steps; `answer_id` and `server_id` are Lume's own | [HTTP](reference/http.md#serving), lunch 27 |
+| Serving HTTP: `http.listen`, `Server`, `Incoming`, `Reply` — settled in 1.2. An `Incoming` and a `Reply` may gain fields, as a `Request` may: build a reply with `http.reply` and its steps; `held` is Lume's own. `Server.close_on_signal`, `Server.open?` and `Reply.secure_cookies` — new in 1.8, settled with it | [HTTP](reference/http.md#serving), lunch 27 |
 | For editors and tools: the fields of `lume check --json`, and the protocol `lume lsp` speaks — settled in 0.8; what a hover or a completion says is not, as no message's words are | [Install](install.md#editors) |
-| The `postgres` package: `connect`, `pool`, `Db` and its statements, `transaction`, `copy`, `Row` and its readers, the parameters, `Value` — settled in 1.4. A `Value` may gain variants as the package reads more of PostgreSQL's types: a `match` on one keeps a `_` arm. What an `Error` says is the server's words, and not promised, as no message's are. `Db.begin`, `Db.finish` and `db_id` are the package's own | [PostgreSQL](reference/postgres.md) |
+| The `postgres` package: `connect`, `pool`, `Db` and its statements, `transaction`, `copy`, `Row` and its readers, the parameters, `Value` — settled in 1.4. A `Value` may gain variants as the package reads more of PostgreSQL's types: a `match` on one keeps a `_` arm. What an `Error` says is the server's words, and not promised, as no message's are. `Db.begin`, `Db.finish` and `held` are the package's own | [PostgreSQL](reference/postgres.md) |
 | `Db.each`, a query's rows as they arrive, and `Db.migrate`, SQL files applied once each, in the `postgres` package — settled in 1.7. The table `lume_migrations` is the package's own: read it, but do not write to it | [PostgreSQL](reference/postgres.md#rows-as-they-arrive) |
 | The `csv` package: `csv.read`, `parse`, `rows`, `each`, `Sheet`, `write`, `line`, `field` — settled in 1.7 | [CSV](reference/csv.md) |
 | Serving files: `http.serve_file`, `http.serve_app`, `http.content_type`, `Reply.with_file` — settled in 1.7. `content_type` may come to know more kinds of file | [HTTP](reference/http.md#serving-files) |
@@ -67,19 +67,20 @@ a release says so; from then on the promise above covers it.
 | Uploads and answers made as they are sent: `Server.whole_bodies`, `Incoming.save_parts`, `save_body`, `respond_parts`, `body_left`, `upload?`, `Part`, and `Request.with_upload` — settled in 1.7 | [HTTP](reference/http.md#uploads-and-long-bodies) |
 | The `crypto` package: passwords, hashes, tokens, `crypto.equal`, encodings — settled in 1.7, but for signed values, below | [Crypto](reference/crypto.md) |
 | JSON from a type's fields: the `to_json`, `from_json` and `from_json_at` a struct or enum has in a program using `json`, how each kind of field and variant is written, and the package's `…_at` readers, `list_at`, `map_at`, `opt_at` and `within` — settled in 1.7. A way to give a field another name in JSON may come, as a form of its own; what a failed read says is a message, and not promised | [JSON](reference/json.md#a-types-json-from-its-fields) |
+| The `log` package: `log.debug`, `info`, `warning`, `error`, `with`, `Logger`, `Level`, `enabled?`, `LUME_LOG` and `LUME_LOG_FORMAT`, its fields any value that can be JSON, `[(Str, json.ToJson)]` — settled in 1.8. A JSON line may gain keys of its own: read what it holds by name | [Log](reference/log.md) |
 
 ## Previews
 
 A part added before it has been used enough to be sure of its shape is a
 preview, listed here; its changes are listed under **Preview:**. Serving
 HTTP, a preview in 1.1, is settled since 1.2; the `postgres` package, a
-preview in 1.3, since 1.4; and in 1.7, after a web app was built on them
-(`verity-lume`), most of what 1.4 to 1.6 added. Each part still here says
-why it is.
+preview in 1.3, since 1.4; in 1.7, after a web app was built on them
+(`verity-lume`), most of what 1.4 to 1.6 added; and in 1.8 the `log`
+package, after that app wrote every line of its log with it. Each part
+still here says why it is.
 
 | part | since | why it is still a preview | where it is described |
 |---|---|---|---|
-| The `log` package: `log.debug`, `info`, `warning`, `error`, `with`, `Logger`, `Level`, `enabled?`, `LUME_LOG` and `LUME_LOG_FORMAT` | 1.6 | its fields were all `Str` in 1.7, so a JSON line wrote a number as text; since then they are any value that can be JSON, `[(Str, json.ToJson)]`, and want a release of use before they settle. A line with no fields says `[]`, as a Lume function is given every argument | [Log](reference/log.md) |
 | Signed values in the `crypto` package: `crypto.sign`, `crypto.unsign` | 1.6 | nothing has used them yet; a value that should stop being good after a while, a session say, may want a place in their shape | [Crypto](reference/crypto.md#signed-values) |
 | Another origin: `http.preflight`, `Reply.allow_origin` | 1.6 | nothing has used them yet but an example: a page served by its own service, as `verity-lume`'s is, needs neither | [HTTP](reference/http.md#another-origin) |
 | Server-sent events: `Incoming.respond_events`, `http.Event`, `http.event`, `http.ping`, `Opened.events` | 1.8 | one service and its dashboard have used them; a stream that sends its own pings, rather than one the package keeps open for it, wants more use first | [HTTP](reference/http.md#events-as-they-happen) |
