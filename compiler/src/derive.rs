@@ -350,7 +350,7 @@ fn parse_methods(src: &str, line: usize, path: &PathBuf) -> Result<Vec<FnDef>, S
     let toks = lexer::lex(&text).map_err(|e| fail(e.msg.clone()))?;
     let items = parser::parse_program(toks).map_err(|e| fail(e.msg.clone()))?;
     match items.into_iter().next() {
-        Some(Item::Struct(s)) => Ok(s.methods),
+        Some(Item::Struct(s)) => Ok(s.methods.into_iter().map(|m| FnDef { derived: true, ..m }).collect()),
         _ => Err(fail("no struct".into())),
     }
 }

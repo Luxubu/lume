@@ -499,7 +499,7 @@ impl Parser {
                     return Err(e);
                 }
                 self.end_stmt()?;
-                Ok((FnDef { name, public: true, is_async, generics, params, ret, self_kind, body: Block::default(), line, col }, false))
+                Ok((FnDef { name, public: true, is_async, generics, params, ret, self_kind, body: Block::default(), line, col, derived: false }, false))
             }
         }
     }
@@ -861,7 +861,7 @@ impl Parser {
                 .err(format!("expected `:` or `=` after the signature of `{}`, found {}", name, self.describe()))
                 .with_help("`def f(x: Int) -> Int:` starts a block; `def f(x: Int) -> Int = x * 2` is a one-liner"));
         };
-        Ok(FnDef { name, public: false, is_async, generics, params, ret, self_kind, body, line, col })
+        Ok(FnDef { name, public: false, is_async, generics, params, ret, self_kind, body, line, col, derived: false })
     }
 
     /// `test "name":` followed by an indented body.

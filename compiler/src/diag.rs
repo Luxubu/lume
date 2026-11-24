@@ -28,6 +28,30 @@ pub struct Index {
     pub members: HashMap<String, Vec<Member>>,
     /// file -> the names written bare there: its items and what it imports
     pub names: HashMap<String, Vec<Member>>,
+    /// every name a check bound, with the line it was bound on and its
+    /// type: where an inlay hint may say what the compiler found
+    pub decls: Vec<Decl>,
+    /// a parameter's name, shown before the argument a call passes it
+    pub hints: Vec<Hint>,
+}
+
+/// A name bound on a line — a local, a block parameter, a `for` variable —
+/// and the type the compiler gave it, as Lume writes types.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decl {
+    pub file: String,
+    pub line: usize,
+    pub name: String,
+    pub ty: String,
+}
+
+/// A label shown at a place: `by:` before the `1` of `older(p, 1)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hint {
+    pub file: String,
+    pub line: usize,
+    pub col: usize,
+    pub label: String,
 }
 
 /// Something completion can offer: a label, what it is, and its kind as
@@ -53,6 +77,10 @@ pub struct Use {
     pub def: Option<(String, usize, usize)>,
     /// the key of its type, for what may follow it after a `.`
     pub ty: Option<String>,
+    /// where the types its type is made of are defined: `[Person]` and
+    /// `Person?` go to `Person`
+    /// (file, line, column, the type's name); a column of 0 as for `def`
+    pub ty_sites: Vec<(String, usize, usize, String)>,
 }
 
 /// Is a check being indexed? Cheap enough to ask before building a note.
@@ -73,6 +101,22 @@ pub fn note_members(key: String, members: Vec<Member>) {
     INDEX.with(|i| {
         if let Some(ix) = i.borrow_mut().as_mut() {
             ix.members.entry(key).or_insert(members);
+        }
+    });
+}
+
+pub fn note_decl(d: Decl) {
+    INDEX.with(|i| {
+        if let Some(ix) = i.borrow_mut().as_mut() {
+            ix.decls.push(d);
+        }
+    });
+}
+
+pub fn note_hint(h: Hint) {
+    INDEX.with(|i| {
+        if let Some(ix) = i.borrow_mut().as_mut() {
+            ix.hints.push(h);
         }
     });
 }

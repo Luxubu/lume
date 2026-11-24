@@ -327,6 +327,79 @@ async def editing(s: Server, tmp: Str, nav: Str, nav_text: Str, first_id: Int) -
     _ = (await s.recv)?
   Ok(id)
 
+HINT_TEXT = r"""
+  import helper
+
+  struct Point:
+    x: Int
+    y: Int
+
+    def moved(dx: Int, dy: Int) -> Point = Point(x: x + dx, y: y + dy)
+
+  def scale(p: Point, by: Int, round: Bool) -> Point = Point(x: p.x * by, y: p.y * by)
+
+  def main:
+    start = Point(x: 1, y: 2)
+    far = scale(start, 3, true)
+    points = [start, far, start.moved(1, -1)]
+    xs = points.map { |p| p.x }
+    for p in points:
+      puts p.x
+    by_x = points.group_by { |p| p.x }
+    best = points.max_by { |p| p.y }
+    n = 4
+    puts "#{xs} #{by_x} #{best} #{helper.twice(n)} #{helper.twice(5)}"
+  """
+
+# a workspace symbol as `name in Type <tmp>/file:line`
+def symbol_place(s: Server, x: Json) -> Str:
+  inside = text_at(x, "containerName").map { |c| " in " + c }.or("")
+  "#{text_at(x, "name").or("?")}#{inside} #{s.hide(text_at(x, "location.uri").or(""))}:#{int_at(x, "location.range.start.line").or(0) + 1}"
+
+# The requests milestone 171 answers: inlay hints, where a value's type is
+# defined, and the project's symbols by name.
+async def hints(s: Server, tmp: Str, first_id: Int) -> Int or Error:
+  var id = first_id
+  text = HINT_TEXT + "\n"
+  file = write_file(tmp, "mods/hints.lume", text)?
+  s.send("textDocument/didOpen", opened(s.uri(file), text), None)?
+  await s.skip_to_diagnostics(file)?
+  lines = text.split("\n").to_list
+
+  puts "--- inlay hints"
+  s.send("textDocument/inlayHint", json.obj([("textDocument", doc(s.uri(file))), ("range", json.obj([("start", pos(0, 0)), ("end", pos(lines.len, 0))]))]), Some(id))?
+  id += 1
+  for h in (await s.recv)?.get("result").map { |r| r.items }.or([]):
+    line = int_at(h, "position.line").or(0)
+    at = int_at(h, "position.character").or(0)
+    l = lines.at(line)
+    kind = if int_at(h, "kind") == Some(2): "parameter" else: "type"
+    puts "#{line + 1} #{kind.pad_right(9)} #{l.slice(0, at)}<#{text_at(h, "label").or("?")}>#{l.slice(at, l.len)}"
+
+  puts "--- go to type definition"
+  for what, token, line_has in [
+    ("a list of the program's type", "points", "points = "),
+    ("a value that may be absent", "best", r"#{best}"),
+    ("a map, through its values", "by_x", "by_x = "),
+    ("a block's parameter", "p.y", "max_by"),
+    ("a value of a built-in type", "xs", "xs = "),
+  ]:
+    s.send("textDocument/typeDefinition", at_position(s.uri(file), find_at(lines, token, 1, line_has)?), Some(id))?
+    id += 1
+    place = match (await s.recv)?.get("result"):
+      Some(d) if d.kind == "object" -> "#{s.hide(text_at(d, "uri").or(""))}:#{int_at(d, "range.start.line").or(0) + 1}:#{int_at(d, "range.start.character").or(0) + 1}"
+      _ -> "null"
+    puts "#{what.pad_right(30)} #{place}"
+
+  puts "--- workspace symbols"
+  for q in ["Point", "mov", "twce", "nothing like it"]:
+    s.send("workspace/symbol", json.obj([("query", q.to_json)]), Some(id))?
+    id += 1
+    found = (await s.recv)?.get("result").map { |r| r.items }.or([]).map { |x| symbol_place(s, x) }.to_list
+    shown = if found.empty?: "nothing" else: found.join(", ")
+    puts "#{q.pad_right(16)} -> #{shown}"
+  Ok(id)
+
 pub async def run(lume_arg: Str) -> Int or Error:
   # absolute as given (`/x`, or `C:/x` on Windows), or under the folder it runs in
   absolute = lume_arg.starts_with?("/") or lume_arg.contains?(":/") or lume_arg.contains?(":\\")
@@ -447,6 +520,7 @@ pub async def run(lume_arg: Str) -> Int or Error:
   await s.diagnostics_until(seq)?
 
   id = (await editing(s, tmp, nav, nav_text, id))?
+  id = (await hints(s, tmp, id))?
 
   puts "--- a request it does not answer, then shutdown"
   s.send("textDocument/codeLens", json.obj([("textDocument", doc(s.uri(one)))]), Some(id))?

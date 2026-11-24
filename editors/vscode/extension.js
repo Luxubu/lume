@@ -1,7 +1,7 @@
 // Starts `lume lsp` for .lume files: Lume's own errors and warnings appear
 // in the editor as you type, with hover, go to definition, completion,
-// references, rename, formatting, the outline, signature help and quick
-// fixes, all from the server. Highlighting comes from
+// references, rename, formatting, the outline, signature help, quick fixes,
+// inlay hints, type definitions and workspace symbols, all from the server. Highlighting comes from
 // syntaxes/lume.tmLanguage.json. The commands run the file, or its tests,
 // in a terminal.
 const vscode = require("vscode");

@@ -1,5 +1,5 @@
 --- initialize
-{"id": 1, "jsonrpc": "2.0", "result": {"capabilities": {"codeActionProvider": {"codeActionKinds": ["quickfix"]}, "completionProvider": {"triggerCharacters": ["."]}, "definitionProvider": true, "documentFormattingProvider": true, "documentSymbolProvider": true, "hoverProvider": true, "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "textDocumentSync": {"change": 1, "openClose": true, "save": {"includeText": false}}}, "serverInfo": {"name": "lume", "version": "1.8.0"}}}
+{"id": 1, "jsonrpc": "2.0", "result": {"capabilities": {"codeActionProvider": {"codeActionKinds": ["quickfix"]}, "completionProvider": {"triggerCharacters": ["."]}, "definitionProvider": true, "documentFormattingProvider": true, "documentSymbolProvider": true, "hoverProvider": true, "inlayHintProvider": true, "referencesProvider": true, "renameProvider": {"prepareProvider": true}, "signatureHelpProvider": {"triggerCharacters": ["(", ","]}, "textDocumentSync": {"change": 1, "openClose": true, "save": {"includeText": false}}, "typeDefinitionProvider": true, "workspaceSymbolProvider": true}, "serverInfo": {"name": "lume", "version": "1.8.0"}}}
 --- a file with an error, then fixed
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"diagnostics": [{"message": "unknown name `nope`\nhelp: names must be bound with `name = value` or `var name = value` before use", "range": {"end": {"character": 11, "line": 1}, "start": {"character": 7, "line": 1}}, "severity": 1, "source": "lume"}], "uri": "<tmp>/one/hello.lume"}}
 {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"diagnostics": [], "uri": "<tmp>/one/hello.lume"}}
@@ -65,7 +65,32 @@ Name it `_i`: 2:7-8 -> "_i"
 Change to `total`: 3:8-12 -> "total"
 Declare `total` with `var`: 2:3-3 -> "var "
 Write `await` in front of the call: 4:7-7 -> "await "
+--- inlay hints
+13 type        far<: Point> = scale(start, 3, true)
+13 parameter   far = scale(start, <by:>3, true)
+13 parameter   far = scale(start, 3, <round:>true)
+14 type        points<: [Point]> = [start, far, start.moved(1, -1)]
+14 parameter   points = [start, far, start.moved(<dx:>1, -1)]
+14 parameter   points = [start, far, start.moved(1, <dy:>-1)]
+15 type        xs<: [Int]> = points.map { |p| p.x }
+15 type        xs = points.map { |p<: Point>| p.x }
+16 type        for p<: Point> in points:
+18 type        by_x<: {Int: [Point]}> = points.group_by { |p| p.x }
+18 type        by_x = points.group_by { |p<: Point>| p.x }
+19 type        best<: Point?> = points.max_by { |p| p.y }
+19 type        best = points.max_by { |p<: Point>| p.y }
+--- go to type definition
+a list of the program's type   <tmp>/mods/hints.lume:3:8
+a value that may be absent     <tmp>/mods/hints.lume:3:8
+a map, through its values      <tmp>/mods/hints.lume:3:8
+a block's parameter            <tmp>/mods/hints.lume:3:8
+a value of a built-in type     null
+--- workspace symbols
+Point            -> Point <tmp>/mods/hints.lume:3
+mov              -> moved in Point <tmp>/mods/hints.lume:7
+twce             -> twice <tmp>/mods/helper.lume:1
+nothing like it  -> nothing
 --- a request it does not answer, then shutdown
-{"error": {"code": -32601, "message": "`textDocument/codeLens` is not supported"}, "id": 52, "jsonrpc": "2.0"}
-{"id": 53, "jsonrpc": "2.0", "result": null}
+{"error": {"code": -32601, "message": "`textDocument/codeLens` is not supported"}, "id": 62, "jsonrpc": "2.0"}
+{"id": 63, "jsonrpc": "2.0", "result": null}
 exit: 0

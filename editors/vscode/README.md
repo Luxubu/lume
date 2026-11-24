@@ -26,7 +26,8 @@ this folder in a window of its own:
 
 `tools/lumecheck/lsp.lume` drives `lume lsp` with the messages VS Code sends —
 opening and changing files, hover, go to definition, completion, the
-outline, references, rename, signature help, formatting and quick fixes — and
+outline, references, rename, signature help, formatting, quick fixes, inlay
+hints, go to type definition and workspace symbols — and
 `tests/lumecheck.sh keywords` checks that the highlighting knows every
 keyword; both run in `tests/run.sh`.
 
@@ -43,6 +44,17 @@ functions, types, fields, variants, methods and tests. Typing a call shows
 its parameters, the one being written marked. A message whose help names
 an exact fix — `_x` for a name not used, the name a misspelling meant,
 `var`, `await` — offers it as a quick fix (Cmd/Ctrl-.).
+
+Inlay hints show the type the compiler found for each name bound without
+one — `names: [Str] = people.map { |p: Person| p.name }`, a `for`'s
+variables, the parts a tuple is taken apart into — though not where the
+value says it already (`n = 3`, `ann = Person(..)`); and a parameter's name
+before a bare number or `true`/`false`, as in `scale(p, by: 3, round: true)`.
+VS Code's `editor.inlayHints.enabled` turns them off, or on while a key is
+held. Go to Type Definition jumps from a value to the type it is: a
+`[Person]` or a `Person?` to `Person`. Go to Symbol in Workspace (Cmd/Ctrl-T)
+finds any function, type, member or test of the project by name, the
+letters typed in order.
 
 **Lume: Run This File** and **Lume: Run the Tests**, from the command
 palette or the buttons on a Lume file's title bar, run it in a terminal:

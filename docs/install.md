@@ -170,10 +170,11 @@ only when the program compiles, so a file with an error shows its errors.
 `textDocument/didOpen`, `didChange`, `didSave` and `didClose`,
 `publishDiagnostics`, `hover`, `definition` and `completion`, and since
 1.9 `references`, `rename` and `prepareRename`, `formatting`,
-`documentSymbol`, `signatureHelp` and `codeAction` — and those are settled
-as the protocol defines them. What a hover, a completion or a quick fix
-says is not, as no message's words are, and neither is which fixes are
-offered.
+`documentSymbol`, `signatureHelp` and `codeAction`, `inlayHint`,
+`typeDefinition` and `workspace/symbol` — and those are settled
+as the protocol defines them. What a hover, a completion, a quick fix or a hint
+says is not, as no message's words are, and neither is which fixes or
+hints are offered.
 
 - **Rename** changes every place a name the project defines stands: where
   it is written, each use, and each argument named by it, `Person(name:
@@ -184,8 +185,23 @@ offered.
 - **Formatting** is `lume fmt`'s, on the text not saved yet.
 - **Quick fixes** are the changes a message's help names exactly: `_x` for
   a name not used, the name a misspelling meant, `var` for a binding that is
-  changed, `await` for a call whose result arrives later. `LUME_LSP_LOG=<file>` makes the
-server write each message it reads, and why it stops, to that file.
+  changed, `await` for a call whose result arrives later.
+- **Inlay hints** give the type the compiler found for each name bound
+  without one — a local, a block's parameter, a `for`'s variable, a part of
+  a tuple taken apart — except where its value says it (a literal, or the
+  type called by name, `Person(..)`); and a parameter's name before an
+  argument that is a bare number or `true`/`false`, unless the parameter's
+  name is one letter or ends the function's own (`set_width(3)`).
+- **Type definition** goes from a value to where its type is written: the
+  program's types it is made of, `Person` for a `[Person]` or a `Person?`;
+  nothing for a type built into Lume.
+- **Workspace symbols** are the functions, types, members, constants and
+  tests of every Lume file under the folder the server runs in and of each
+  program checked so far, a package's own files left out, whose names hold
+  the letters asked for in order.
+
+`LUME_LSP_LOG=<file>` makes the server write each message it reads, and
+why it stops, to that file.
 
 ## What to read next
 

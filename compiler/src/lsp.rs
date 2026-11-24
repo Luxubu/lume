@@ -20,7 +20,7 @@ use crate::{diag, loader, manifest};
 pub fn serve() {
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
-    let mut server = Server { open: HashMap::new(), published: HashMap::new(), index: HashMap::new(), clean: HashMap::new(), shutting_down: false };
+    let mut server = Server { open: HashMap::new(), published: HashMap::new(), index: HashMap::new(), clean: HashMap::new(), outlines: HashMap::new(), shutting_down: false };
     loop {
         let msg = match read_message(&mut input) {
             Ok(m) => m,
@@ -112,6 +112,9 @@ struct Server {
     /// for each program, whether its last check found no error: renaming
     /// wants every use known
     clean: HashMap<PathBuf, bool>,
+    /// each Lume file's symbols, flat, as last read, by when it was changed:
+    /// workspace symbols ask again at every key
+    outlines: HashMap<PathBuf, (std::time::SystemTime, Vec<Value>)>,
     shutting_down: bool,
 }
 
@@ -134,7 +137,10 @@ impl Server {
                         "documentFormattingProvider": true,
                         "documentSymbolProvider": true,
                         "signatureHelpProvider": { "triggerCharacters": ["(", ","] },
-                        "codeActionProvider": { "codeActionKinds": ["quickfix"] }
+                        "codeActionProvider": { "codeActionKinds": ["quickfix"] },
+                        "inlayHintProvider": true,
+                        "typeDefinitionProvider": true,
+                        "workspaceSymbolProvider": true
                     },
                     "serverInfo": { "name": "lume", "version": env!("CARGO_PKG_VERSION") }
                 }}));
@@ -235,6 +241,24 @@ impl Server {
                 let line = params.pointer("/position/line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 let character = params.pointer("/position/character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
                 let result = path.map(|p| self.signature_help(&p, line, character)).unwrap_or(Value::Null);
+                send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+            }
+            "textDocument/inlayHint" => {
+                let path = uri_to_path(&str_at(&params, &["textDocument", "uri"]));
+                let from = params.pointer("/range/start/line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let to = params.pointer("/range/end/line").and_then(|v| v.as_u64()).unwrap_or(u32::MAX as u64) as usize;
+                let result = path.map(|p| self.inlay_hints(&p, from, to)).unwrap_or(Value::Null);
+                send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+            }
+            "textDocument/typeDefinition" => {
+                let path = uri_to_path(&str_at(&params, &["textDocument", "uri"]));
+                let line = params.pointer("/position/line").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let character = params.pointer("/position/character").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let result = path.map(|p| self.type_definition(&p, line, character)).unwrap_or(Value::Null);
+                send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+            }
+            "workspace/symbol" => {
+                let result = self.workspace_symbols(&str_at(&params, &["query"]));
                 send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
             }
             "textDocument/codeAction" => {
@@ -1128,4 +1152,358 @@ fn code_actions(uri: &str, path: &Path, params: &Value) -> Value {
         }
     }
     Value::Array(out)
+}
+
+// ---- inlay hints, type definitions, workspace symbols
+
+/// Where the names a line binds stand, by syntax: a block's `|a, b|`, a
+/// `for`'s variables, and the name or names before a binding's `=`. Each
+/// is its name and the character just after it; a binding also gives what
+/// stands after its `=`. A name written with its type (`|n: Int|`,
+/// `n: Int = 0`) is not among them: it says its type already.
+fn bound_names(line: &str) -> Vec<(String, usize, Option<String>)> {
+    let chars: Vec<char> = line.chars().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '?' || c == '!';
+    let mut out: Vec<(String, usize, Option<String>)> = Vec::new();
+    // the names in chars[from..to], each not followed by `:`
+    let names_in = |from: usize, to: usize, out: &mut Vec<(String, usize, Option<String>)>| {
+        let mut j = from;
+        while j < to {
+            if !is_word(chars[j]) || chars[j].is_ascii_digit() {
+                j += 1;
+                continue;
+            }
+            let start = j;
+            while j < to && is_word(chars[j]) {
+                j += 1;
+            }
+            let w: String = chars[start..j].iter().collect();
+            let next = chars[j..to].iter().find(|c| !c.is_whitespace());
+            if next != Some(&':') && w != "var" && w != "_" {
+                out.push((w, j, None));
+            }
+        }
+    };
+    let indent = chars.iter().take_while(|c| c.is_whitespace()).count();
+    let rest: String = chars[indent..].iter().collect();
+    // `for x in xs`, `for (k, v) in m`, `for var x in xs`
+    if let Some(after) = rest.strip_prefix("for ") {
+        if let Some(at) = after.find(" in ") {
+            let from = indent + 4;
+            names_in(from, from + after[..at].chars().count(), &mut out);
+        }
+    } else {
+        // `x = v`, `var x = v`, `(a, b) = pair`
+        let skip = if rest.starts_with("var ") { 4 } else { 0 };
+        let head: Vec<char> = rest.chars().skip(skip).collect();
+        let mut k = 0;
+        let mut group = false;
+        if head.first() == Some(&'(') {
+            group = true;
+            k = head.iter().position(|c| *c == ')').map(|p| p + 1).unwrap_or(head.len());
+        } else {
+            while k < head.len() && is_word(head[k]) {
+                k += 1;
+            }
+        }
+        let first_ok = head.first().map(|c| *c == '(' || c.is_alphabetic() || *c == '_').unwrap_or(false);
+        let mut e = k;
+        while e < head.len() && head[e] == ' ' {
+            e += 1;
+        }
+        if first_ok && k > 0 && head.get(e) == Some(&'=') && head.get(e + 1) != Some(&'=') {
+            let value: String = head[e + 1..].iter().collect::<String>().trim().to_string();
+            let from = indent + skip;
+            let mut found = Vec::new();
+            if group {
+                names_in(from + 1, from + k - 1, &mut found);
+            } else {
+                let w: String = head[..k].iter().collect();
+                if !crate::lexer::KEYWORDS.contains(&w.as_str()) {
+                    found.push((w, from + k, None));
+                }
+            }
+            for (w, end, _) in found {
+                out.push((w, end, Some(value.clone())));
+            }
+        }
+    }
+    // a block's parameters: `{ |a, b|`, `do |x|`, outside text in quotes
+    let mut in_str = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && in_str {
+            i += 2;
+            continue;
+        }
+        if c == '"' {
+            in_str = !in_str;
+        } else if !in_str && c == '#' {
+            break;
+        } else if !in_str && c == '|' {
+            let before: String = chars[..i].iter().collect();
+            let b = before.trim_end();
+            let opens = b.ends_with('{') || b == "do" || b.ends_with(" do");
+            if let (true, Some(close)) = (opens, (i + 1..chars.len()).find(|&j| chars[j] == '|')) {
+                names_in(i + 1, close, &mut out);
+                i = close + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Is the type plain from what a binding is given? A literal, or a call
+/// of the type by its own name, `Person(..)`.
+fn type_is_plain(value: &str, ty: &str) -> bool {
+    let first = value.chars().next().unwrap_or(' ');
+    if first.is_ascii_digit() || first == '"' || value == "true" || value == "false" {
+        return true;
+    }
+    if first == '-' && value.chars().nth(1).map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        return true;
+    }
+    let head: String = value.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.').collect();
+    let head = head.rsplit('.').next().unwrap_or("").to_string();
+    let base = ty.split('[').next().unwrap_or(ty);
+    !head.is_empty() && head == base && value[value.find(&head).unwrap_or(0) + head.len()..].starts_with('(')
+}
+
+impl Server {
+    /// Inlay hints for lines `from` to `to` (zero-based): the type the
+    /// compiler gave each name a line binds without writing one, and a
+    /// parameter's name before an argument that is a bare literal.
+    fn inlay_hints(&mut self, path: &Path, from: usize, to: usize) -> Value {
+        let entry = entry_for(path);
+        if !self.index.contains_key(&entry) {
+            self.check(path);
+        }
+        let ix = match self.index.get(&entry) {
+            Some(ix) => ix,
+            None => return json!([]),
+        };
+        let text = diag::read_source(path).unwrap_or_default();
+        let me = crate::canonical(path).unwrap_or(path.to_path_buf());
+        let mut mine: HashMap<String, bool> = HashMap::new();
+        let mut here = |f: &str| -> bool {
+            if let Some(b) = mine.get(f) {
+                return *b;
+            }
+            let b = place_of_file(f) == me;
+            mine.insert(f.to_string(), b);
+            b
+        };
+        // what each name bound on a line was given; one given two types
+        // there (two blocks, each with its `x`) is left without a hint
+        let mut types: HashMap<(usize, &str), Option<&str>> = HashMap::new();
+        for d in &ix.decls {
+            if d.line < from + 1 || d.line > to.saturating_add(1) || !here(&d.file) {
+                continue;
+            }
+            types
+                .entry((d.line, d.name.as_str()))
+                .and_modify(|t| {
+                    if *t != Some(d.ty.as_str()) {
+                        *t = None
+                    }
+                })
+                .or_insert(Some(d.ty.as_str()));
+        }
+        let mut out: Vec<(usize, usize, Value)> = Vec::new();
+        for (l, line) in text.lines().enumerate().skip(from) {
+            if l > to {
+                break;
+            }
+            for (name, end, value) in bound_names(line) {
+                let ty = match types.get(&(l + 1, name.as_str())) {
+                    Some(Some(t)) => *t,
+                    _ => continue,
+                };
+                if value.as_deref().map(|v| type_is_plain(v, ty)).unwrap_or(false) {
+                    continue;
+                }
+                let at = utf16_col(&text, l, end);
+                out.push((l, at, json!({ "position": { "line": l, "character": at }, "label": format!(": {}", ty), "kind": 1 })));
+            }
+        }
+        let lines: Vec<&str> = text.lines().collect();
+        for h in &ix.hints {
+            if h.line < from + 1 || h.line > to.saturating_add(1) || !here(&h.file) {
+                continue;
+            }
+            let l = h.line - 1;
+            // a literal still stands there: a file that no longer checks
+            // keeps the last index, whose places may have moved
+            let rest: String = lines.get(l).map(|s| s.chars().skip(h.col.saturating_sub(1)).collect()).unwrap_or_default();
+            let word: String = rest.chars().take_while(|c| c.is_alphanumeric()).collect();
+            let number = rest.trim_start_matches('-').starts_with(|c: char| c.is_ascii_digit());
+            if !number && word != "true" && word != "false" {
+                continue;
+            }
+            let at = utf16_col(&text, l, h.col - 1);
+            if out.iter().any(|(ol, oc, v)| *ol == l && *oc == at && v["kind"] == 2) {
+                continue;
+            }
+            out.push((l, at, json!({ "position": { "line": l, "character": at }, "label": h.label, "kind": 2, "paddingRight": true })));
+        }
+        out.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        Value::Array(out.into_iter().map(|(_, _, v)| v).collect())
+    }
+
+    /// Where the type of the value at a position is defined: the program's
+    /// types it is made of, `Person` for a `[Person]`. `null` for a value of
+    /// a type built into Lume.
+    fn type_definition(&mut self, path: &Path, line: usize, character: usize) -> Value {
+        let entry = entry_for(path);
+        if !self.index.contains_key(&entry) {
+            self.check(path);
+        }
+        let text = diag::read_source(path).unwrap_or_default();
+        let (word, start) = match word_at(&text, line, character) {
+            Some(w) => w,
+            None => return Value::Null,
+        };
+        let me = crate::canonical(path).unwrap_or(path.to_path_buf());
+        let ix = match self.index.get(&entry) {
+            Some(ix) => ix,
+            None => return Value::Null,
+        };
+        let here: Vec<&diag::Use> = ix.uses.iter().filter(|u| u.line == line + 1 && u.name == word && place_of_file(&u.file) == me).collect();
+        let u = match here.iter().find(|u| u.col == start + 1).or_else(|| here.first()) {
+            Some(u) => *u,
+            None => return Value::Null,
+        };
+        let mut texts: HashMap<PathBuf, String> = HashMap::new();
+        let places: Vec<(Place, String)> = u.ty_sites.iter().map(|(f, l, c, n)| (def_place(&(f.clone(), *l, *c), n, &mut texts), n.clone())).collect();
+        match places.len() {
+            0 => Value::Null,
+            1 => self.location(&places[0].0, &places[0].1),
+            _ => Value::Array(places.iter().map(|(p, n)| self.location(p, n)).collect()),
+        }
+    }
+
+    /// Every function, type, member, constant and test of the project whose
+    /// name holds `query`'s letters in order, best matches first: from the
+    /// modules of each program checked so far and each Lume file under the
+    /// project's folder, a package's own files left out.
+    fn workspace_symbols(&mut self, query: &str) -> Value {
+        let root = crate::canonical(&std::env::current_dir().unwrap_or_default()).unwrap_or_default();
+        let ours = |p: &Path| p.starts_with(&root) && !p.components().any(|c| c.as_os_str() == ".lume");
+        let mut files: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
+        for ix in self.index.values() {
+            for f in ix.names.keys() {
+                let p = place_of_file(f);
+                if ours(&p) {
+                    files.insert(p);
+                }
+            }
+        }
+        lume_files(&root, &mut files, 0);
+        let open: HashSet<PathBuf> = self.open.values().map(|p| crate::canonical(p).unwrap_or(p.clone())).collect();
+        let q: Vec<char> = query.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+        let mut found: Vec<(u8, usize, Value)> = Vec::new();
+        for f in files {
+            let stamp = std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+            // an open file's text may be newer than the disk's
+            let cached = match (&stamp, open.contains(&f)) {
+                (Some(t), false) => self.outlines.get(&f).filter(|(when, _)| when == t).map(|(_, v)| v.clone()),
+                _ => None,
+            };
+            let list = match cached {
+                Some(v) => v,
+                None => {
+                    let mut flat = Vec::new();
+                    if let Value::Array(syms) = symbols(&f) {
+                        let uri = self.uri_for(&f);
+                        flatten_symbols(&syms, None, &uri, &mut flat);
+                    }
+                    if let (Some(t), false) = (stamp, open.contains(&f)) {
+                        self.outlines.insert(f.clone(), (t, flat.clone()));
+                    }
+                    flat
+                }
+            };
+            for s in list {
+                let name = s["name"].as_str().unwrap_or("").to_lowercase();
+                if let Some(score) = match_score(&q, &name) {
+                    found.push((score, name.chars().count(), s));
+                }
+            }
+        }
+        found.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        found.truncate(200);
+        Value::Array(found.into_iter().map(|(_, _, v)| v).collect())
+    }
+}
+
+/// The Lume files under `dir`, not in a hidden folder or a build's: a
+/// project's own, a few folders deep, a few thousand at most.
+fn lume_files(dir: &Path, out: &mut std::collections::BTreeSet<PathBuf>, depth: usize) {
+    if depth > 8 || out.len() >= 5000 {
+        return;
+    }
+    let mut entries: Vec<PathBuf> = match std::fs::read_dir(dir) {
+        Ok(rd) => rd.filter_map(|e| e.ok().map(|e| e.path())).collect(),
+        Err(_) => return,
+    };
+    entries.sort();
+    for p in entries {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.starts_with('.') || name == "target" || name == "node_modules" {
+            continue;
+        }
+        if p.is_dir() {
+            lume_files(&p, out, depth + 1);
+        } else if name.ends_with(".lume") && out.len() < 5000 {
+            out.insert(crate::canonical(&p).unwrap_or(p));
+        }
+    }
+}
+
+/// An outline, flat, as workspace symbols give it: each symbol with where
+/// it stands and the type it belongs to.
+fn flatten_symbols(syms: &[Value], container: Option<&str>, uri: &str, out: &mut Vec<Value>) {
+    for s in syms {
+        let name = s["name"].as_str().unwrap_or("");
+        let mut v = json!({ "name": name, "kind": s["kind"], "location": { "uri": uri, "range": s["selectionRange"] } });
+        if let Some(c) = container {
+            v["containerName"] = json!(c);
+        }
+        out.push(v);
+        if let Some(kids) = s["children"].as_array() {
+            flatten_symbols(kids, Some(name), uri, out);
+        }
+    }
+}
+
+/// How well `name` answers `q`, both in lower case: 0 the same, 1 begun
+/// by it, 2 holding it, 3 holding its letters in order; `None` not at all.
+fn match_score(q: &[char], name: &str) -> Option<u8> {
+    let qs: String = q.iter().collect();
+    if qs.is_empty() {
+        return Some(3);
+    }
+    if name == qs {
+        return Some(0);
+    }
+    if name.starts_with(&qs) {
+        return Some(1);
+    }
+    if name.contains(&qs) {
+        return Some(2);
+    }
+    let mut it = q.iter().peekable();
+    for c in name.chars() {
+        if it.peek() == Some(&&c) {
+            it.next();
+        }
+    }
+    if it.peek().is_none() {
+        Some(3)
+    } else {
+        None
+    }
 }

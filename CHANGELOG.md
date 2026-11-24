@@ -37,6 +37,25 @@ with it, nothing else slower:
   character.
 - **A list just made by a chain** is sorted as it is, not copied first.
 
+Milestone 171: the editor's remaining common requests — `lume lsp` answers
+inlay hints, go to type definition and workspace symbols.
+
+- **Inlay hints**: the type the compiler found for each name bound without
+  one — a local, a block's parameter, a `for`'s variable, a part of a
+  tuple taken apart: `names: [Str] = people.map { |p: Person| p.name }` —
+  except where its value says it already, a literal or `Person(..)`; and a
+  parameter's name before an argument that is a bare number or
+  `true`/`false`, `scale(p, by: 3, round: true)`, unless the parameter's
+  name is one letter or ends the function's own, `set_width(3)`.
+- **Go to type definition**: from a value to where its type is written, the
+  program's types it is made of — `Person` for a `[Person]`, a `Person?` or
+  a `{Int: [Person]}`.
+- **Workspace symbols**: every function, type, member, constant and test of
+  the project by name, the letters typed in order, best matches first.
+- The JSON methods the compiler writes for a type no longer reach an
+  editor's index: hover, references and hints stand only where something
+  is written.
+
 ## 1.8.0 — a service in a container, its changes as they happen, and letting go
 
 Four milestones after 1.7.0 (165–168). `verity-lume` went into a Docker

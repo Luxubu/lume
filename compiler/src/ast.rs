@@ -131,6 +131,10 @@ pub struct FnDef {
     pub body: Block,
     pub line: usize,
     pub col: usize,
+    /// made by the compiler (a type's JSON methods): its places are near
+    /// the type, not where anything is written, so an editor is not told of
+    /// the names in it
+    pub derived: bool,
 }
 
 #[derive(Debug, Clone)]

@@ -1612,6 +1612,9 @@ pub struct Gen {
     current_static_only: bool,
     /// This module's own file, as a program would name it.
     this_file: String,
+    /// In a function the compiler made (`FnDef::derived`): nothing in it is
+    /// told to an editor, as nothing in it stands where its places say.
+    quiet_index: bool,
     /// Traits an imported module owns. Rust only offers a trait's methods
     /// where the trait is in scope, and an `extend` that travels with the
     /// import has to be callable here.
@@ -1795,6 +1798,7 @@ pub fn generate_module(program: &[Item], rust_mod: Option<&str>, module_id: &str
         in_trait_decl: false,
         current_static_only: false,
         this_file: file.to_string(),
+        quiet_index: false,
         trait_uses: Vec::new(),
         local_types: HashSet::new(),
         current_type: None,
@@ -2966,6 +2970,14 @@ impl Gen {
     }
 
     fn declare(&mut self, name: &str, mutable: bool, borrowed: bool, ty: Type, line: usize) {
+        // for inlay hints: what the compiler made of a name bound on a line
+        // (a trial pass binds at line 0, and the compiler's own are `lume_`)
+        if line > 0 && !self.quiet_index && !name.starts_with("lume_") && name != "_" && crate::diag::indexing() {
+            let t = ty.materialized();
+            if type_is_known(&t) && !matches!(t, Type::Var(_)) {
+                crate::diag::note_decl(crate::diag::Decl { file: self.this_file.clone(), line, name: name.to_string(), ty: type_name(&t) });
+            }
+        }
         self.scopes.last_mut().unwrap().insert(name.to_string(), Binding { mutable, borrowed, ty, line });
     }
 
@@ -5244,6 +5256,13 @@ impl Gen {
     /// Type of the function's tail expression, evaluated in a scope holding
     /// only its parameters (and, for a method, its fields).
     fn infer_ret(&mut self, f: &FnDef, owner: Option<&String>) -> Type {
+        let saved = std::mem::replace(&mut self.quiet_index, f.derived);
+        let t = self.infer_ret_inner(f, owner);
+        self.quiet_index = saved;
+        t
+    }
+
+    fn infer_ret_inner(&mut self, f: &FnDef, owner: Option<&String>) -> Type {
         if f.name == "main" && owner.is_none() {
             return Type::Unit;
         }
@@ -8083,6 +8102,13 @@ impl Gen {
     }
 
     fn fn_def(&mut self, f: &FnDef, owner: Option<&String>) -> Result<()> {
+        let saved = std::mem::replace(&mut self.quiet_index, f.derived);
+        let r = self.fn_def_inner(f, owner);
+        self.quiet_index = saved;
+        r
+    }
+
+    fn fn_def_inner(&mut self, f: &FnDef, owner: Option<&String>) -> Result<()> {
         let sig = match owner {
             None => self.fns[&f.name].clone(),
             Some(s) if f.self_kind == SelfKind::Static => self.fns[&format!("{}.{}", s, f.name)].clone(),
@@ -8714,8 +8740,76 @@ impl Gen {
     }
 
     fn note_typed(&self, line: usize, col: usize, name: &str, hover: String, def: Option<(String, usize, usize)>, ty: Option<&Type>) {
+        if self.quiet_index {
+            return;
+        }
+        let ty_sites = ty.map(|t| self.type_sites(t)).unwrap_or_default();
         let ty = ty.and_then(|t| self.member_key(t));
-        crate::diag::note(crate::diag::Use { file: self.this_file.clone(), line, col, name: name.to_string(), hover, def, ty });
+        crate::diag::note(crate::diag::Use { file: self.this_file.clone(), line, col, name: name.to_string(), hover, def, ty, ty_sites });
+    }
+
+    /// Where the program's types that `t` is made of are defined, each once:
+    /// what "go to type definition" offers for a value of type `t`.
+    fn type_sites(&self, t: &Type) -> Vec<(String, usize, usize, String)> {
+        fn walk(t: &Type, out: &mut Vec<Type>) {
+            match t {
+                Type::Named(_) => out.push(t.clone()),
+                Type::App(_, args) => {
+                    out.push(t.clone());
+                    args.iter().for_each(|a| walk(a, out));
+                }
+                Type::List(i) | Type::Option(i) | Type::Iter(i, _) | Type::Task(i) | Type::Future(i) | Type::Shared(i, _) | Type::Set(i) => walk(i, out),
+                Type::Tuple(ts) => ts.iter().for_each(|x| walk(x, out)),
+                Type::Result(a, b) | Type::Map(a, b) => {
+                    walk(a, out);
+                    walk(b, out);
+                }
+                Type::Fn(ps, r) => {
+                    ps.iter().for_each(|x| walk(x, out));
+                    walk(r, out);
+                }
+                _ => {}
+            }
+        }
+        let mut named = Vec::new();
+        walk(&t.materialized(), &mut named);
+        let mut out: Vec<(String, usize, usize, String)> = Vec::new();
+        for n in named {
+            if let Some((f, l, c)) = self.def_sites.get(&self.type_key(&n)) {
+                let short = match &n {
+                    Type::Named(x) | Type::App(x, _) => x.rsplit('.').next().unwrap_or(x).to_string(),
+                    _ => continue,
+                };
+                let site = (f.clone(), *l, *c, short);
+                if !out.contains(&site) {
+                    out.push(site);
+                }
+            }
+        }
+        out
+    }
+
+    /// `older(ann, 1)`: the parameter's name before each argument written as
+    /// a bare number or `true`/`false`, whose meaning the call alone does not
+    /// say (a text mostly says what it is). Not for a one-letter parameter,
+    /// nor one the function's own name ends with (`set_width(3)`), nor from
+    /// where an argument is named on.
+    fn note_param_hints(&self, fname: &str, sg: &Sig, args: &[Arg]) {
+        let fname = fname.to_lowercase();
+        for (a, (p, _)) in args.iter().zip(&sg.params) {
+            if a.name.is_some() {
+                return;
+            }
+            let literal = match &a.value.kind {
+                ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => true,
+                ExprKind::Unary { op: "-", expr } => matches!(expr.kind, ExprKind::Int(_) | ExprKind::Float(_)),
+                _ => false,
+            };
+            if self.quiet_index || !literal || p.chars().count() < 2 || p.starts_with('_') || fname.ends_with(&p.to_lowercase()) {
+                continue;
+            }
+            crate::diag::note_hint(crate::diag::Hint { file: self.this_file.clone(), line: a.value.line, col: a.value.col, label: format!("{}:", p) });
+        }
     }
 
     /// The key completion looks members up by: a type of the program's by
@@ -8884,6 +8978,7 @@ impl Gen {
                     }
                 } else if let Some(sg) = self.fns.get(&key).cloned() {
                     self.note_at(e.line, e.col, name, format!("def {}{}", name, self.hover_sig(&sg)), site.clone());
+                    self.note_param_hints(name, &sg, args);
                     // `older(p: ann, by: 1)`: each parameter named, a use of it
                     if let Some((file, line, _)) = site {
                         for a in args {
@@ -8896,7 +8991,7 @@ impl Gen {
                     }
                 }
             }
-            ExprKind::Method { recv, name, .. } if name != "()" => {
+            ExprKind::Method { recv, name, args } if name != "()" => {
                 let (line, col) = (e.line, e.col + 1);
                 // `model.Item`, `helpers.twice(..)`: an item through its module
                 if let ExprKind::Ident(alias) = &recv.kind {
@@ -8904,6 +8999,7 @@ impl Gen {
                         let key = self.canon(&format!("{}.{}", alias, name));
                         let site = self.def_sites.get(&key).cloned().or_else(|| self.def_sites.get(&format!("{}.{}", alias, name)).cloned());
                         let hover = if let Some(sg) = self.fns.get(&key).cloned() {
+                            self.note_param_hints(name, &sg, args);
                             format!("def {}.{}{}", alias, name, self.hover_sig(&sg))
                         } else if let Some(t) = self.consts.get(&key).cloned() {
                             format!("{}.{}: {}", alias, name, type_name(&t))
@@ -8931,6 +9027,7 @@ impl Gen {
                     if let Some(sg) = self.methods_of(&key).and_then(|m| m.get(name).cloned()) {
                         let rt2 = self.ty_of(e).materialized();
                         self.note_typed(line, col, name, format!("def {}.{}{}", shown, name, self.hover_sig(&sg)), site, Some(&rt2));
+                        self.note_param_hints(name, &sg, args);
                         return;
                     }
                     // an interface's default: written in the interface
