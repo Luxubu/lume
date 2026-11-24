@@ -23,6 +23,20 @@ what every editor that speaks the protocol gets.
   in a terminal, from the palette or the title bar; a `rust:` block
   highlighted as Rust.
 
+Milestone 170: text, quicker — `bench/b8_logq`, a log parsed and summed
+up, from 156% of the Rust a person would write to 130%, and its budget
+with it, nothing else slower:
+
+- **`Time.parse`** reads a pattern of numbers — `%Y %m %d %H %M %S` and
+  what stands between them — byte by byte, twice as quick; anything
+  else, and any mismatch, is read as before, with the same words for what
+  is wrong.
+- **`group_by` on a text field**, `{ |e| e.path }`, borrows the field to
+  look it up, and copies it only for a key not seen yet.
+- **A slice of ASCII text** is cut by bytes, not counted character by
+  character.
+- **A list just made by a chain** is sorted as it is, not copied first.
+
 ## 1.8.0 — a service in a container, its changes as they happen, and letting go
 
 Four milestones after 1.7.0 (165–168). `verity-lume` went into a Docker

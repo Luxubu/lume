@@ -416,6 +416,13 @@ fn lume_char_at(s: &str, i: i64) -> Option<char> {
 /// `s.slice(from, count)` read where it is: the same characters as
 /// `.slice`, borrowed from `s` instead of copied.
 fn lume_slice_ref(s: &str, from: i64, count: i64) -> &str {
+    // ASCII: a character is a byte
+    if s.is_ascii() {
+        let n = s.len() as i64;
+        let a = from.clamp(0, n);
+        let b = if count <= 0 { a } else { (from.max(0) + count).min(n).max(a) };
+        return &s[a as usize..b as usize];
+    }
     let at = |k: i64| s.char_indices().nth(k.max(0) as usize).map(|(i, _)| i).unwrap_or(s.len());
     let a = at(from);
     let b = if count <= 0 { a } else { at(from.max(0) + count).max(a) };
@@ -974,7 +981,59 @@ fn lume_time_date(y: i64, m: i64, d: i64) -> ::std::result::Result<i64, Error> {
     Ok(lume_days_from_civil(y, m, d) * 86400)
 }
 /// `Time.parse`: reads `text` by the same directives `Time.format` writes.
+/// `Time.parse` the quick way, for the common case: a pattern of numbers —
+/// `%Y %m %d %H %M %S` — and the characters between them, matched byte by
+/// byte, which for UTF-8 is matching them character by character. `None`
+/// for anything else, a mismatch among it, and the full reading below
+/// answers, with its words for what is wrong.
+fn lume_time_parse_quick(text: &str, pattern: &str) -> Option<i64> {
+    let t = text.as_bytes();
+    let p = pattern.as_bytes();
+    let (mut i, mut k) = (0usize, 0usize);
+    let (mut y, mut mo, mut d, mut h, mut mi, mut sec) = (1970i64, 1i64, 1i64, 0i64, 0i64, 0i64);
+    while k < p.len() {
+        let c = p[k];
+        k += 1;
+        if c != b'%' {
+            if t.get(i) != Some(&c) {
+                return None;
+            }
+            i += 1;
+            continue;
+        }
+        let most = match p.get(k)? {
+            b'Y' => 4,
+            b'm' | b'd' | b'H' | b'M' | b'S' => 2,
+            _ => return None,
+        };
+        let start = i;
+        let mut n = 0i64;
+        while i < t.len() && i - start < most && t[i].is_ascii_digit() {
+            n = n * 10 + (t[i] - b'0') as i64;
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        match p[k] {
+            b'Y' => y = n,
+            b'm' => mo = n,
+            b'd' => d = n,
+            b'H' => h = n,
+            b'M' => mi = n,
+            _ => sec = n,
+        }
+        k += 1;
+    }
+    if i < t.len() || h > 23 || mi > 59 || sec > 60 || !(1..=12).contains(&mo) || d < 1 || d > lume_days_in_month(y, mo) {
+        return None;
+    }
+    Some(lume_days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec)
+}
 fn lume_time_parse(text: &str, pattern: &str) -> ::std::result::Result<i64, Error> {
+    if let Some(at) = lume_time_parse_quick(text, pattern) {
+        return Ok(at);
+    }
     // a time is short: its characters go on the stack, not the heap
     let mut stack = ['\0'; 64];
     let heap: Vec<char>;
@@ -5440,6 +5499,52 @@ impl Gen {
         };
         let lam = Expr::new(ExprKind::Lambda { params: vec!["_".into()], body: Block { stmts: vec![Stmt::Expr(call)] } }, l, c);
         Some(Expr::new(ExprKind::Method { recv: recv.clone(), name: name.clone(), args: vec![Arg { name: None, value: lam }] }, e.line, e.col))
+    }
+
+    /// `{ |e| e.path }`, `e.a.b`, or `{ |s| s }`: a block that only reads a
+    /// `Str` field of its one parameter, a struct, or gives the parameter, a
+    /// `Str` — the field chain, for Rust to borrow.
+    fn str_field_key(&mut self, params: &[String], body: &Block, elem: &Type) -> Option<String> {
+        if params.len() != 1 || body.stmts.len() != 1 {
+            return None;
+        }
+        let e = match &body.stmts[0] {
+            Stmt::Expr(e) => e,
+            _ => return None,
+        };
+        let mut chain: Vec<String> = Vec::new();
+        let mut cur = e;
+        let mut fields_of = Vec::new();
+        loop {
+            match &cur.kind {
+                ExprKind::Method { recv, name, args } if args.is_empty() => {
+                    fields_of.push(name.clone());
+                    cur = recv;
+                }
+                ExprKind::Ident(n) if *n == params[0] => break,
+                _ => return None,
+            }
+        }
+        // each step a field of a struct, the last a `Str`
+        let mut t = elem.materialized();
+        for f in fields_of.iter().rev() {
+            let key = match &t {
+                Type::Named(n) => self.canon(n),
+                _ => return None,
+            };
+            let info = self.structs.get(&key)?.clone();
+            if !info.generics.is_empty() {
+                return None;
+            }
+            let (_, ft) = info.fields.iter().find(|(n, _)| n == f)?;
+            t = self.ct(ft).materialized();
+            chain.push(rust_name(f));
+        }
+        if t != Type::Str {
+            return None;
+        }
+        // `.a.b`, or nothing for the item itself, a `Str`
+        Some(chain.iter().map(|f| format!(".{}", f)).collect())
     }
 
     /// `text.shout` with no arguments, where `text` is an imported module and
@@ -11617,6 +11722,16 @@ impl Gen {
                 if let Type::Map(kt, _) = self.ty_of(e).materialized() {
                     self.check_key_type(&kt, "map", lam.line, lam.col)?;
                 }
+                // a key that is a text field of the item, `{ |e| e.path }`:
+                // borrowed to look it up, and copied only for a key not
+                // seen yet, rather than once for every item
+                if let Some(chain) = self.str_field_key(params, body, &elem) {
+                    let owned = self.owned_iter_t(&it, by_ref, &elem);
+                    return Ok(format!(
+                        "{{ let mut lume_m: LumeMap<String, Vec<_>> = LumeMap::new(); for lume_x in {} {{ match lume_m.get_mut(lume_x{}.as_str()) {{ Some(v) => v.push(lume_x), None => {{ let lume_k = lume_x{}.to_string(); lume_m.insert(lume_k, vec![lume_x]); }} }} }} lume_m }}",
+                        owned, chain, chain
+                    ));
+                }
                 // the key function is called with `&item` of an owned copy
                 let f = self.gen_lambda(params, body, &elem, false, true, true, None, lam)?;
                 let owned = self.owned_iter_t(&it, by_ref, &elem);
@@ -14733,7 +14848,8 @@ impl Gen {
                 };
                 match (name, partial) {
                     ("sort", true) => format!("{{ let mut lume_v = ({}){}; lume_v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); lume_v }}", recv, if self.consumes_recv(e) { "" } else { ".clone()" }),
-                    ("sort", false) => format!("{{ let mut lume_v = ({}){}; lume_v.sort(); lume_v }}", recv, if self.consumes_recv(e) { "" } else { ".clone()" }),
+                    // a list just collected is the sort's own: no copy
+                    ("sort", false) => format!("{{ let mut lume_v = ({}){}; lume_v.sort(); lume_v }}", recv, if self.consumes_recv(e) || recv.trim_end_matches(')').ends_with(".collect::<Vec<_>>(") { "" } else { ".clone()" }),
                     (_, true) => format!("({}).iter().cloned().{}_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))", recv, name),
                     (_, false) => format!("({}).iter().cloned().{}()", recv, name),
                 }
