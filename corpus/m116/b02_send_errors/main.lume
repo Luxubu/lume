@@ -4,7 +4,10 @@
 # `with_body` after it sets the file aside, so the request goes to port 9
 # and fails there instead; `send_parts` sets the file aside too; a timeout
 # does not change a refused connection into a timeout; a URL that does not
-# parse names the method and the text given.
+# parse names the method and the text given. The timeout is five seconds,
+# not 200 ms: Windows refuses a connection to a closed port of its own only
+# after two seconds of trying, and a timeout that ends the try first is a
+# timeout there, truly (the timeout bounds connecting since milestone 166).
 # Run with `lume run corpus/m116/b02_send_errors/main.lume`.
 # Meant to RUN.
 # EXPECTED OUTPUT:
@@ -14,7 +17,7 @@
 # body after file: port 9 true, file false
 # file after body: cannot read `/tmp/lume-review-b/no-such-file.csv`: No such file or directory (os error 2)
 # parts after file: port 9 true, file false
-# timeout 200: GET port 9 true, timed out false
+# timeout 5000: GET port 9 true, timed out false
 # bad url: true
 
 import http
@@ -44,10 +47,10 @@ async def main:
     Ok(_) -> puts "file after body: sent?"
     Error(e) -> puts "file after body: #{e.message}"
   puts "parts after file: #{port9(req.send_parts(["a\n", "b\n"]), "PUT")}"
-  slow = await http.request("GET", "http://127.0.0.1:9/up").timeout(200).fetch
+  slow = await http.request("GET", "http://127.0.0.1:9/up").timeout(5000).fetch
   match slow:
-    Ok(_) -> puts "timeout 200: answered?"
-    Error(e) -> puts "timeout 200: GET port 9 #{e.message.starts_with?("GET http://127.0.0.1:9/up: ")}, timed out #{e.message.contains?("timed out")}"
+    Ok(_) -> puts "timeout 5000: answered?"
+    Error(e) -> puts "timeout 5000: GET port 9 #{e.message.starts_with?("GET http://127.0.0.1:9/up: ")}, timed out #{e.message.contains?("timed out")}"
   match http.get("not a url"):
     Ok(_) -> puts "bad url: answered?"
     Error(e) -> puts "bad url: #{e.message.starts_with?("GET not a url: ")}"

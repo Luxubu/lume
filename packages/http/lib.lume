@@ -888,9 +888,15 @@ pub struct Incoming:
                 if head_only { return Ok(()); }
                 for p in parts {
                   if p.is_empty() { continue; }
-                  w.write_all(format!("{:x}\r\n", p.len()).as_bytes())?;
-                  w.write_all(p.as_bytes())?;
-                  w.write_all(b"\r\n")?;
+                  // a chunk in one write: written in three, each small write
+                  // after the first waits (Nagle's rule) for the client to own
+                  // the one before, and Windows owns them slowly, so an event
+                  // reached its client a second and more after it was made
+                  let mut chunk = Vec::with_capacity(p.len() + 12);
+                  chunk.extend_from_slice(format!("{:x}\r\n", p.len()).as_bytes());
+                  chunk.extend_from_slice(p.as_bytes());
+                  chunk.extend_from_slice(b"\r\n");
+                  w.write_all(&chunk)?;
                   w.flush()?;
                 }
                 w.write_all(b"0\r\n\r\n")?;
