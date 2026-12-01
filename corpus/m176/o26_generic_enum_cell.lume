@@ -1,0 +1,29 @@
+enum Res[T]:
+  Good(val: T)
+  Bad(why: Str)
+
+struct Cell[T]:
+  v: T
+
+  def get -> T = v
+  def map_to(f: (T) -> T) -> Cell[T] = Cell(v: f(v))
+
+def unwrap_or[T](r: Res[T], d: T) -> T:
+  match r:
+    Good(v) -> v
+    Bad(_) -> d
+
+def main:
+  c = Cell(v: "hi")
+  d = c.map_to { |s| s + "!" }
+  puts c.get + d.get
+  puts c
+  cl = Cell(v: [1, 2])
+  puts cl.map_to { |xs| xs + [3] }.get
+  puts cl.get
+  rs: [Res[Str]] = [Good("a"), Bad("no"), Good("c")]
+  for r in rs:
+    puts unwrap_or(r, "?")
+  dflt = "dd"
+  puts unwrap_or(rs.at(1), dflt) + dflt
+  puts rs.len

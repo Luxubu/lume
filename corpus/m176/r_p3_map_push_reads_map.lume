@@ -1,0 +1,5 @@
+def main:
+  var index: {Str: [Int]} = {}
+  for w in ["a", "b", "a"]:
+    index[w].push(index.len)
+  puts index

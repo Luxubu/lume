@@ -1,0 +1,19 @@
+# A name a pattern binds is the part it took out, to read; the change goes
+# into a new whole.
+enum Tree:
+  Leaf
+  Node(left: Tree, value: Int, right: Tree)
+
+  def insert(var self, v: Int):
+    match self:
+      Leaf -> self = Node(Leaf, v, Leaf)
+      Node(l, x, r) ->
+        if v < x:
+          l.insert(v)
+        else:
+          r.insert(v)
+
+def main:
+  var t = Tree.Leaf
+  t.insert(3)
+  puts t

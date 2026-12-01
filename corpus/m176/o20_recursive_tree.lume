@@ -1,0 +1,37 @@
+enum Tree:
+  Leaf
+  Node(left: Tree, key: Str, vals: [Int], right: Tree)
+
+  def insert(k: Str, v: Int) -> Tree:
+    match self:
+      Leaf -> Node(Leaf, k, [v], Leaf)
+      Node(l, key, vals, r) ->
+        if k < key: Node(l.insert(k, v), key, vals, r)
+        elif k > key: Node(l, key, vals, r.insert(k, v))
+        else: Node(l, key, vals + [v], r)
+
+  def keys -> [Str]:
+    match self:
+      Leaf -> []
+      Node(l, key, _, r) -> l.keys + [key] + r.keys
+
+  def total -> Int:
+    match self:
+      Leaf -> 0
+      Node(l, _, vals, r) -> l.total + vals.sum + r.total
+
+  def mirror -> Tree:
+    match self:
+      Leaf -> Leaf
+      Node(l, k, vs, r) -> Node(r.mirror, k, vs, l.mirror)
+
+def main:
+  var t = Tree.Leaf
+  for (k, v) in [("m", 1), ("c", 2), ("x", 3), ("c", 4), ("a", 5)]:
+    t = t.insert(k, v)
+  puts t.keys
+  puts t.total
+  m = t.mirror
+  puts m.keys
+  puts t.keys
+  puts t.total + m.total

@@ -1,0 +1,36 @@
+struct Queue:
+  items: [Str]
+  name: Str
+
+  def peek -> Str? = items.first
+  def all -> [Str] = items
+  def label -> Str = name
+  def take(var self) -> Str?:
+    if items.empty?:
+      return None
+    Some(items.remove_at(0))
+  def rename(var self, n: Str) -> Str:
+    old = name
+    name = n
+    old
+
+def main:
+  var q = Queue(["a", "b", "c"], "q1")
+  p = q.peek
+  puts p
+  all = q.all
+  puts q.take
+  puts all
+  puts q.items
+  old = q.rename(q.name + "x")
+  puts old
+  puts q.name
+  l = q.label
+  ignored = q.rename("z")
+  puts l
+  puts q.label
+  while true:
+    match q.take:
+      Some(x) -> puts x
+      None -> break
+  puts q

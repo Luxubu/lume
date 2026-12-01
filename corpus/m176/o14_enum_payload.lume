@@ -1,0 +1,35 @@
+enum Msg:
+  Text(body: Str)
+  Batch(items: [Str])
+  Quit
+
+def size(m: Msg) -> Int:
+  match m:
+    Text(b) -> b.len
+    Batch(xs) -> xs.len
+    Quit -> 0
+
+def describe(m: Msg) -> Str:
+  match m:
+    Text(b) -> "text " + b
+    Batch(xs) -> "batch " + xs.join("+")
+    Quit -> "quit"
+
+def main:
+  msgs = [Text("hi"), Batch(["a", "b"]), Quit]
+  for m in msgs:
+    puts "#{describe(m)} (#{size(m)})"
+    match m:
+      Batch(xs) ->
+        puts xs
+        puts m
+      _ -> ()
+  m0 = Batch(["x"])
+  label = match m0:
+    Text(b) -> b
+    Batch(xs) -> xs.at(0)
+    Quit -> "q"
+  puts label
+  puts m0
+  moved = m0
+  puts moved == Batch(["x"])

@@ -1,0 +1,23 @@
+def split_name(full: Str) -> (Str, Str):
+  parts = full.split(" ").to_list
+  (parts.at(0), parts.at(1))
+
+def main:
+  pair = split_name("Ada Lovelace")
+  (f, l) = pair
+  puts f
+  puts pair
+  people = [("ann", ["x", "y"]), ("bo", [])]
+  for name, tags in people:
+    puts "#{name}: #{tags.len}"
+  for (name, tags) in people:
+    if tags.any?:
+      puts tags.join("+") + name
+  (a, b) = people.at(0)
+  puts a
+  puts b
+  puts people.at(0)
+  t = (pair, people.len)
+  puts t.0.1
+  puts t
+  puts l

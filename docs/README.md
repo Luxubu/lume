@@ -2,7 +2,8 @@
 
 **New here?** [Install it](install.md), then take [the tour](tour.md) —
 half an hour — or learn it properly, a chapter at a time, with
-[*Lume, a Lunch at a Time*](tutorial/README.md).
+[*Lume, a Lunch at a Time*](tutorial/README.md). Coming from Ruby or
+Python? [This page](from-ruby-or-python.md) says what carries over.
 
 Every example in these pages is compiled, run, and checked against the output
 it claims by `tests/docs.sh`. If an answer here is wrong, the build fails.
@@ -40,6 +41,8 @@ it claims by `tests/docs.sh`. If an answer here is wrong, the build fails.
 
 ## Guides
 
+- [Coming from Ruby or Python](from-ruby-or-python.md) — what carries over,
+  what is different, and the path to a service in production.
 - [The tour](tour.md) — the language in half an hour.
 - [The examples](examples.md) — 7,000 lines of working programs, in a reading
   order.

@@ -1,0 +1,8 @@
+def add_all(var xs: [Str], ys: [Str]):
+  for y in ys:
+    xs.push(y)
+
+def main:
+  var a = ["x"]
+  add_all(a, a)
+  puts a

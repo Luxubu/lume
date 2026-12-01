@@ -36,6 +36,72 @@ it keeps beside them. A map that grows does no more than it must:
   seeded afresh — are told apart; `tests/map_collide.sh` runs the corpus
   program with every hash cut to four bits, and it prints the same.
 
+Milestone 175: ready for others — what someone new to Lume needs before
+the language itself: a licence, a compiler they need not build, and a first
+page that says who it is for.
+
+- **Lume is under the MIT licence or the Apache License 2.0**, at the
+  user's choice, as Rust is (`LICENSE-MIT`, `LICENSE-APACHE`); the
+  compiler's `Cargo.toml` and the VS Code extension say so, and
+  `CONTRIBUTING.md` says a contribution comes under the same two.
+- **Ready-built compilers**: a tag pushed builds `lume` for Linux x86-64,
+  macOS on Apple silicon and Intel, and Windows x86-64, checks each says
+  the tag's version and compiles a program, and puts the archives, with
+  their SHA-256 sums, on the tag's GitHub release, whose notes are its
+  section of this file (`.github/workflows/release.yml`). Run by hand with a
+  tag, it does the same for a release already made. `tools/package.sh`
+  packs a compiler built here the same way. [Installing](docs/install.md#a-ready-built-compiler)
+  says how to use one.
+- **The README opens with who Lume is for** — people who know Ruby or
+  Python and need Rust's speed, mostly for backend services — with a JSON
+  service in place of `fib`; which Lume this is; and why Lume rather than
+  Rust, Crystal, Go, or Ruby and Python with a Rust extension, with what you
+  give up. The suite now checks that the README's programs compile
+  (`tests/readme.sh`), as `tests/docs.sh` does the docs'.
+- **[Coming from Ruby or Python](docs/from-ruby-or-python.md)**, a new
+  guide: what carries over, idiom by idiom; what is different (types at a
+  function's edges, no `nil`, failure as a value, no memory written but
+  `var`, a compile step, overflow); the path to a service; and what you
+  give up.
+
+Milestone 176: when the Rust does not compile — a gap in Lume made rare, and
+kind when it happens.
+
+- **A program Lume accepted whose Rust does not compile says it is Lume's
+  bug**, not the program's: "Lume accepted this program, but the generated
+  Rust did not compile", at the Lume line the first error is at, with what
+  rustc said in a line. It writes `.lume/<name>-rustc-failure.md` beside the
+  program, with rustc's whole message, the Rust made there and the lines of
+  the program around it, to send to the issues page it names.
+  `LUME_RUSTC_ERRORS=1` prints rustc's message too. An error inside a
+  `rust:` block says the Rust is the program's own, and shows rustc's
+  message whole.
+- **An ownership review round** (`corpus/m176`: 46 programs and 38 probes)
+  found nine kinds of leak and one change silently lost. All are fixed:
+  - `p.name += "!"`, `ps[0].tags += ["x"]`, `text += other.text` in a
+    method: `+=` on a field of text or a list.
+  - **`self = ...` in a `var self` method replaces the value**, as an enum's
+    state machine wants; it was a new name, and the change was lost. Outside
+    a `var self` method it is refused.
+  - A `match` arm that changes what it matches, then uses what it bound.
+  - A call that changes a value, given an argument that reads it:
+    `c.add_from(c.items)`, `m[k].push(m.len)`, `add_all(a, a)`. The argument
+    is worked out first, as before; it now has a place of its own.
+  - A block that changes the list its method walks walks a copy, as `for`
+    does: `xs.each { |x| xs.push(x) }`, and in a method,
+    `pending.each { |p| record(p) }`.
+  - `for var w in words: w = w.upcase` replaces the item.
+  - `s += s`, `xs += xs`.
+  - `for var c in cells` whose body reads `cells`, or calls a method of the
+    type that does, is refused with a way that works, as Rust would refuse
+    it.
+- Refused before, now taken: `ps[1].inv.push(x)`; a field or an item as a
+  `var` argument, `add_all(inv.items, b)`; `fs.push({ |x| x * k })` on a
+  list of blocks; `t.0.1`, which was read as `t.(0.1)`. Bare `next` where a
+  value goes says it is the loop keyword, and how to reach a field of that
+  name; a name a pattern took out and then changed says to put the whole
+  back.
+
 ## 1.9.0 — the editor, and text quicker
 
 Three milestones after 1.8.0 (169–171). `lume lsp`, and so the VS Code

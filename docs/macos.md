@@ -322,9 +322,12 @@ launchctl print gui/$(id -u)/dev.todo-api | grep state
   1.4, talks to PostgreSQL — [PostgreSQL](reference/postgres.md).
 - **There is no package registry yet.** Packages are shared from git, at a
   tag, as `http` and `json` are.
-- **If the compiler says "the generated Rust did not compile"**, that is a
-  gap in Lume, not in your program, unless the program has a `rust:` block.
-  It is worth reporting, with the file.
+- **If the compiler says "Lume accepted this program, but the generated
+  Rust did not compile"**, that is a bug in Lume, not in your program. It
+  points at your line, and writes a report beside the program in `.lume/`,
+  with what rustc said in full, to send to the issues page it names.
+  `LUME_RUSTC_ERRORS=1` shows rustc's message there and then. An error in a
+  `rust:` block says so instead: that Rust is the program's own.
 - **Disk:** builds share one cache, `~/.cache/lume/target`, and each program
   keeps its build in `.lume/`. Both are safe to delete at any time.
   `LUME_CACHE_KEEP=50` keeps the shared cache smaller, and `lume clean`

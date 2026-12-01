@@ -1,0 +1,8 @@
+wash false
+cook false
+eat true
+[1, 2, 0]
+["scrub", "cook", "eat"]
+3
+["ok wash"]
+["salt", "ok cook"]

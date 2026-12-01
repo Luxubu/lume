@@ -1,0 +1,33 @@
+struct P:
+  first: Str
+  last: Str
+
+  def full -> Str = first + " " + last
+
+def greet(a: Str, b: Str) -> Str:
+  var s = a
+  s += ", "
+  s += b
+  s
+
+def main:
+  p = P("Ada", "Lovelace")
+  var out = ""
+  out += p.first
+  out += "/" + p.last
+  out = out + p.full
+  puts out
+  puts greet(p.first, p.last)
+  puts p
+  var acc = ""
+  for w in ["x", "y", "z"]:
+    acc = acc + w + "#{acc.len}"
+  puts acc
+  s = "#{p.first}-#{p.last.upcase}-#{p.full.len}"
+  puts s
+  t = s
+  puts t + s
+  var u = p.first
+  u += "!"
+  puts u
+  puts p.first

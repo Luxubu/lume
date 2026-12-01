@@ -1,0 +1,31 @@
+struct Node:
+  name: Str
+  parent: Str?
+  kids: [Str]
+
+def chain(n: Node) -> Str:
+  match n.parent:
+    Some(p) -> p + ">" + n.name
+    None -> n.name
+
+def main:
+  var nodes = [Node("root", None, ["a"]), Node("a", Some("root"), ["b", "c"])]
+  for n in nodes:
+    puts chain(n)
+  a = nodes.at(1)
+  match a.parent:
+    Some(p) ->
+      puts p
+      puts a.parent
+    None -> ()
+  puts a.parent.or("?").len
+  first_kid = a.kids.first
+  match first_kid:
+    Some(k) ->
+      nodes.push(Node(k, a.parent, []))
+    None -> ()
+  puts nodes.len
+  puts nodes.at(2)
+  puts a
+  ok = nodes.at(0).parent.none?
+  puts ok

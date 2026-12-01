@@ -1,0 +1,37 @@
+struct Addr:
+  city: Str
+  lines: [Str]
+
+struct Cust:
+  name: Str
+  addr: Addr
+
+struct Order:
+  id: Int
+  cust: Cust
+  items: [Str]
+
+def city_of(o: Order) -> Str = o.cust.addr.city
+
+def relabel(o: Order, city: Str) -> Order:
+  Order(id: o.id + 100, cust: Cust(name: o.cust.name, addr: Addr(city: city, lines: o.cust.addr.lines)), items: o.items)
+
+def main:
+  a = Addr(city: "Paris", lines: ["1 rue", "apt 2"])
+  c = Cust(name: "Zoe", addr: a)
+  o = Order(id: 1, cust: c, items: ["tea"])
+  puts city_of(o)
+  o2 = relabel(o, o.cust.addr.city + "-Nord")
+  puts o2.cust.addr.city
+  puts o.cust.addr.city
+  puts a.lines.len
+  puts c.name
+  var o3 = o2
+  o3.cust.addr.lines.push("floor 3")
+  o3.items.push("cake")
+  puts o3.cust.addr.lines
+  puts o2.cust.addr.lines
+  puts o3.items.len + o2.items.len
+  lines = o3.cust.addr.lines
+  puts lines.join("|")
+  puts o3.cust.name

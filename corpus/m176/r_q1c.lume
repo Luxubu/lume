@@ -1,0 +1,10 @@
+struct Doc:
+  text: Str
+
+  def add(var self, s: Str):
+    text += s
+
+def main:
+  var d = Doc("a")
+  d.add("b")
+  puts d

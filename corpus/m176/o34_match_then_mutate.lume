@@ -1,0 +1,42 @@
+enum State:
+  Idle
+  Playing(track: Str, at: Int)
+  Paused(track: Str)
+
+struct Player:
+  state: State
+  log: [Str]
+
+  def toggle(var self):
+    match state:
+      Idle -> log.push("idle")
+      Playing(t, _) ->
+        state = Paused(t)
+        log.push("pause " + t)
+      Paused(t) ->
+        state = Playing(t, 0)
+        log.push("play " + t)
+
+def main:
+  var p = Player(Playing("song", 3), [])
+  p.toggle
+  puts p.state
+  p.toggle
+  puts p.state
+  puts p.log
+  var m: {Str: [Int]} = {"a": [1]}
+  match m["a"]:
+    Some(v) -> m["a"] = v + [2]
+    None -> ()
+  puts m
+  var xs = ["x"]
+  match xs.first:
+    Some(f) -> xs.push(f + "!")
+    None -> ()
+  puts xs
+  match xs.last:
+    Some(l) ->
+      xs.push(l + "?")
+      puts l
+    None -> ()
+  puts xs

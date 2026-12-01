@@ -1,0 +1,3 @@
+paused song
+Player(state: Paused(track: "song"))
+exit: 0

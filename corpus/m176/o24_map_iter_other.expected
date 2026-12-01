@@ -1,0 +1,8 @@
+{"a1": Acct(owner: "ann", bal: 20), "a2": Acct(owner: "bo", bal: 15)}
+{"a1": Acct(owner: "ann", bal: 10), "a2": Acct(owner: "bo", bal: 5)}
+["a1", "a2", "a3"]
+2
+50
+a1 grew
+a2 grew
+exit: 0

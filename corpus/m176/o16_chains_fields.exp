@@ -1,0 +1,13 @@
+eng: ann,cy 22
+ops: bo,di 10
+["di", "bo", "ann", "cy"]
+["ann", "bo", "cy", "di"]
+3
+0 ann
+1 bo
+2 cy
+3 di
+cy
+2 2
+acme 4
+ann@acme bo@acme cy@acme di@acme

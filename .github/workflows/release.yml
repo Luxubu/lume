@@ -1,0 +1,111 @@
+# Ready-built compilers for a release. Pushing a tag `v1.2.3` builds `lume`
+# for Linux, macOS (Apple silicon and Intel) and Windows, checks that each
+# says the tag's version and compiles a program, and puts the archives,
+# with their SHA-256 sums, on the GitHub release for that tag. That
+# release's notes are its section of CHANGELOG.md.
+#
+# Run by hand (Actions -> release -> Run workflow) with a tag that is
+# already pushed, it builds that tag and adds or replaces the archives on
+# its release.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "the tag to build, e.g. v1.9.0"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          # Intel Macs, built on Apple silicon; checked there through Rosetta
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add ${{ matrix.target }}
+
+      - name: Build the compiler
+        run: cargo build --release --locked --manifest-path compiler/Cargo.toml --target ${{ matrix.target }}
+
+      # the version the binary says is the tag's, and it compiles a program
+      - name: Check it
+        run: |
+          exe=compiler/target/${{ matrix.target }}/release/lume
+          [ -x "$exe.exe" ] && exe="$exe.exe"
+          [ "${{ matrix.target }}" = x86_64-apple-darwin ] && softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          said="$("$exe" --version | head -1)"
+          echo "$said"
+          [ "$said" = "lume ${TAG#v}" ] || { echo "the binary says '$said', the tag is $TAG"; exit 1; }
+          "$exe" run examples/fib.lume
+
+      - name: Pack it
+        id: pack
+        run: echo "archive=$(tools/package.sh ${{ matrix.target }})" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lume-${{ matrix.target }}
+          path: |
+            ${{ steps.pack.outputs.archive }}
+            ${{ steps.pack.outputs.archive }}.sha256
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # the notes: CHANGELOG.md's section for this version, up to the next
+      - name: Notes
+        run: |
+          v="${TAG#v}"
+          awk -v v="$v" '
+            /^## / { if (on) exit; if (index($0, "## " v " ") == 1 || $0 == "## " v) { on = 1; next } }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Lume $v." > notes.md
+          cat notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Lume ${TAG#v}" --notes-file notes.md --verify-tag
+          fi

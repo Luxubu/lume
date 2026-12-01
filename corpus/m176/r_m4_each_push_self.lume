@@ -1,0 +1,4 @@
+def main:
+  var zs = [5, 6]
+  zs.each { |z| zs.push(z + 1) }
+  puts zs

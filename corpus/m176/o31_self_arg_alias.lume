@@ -1,0 +1,22 @@
+struct Bag:
+  items: [Str]
+
+  def absorb(var self, other: Bag):
+    for x in other.items:
+      items.push(x)
+
+  def add_from(var self, xs: [Str]):
+    for x in xs:
+      items.push(x)
+
+def main:
+  var a = Bag(["x", "y"])
+  b = Bag(["z"])
+  a.absorb(b)
+  puts a.items
+  a.absorb(a)
+  puts a.items
+  var c = Bag(["q"])
+  c.add_from(c.items)
+  puts c.items
+  puts b

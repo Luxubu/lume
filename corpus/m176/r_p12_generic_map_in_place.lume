@@ -1,0 +1,17 @@
+struct Stack[T]:
+  items: [T]
+
+  def map_in_place(var self, f: (T) -> T):
+    for i in 0...items.len:
+      items[i] = f(items.at(i))
+
+  def apply(var self, f: (T) -> T):
+    for var x in items:
+      x = f(x)
+
+def main:
+  var s = Stack(["a", "b"])
+  s.map_in_place { |x| x + x }
+  puts s
+  s.apply { |x| x.upcase }
+  puts s

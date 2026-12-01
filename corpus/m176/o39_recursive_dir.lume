@@ -1,0 +1,39 @@
+struct Dir:
+  name: Str
+  files: [Int]
+  kids: [Dir]
+
+  def size -> Int = files.sum + kids.map(_.size).sum
+
+  def add_file(var self, path: [Str], sz: Int):
+    if path.empty?:
+      files.push(sz)
+      return
+    head = path.at(0)
+    rest = path.skip(1).to_list
+    for var k in kids:
+      if k.name == head:
+        k.add_file(rest, sz)
+        return
+    var d = Dir(head, [], [])
+    d.add_file(rest, sz)
+    kids.push(d)
+
+  def names -> [Str]:
+    var out = [name]
+    for k in kids:
+      out = out + k.names.map { |n| name + "/" + n }.to_list
+    out
+
+def main:
+  var root = Dir("r", [], [])
+  root.add_file(["a", "b"], 5)
+  root.add_file(["a"], 2)
+  root.add_file(["c"], 1)
+  root.add_file(["a", "b"], 3)
+  puts root.size
+  puts root.names
+  sub = root.kids.at(0)
+  root.add_file([], 100)
+  puts sub.size
+  puts root.size

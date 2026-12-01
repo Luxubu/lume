@@ -1,0 +1,15 @@
+struct Form:
+  fields: [Str]
+
+  def clean(var self):
+    for var f in fields:
+      f = f.trim.downcase
+
+def main:
+  var words = [" Ada ", "BOB"]
+  for var w in words:
+    w = w.trim
+  puts words
+  var f = Form(["  X", "Y  "])
+  f.clean
+  puts f

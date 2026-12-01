@@ -1,0 +1,26 @@
+struct Rule:
+  name: Str
+  check: (Str) -> Bool
+
+def make_rules(min: Int, banned: [Str]) -> [Rule]:
+  [Rule(name: "long", check: { |s| s.len >= min }), Rule(name: "ok", check: { |s| not banned.contains?(s) })]
+
+def main:
+  banned = ["bad", "evil"]
+  rules = make_rules(3, banned)
+  puts banned
+  for w in ["bad", "good", "no"]:
+    results = rules.map { |r| "#{r.name}=#{r.check(w)}" }.join(",")
+    puts "#{w}: #{results}"
+  word = "hello"
+  f: () -> Str = do
+    word + "!"
+  puts f()
+  puts word
+  var fs: [(Int) -> Int] = []
+  for k in 1..3:
+    fs.push({ |x| x * k })
+  puts fs.map { |g| g(10) }.to_list
+  r0 = rules.at(0)
+  puts r0.check("abcd")
+  puts rules.len

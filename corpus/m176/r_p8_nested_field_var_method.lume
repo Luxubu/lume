@@ -1,0 +1,15 @@
+struct Addr:
+  lines: [Str]
+
+  def add(var self, l: Str):
+    lines.push(l)
+
+struct Cust:
+  name: Str
+  addr: Addr
+
+def main:
+  var c = Cust("z", Addr([]))
+  c.addr.add(c.name)
+  c.addr.add("x")
+  puts c

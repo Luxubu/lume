@@ -1,0 +1,14 @@
+warning: block parameter `k` is never used
+  --> corpus/m176/o23_map_list_inplace.lume:20:25
+   |
+20 |   big = tally.filter { |k, v| v > 1 }
+   |                         ^
+  help: name it `_k`, or `_` alone
+{"a": ["x", "y"], "b": ["z"], "c": ["new"]}
+{1: [1, 4], 2: [2, 5], 0: [3, 6]}
+{1: [10, 40], 2: [20, 50], 0: [30, 60]}
+{"the": 3, "cat": 1, "dog": 1, "end": 1}
+6
+{"the": 3}
+4
+exit: 0

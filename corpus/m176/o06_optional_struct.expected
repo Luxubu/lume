@@ -1,0 +1,9 @@
+ann
+x.org
+User(name: "ann", email: Some("ann@x.org"))
+ANN
+?
+2
+ann@x.org
+Some("ann@x.org")
+exit: 0

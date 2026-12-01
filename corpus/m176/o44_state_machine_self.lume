@@ -1,0 +1,36 @@
+enum Door:
+  Open
+  Closed
+  Locked(code: Str)
+
+  def close(var self):
+    match self:
+      Open -> self = Closed
+      _ -> ()
+
+  def lock(var self, code: Str):
+    match self:
+      Closed -> self = Locked(code)
+      _ -> ()
+
+struct Slot:
+  upcoming: Str?
+  done: [Str]
+
+  def advance(var self) -> Str?:
+    match upcoming:
+      Some(n) ->
+        upcoming = None
+        done.push(n)
+        n
+      None -> None
+
+def main:
+  var d = Door.Open
+  d.close
+  d.lock("1234")
+  puts d
+  var s = Slot(upcoming: Some("a"), done: [])
+  puts s.advance
+  puts s.advance
+  puts s

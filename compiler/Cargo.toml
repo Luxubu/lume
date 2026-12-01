@@ -3,6 +3,7 @@ name = "lume"
 version = "1.9.0"
 edition = "2021"
 description = "The Lume compiler: Ruby's feel, Rust's speed. Transpiles .lume to Rust."
+license = "MIT OR Apache-2.0"
 
 [[bin]]
 name = "lume"

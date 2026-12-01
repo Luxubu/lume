@@ -1,0 +1,10 @@
+# `next` alone is the loop keyword; a field of that name is reached through
+# its value.
+struct Link:
+  value: Int
+  next: Int
+
+  def after -> Int = next
+
+def main:
+  puts Link(1, 2).after

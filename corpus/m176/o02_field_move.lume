@@ -1,0 +1,25 @@
+struct Person:
+  name: Str
+  tags: [Str]
+  age: Int
+
+struct Badge:
+  label: Str
+  tags: [Str]
+
+def main:
+  p = Person(name: "Ada", tags: ["math", "code"], age: 36)
+  b = Badge(label: p.name, tags: p.tags)
+  puts b
+  puts p
+  n = p.name
+  t = p.tags
+  puts "#{n} #{t.len}"
+  q = Person(name: p.name, tags: p.tags, age: p.age + 1)
+  puts q
+  var r = q
+  r.tags.push("chess")
+  puts q.tags
+  puts r.tags
+  names = [p.name, q.name, p.name]
+  puts names

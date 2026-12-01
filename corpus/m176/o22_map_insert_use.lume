@@ -1,0 +1,28 @@
+struct Item:
+  name: Str
+  qty: Int
+
+def main:
+  var stock: {Str: Item} = {}
+  it = Item("pen", 3)
+  stock[it.name] = it
+  puts it
+  key = "cup"
+  stock[key] = Item(key, 1)
+  puts key
+  var groups: {Str: [Item]} = {}
+  for i in [Item("a", 1), Item("b", 2), Item("a", 3)]:
+    groups[i.name].push(i)
+  puts groups["a"].or([]).map(_.qty).sum
+  for k, v in stock:
+    puts "#{k} #{v.qty}"
+  other = {"pen": 10, "cup": 20}
+  for k, v in stock:
+    puts "#{k} #{v.qty * other[k].or(0)}"
+  var counts: {Str: Int} = {}
+  for k, _ in groups:
+    counts[k] = groups[k].or([]).len
+  puts counts
+  vals = stock.values
+  puts vals.map(_.name).join(",")
+  puts stock.len

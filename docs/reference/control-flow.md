@@ -286,6 +286,38 @@ def main:
 To change numbers in a list, build the new list: `xs = xs.map { |x| x + 1 }`
 on a `var xs`, or assign by position, `xs[i] = ...`.
 
+An item of text, or of a type of your own, can be replaced whole:
+`for var w in words: w = w.upcase`.
+
+**The body cannot read the list it is changing**, nor, in a method, call
+another method of the type when the list is a field. Work out what it needs
+first, or walk the positions:
+
+```lume-bad
+struct Cell:
+  n: Int
+
+def main:
+  var cells = [Cell(n: 1), Cell(n: 2)]
+  for var c in cells:
+    c.n += cells.len
+#! so the loop cannot also read `cells`
+```
+
+```lume
+struct Cell:
+  n: Int
+
+def main:
+  var cells = [Cell(n: 1), Cell(n: 2)]
+  for i in 0...cells.len:
+    cells[i].n += cells.len
+  puts cells.map(_.n)    #=> [3, 4]
+```
+
+A block method whose block changes the list it walks — `xs.each { |x|
+xs.push(x) }` — walks a copy, as `for` does.
+
 ## `for x in xs where cond`
 
 A `where` clause on a `for` skips the items that do not match. It reads as a

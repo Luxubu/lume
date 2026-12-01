@@ -1,0 +1,7 @@
+error: `for var c` changes the items of `cs` in place, so the loop cannot also read `cs`
+  --> corpus/m176/r_m5_for_var_reads_list.lume:6:3
+  |
+6 |   for var c in cs:
+  |   ^
+  help: work out what it needs from `cs` before the loop, or walk its positions: `for i in 0...cs.len:` and change `cs[i]`
+exit: 1

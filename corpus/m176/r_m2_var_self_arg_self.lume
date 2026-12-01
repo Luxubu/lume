@@ -1,0 +1,11 @@
+struct Bag:
+  items: [Str]
+
+  def absorb(var self, other: Bag):
+    for x in other.items:
+      items.push(x)
+
+def main:
+  var a = Bag(["x"])
+  a.absorb(a)
+  puts a

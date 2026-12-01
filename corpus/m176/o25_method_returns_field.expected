@@ -1,0 +1,18 @@
+warning: `ignored` is given a value but never used
+  --> corpus/m176/o25_method_returns_field.lume:29:3
+   |
+29 |   ignored = q.rename("z")
+   |   ^
+  help: use it, or name it `_ignored` to say it is not meant to be
+Some("a")
+Some("a")
+["a", "b", "c"]
+["b", "c"]
+q1
+q1x
+q1x
+z
+b
+c
+Queue(items: [], name: "z")
+exit: 0

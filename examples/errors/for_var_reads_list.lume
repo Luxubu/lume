@@ -1,0 +1,10 @@
+# `for var` lends the list to the loop to change its items, so the body
+# cannot read the list too. Its length, worked out first, can be.
+struct Cell:
+  n: Int
+
+def main:
+  var cells = [Cell(1), Cell(2)]
+  for var c in cells:
+    c.n += cells.len
+  puts cells

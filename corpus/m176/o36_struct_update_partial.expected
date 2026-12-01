@@ -1,0 +1,7 @@
+Person(name: "ann", tags: ["a", "b"], score: 2)
+Person(name: "annann", tags: ["a", "b", "ann"], score: 2)
+Joined(who: "annann", n: 6)
+(["a", "b", "ann"], 3, Person(name: "annann", tags: ["a", "b", "ann"], score: 2))
+2
+{"s": Person(name: "s", tags: [], score: 0)}
+exit: 0

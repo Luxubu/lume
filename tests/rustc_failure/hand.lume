@@ -1,0 +1,10 @@
+# Rust written by hand that does not compile is the program's own, and
+# rustc's message is shown whole.
+
+def words(s: Str) -> Int:
+  n: Int = rust:
+    { s.split_whitespace().count() }
+  n
+
+def main:
+  puts words("a b c")

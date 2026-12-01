@@ -1,0 +1,2 @@
+Doc(text: "ab", tags: ["t1", "t2"])
+exit: 0

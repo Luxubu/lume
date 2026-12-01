@@ -1,0 +1,31 @@
+struct User:
+  name: Str
+  email: Str?
+
+def find(us: [User], n: Str) -> User?:
+  for u in us:
+    if u.name == n:
+      return u
+  None
+
+def domain(u: User) -> Str:
+  match u.email:
+    Some(e) -> e.split("@").at(1)
+    None -> "none"
+
+def main:
+  us = [User("ann", Some("ann@x.org")), User("bob", None)]
+  a = find(us, "ann")
+  match a:
+    Some(u) ->
+      puts u.name
+      puts domain(u)
+      puts u
+    None -> puts "missing"
+  puts a.map { |u| u.name.upcase }.or("?")
+  b = find(us, "cy")
+  puts b.map { |u| u.name }.or("?")
+  puts us.len
+  e = us.at(0).email
+  puts e.or("-")
+  puts us.at(0).email

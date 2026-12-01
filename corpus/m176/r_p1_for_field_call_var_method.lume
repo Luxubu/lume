@@ -1,0 +1,15 @@
+struct Ledger:
+  pending: [Int]
+  total: Int
+
+  def record(var self, x: Int):
+    total += x
+
+  def settle(var self):
+    for p in pending:
+      record(p)
+
+def main:
+  var l = Ledger([1, 2, 3], 0)
+  l.settle
+  puts l.total

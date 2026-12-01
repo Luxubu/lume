@@ -1,0 +1,16 @@
+struct Report:
+  title: Str
+  body: Str
+  tags: [Str]
+  lines: Int
+
+def render(r: Report) -> Str = "== #{r.title} ==\n#{r.body}tags: #{r.tags.join(",")} (#{r.lines})"
+
+def main:
+  var r = Report(title: "daily", body: "", tags: [], lines: 0)
+  for item in ["eggs", "milk"]:
+    r.body += "- " + item + "\n"
+    r.lines += 1
+  r.title += "!"
+  r.tags += ["food"]
+  puts render(r)

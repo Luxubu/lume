@@ -42,3 +42,8 @@ Every few milestones a **review round** checks the docs against people who
 have not seen the compiler. Reviewers write programs from `docs/` and
 `examples/` alone, predict every output by hand, and count what they had to
 guess. See `corpus/*/BRIEF.md` and `corpus/*/REPORT.md`.
+
+**Licensing.** Lume is under the MIT licence or the Apache License 2.0, at
+the user's choice ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+Unless you say otherwise, a contribution you send to be included is offered
+under the same two licences, with no other terms.

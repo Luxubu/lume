@@ -1,0 +1,9 @@
+pen+pen:4
+hi/hi
+hi/hi!
+["a", "b", "a", "b"]
+["a", "b"]
+pen
+Item(name: "hi", tags: ["hi", "hi"])
+hi
+exit: 0

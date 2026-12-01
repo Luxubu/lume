@@ -1,0 +1,32 @@
+struct Team:
+  name: Str
+  members: [Str]
+  scores: {Str: Int}
+
+  def report -> Str:
+    var parts: [Str] = []
+    for m in members:
+      parts.push("#{m}:#{scores[m].or(0)}")
+    "#{name} " + parts.join(",")
+
+  def add(var self, who: Str, pts: Int):
+    members.push(who)
+    scores[who] = pts
+
+  def bump_all(var self):
+    for m in members:
+      scores[m] = scores[m].or(0) + 1
+
+def main:
+  var t = Team(name: "red", members: ["ann", "bo"], scores: {"ann": 3})
+  puts t.report
+  t.add("cy", 5)
+  t.bump_all
+  puts t.report
+  for m in t.members:
+    puts m.upcase
+  ms = t.members
+  puts ms.len
+  puts t.members.len
+  for k, v in t.scores:
+    puts "#{k}=#{v}"

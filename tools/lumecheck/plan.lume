@@ -125,6 +125,10 @@ rm -rf tests/stops/.lume tests/stops/shop/.lume"""
   # the check in two minutes rather than holding up the suite)
   all.push(script("lume lsp", "T=; command -v timeout >/dev/null && T='timeout 120'; $T compiler/target/lumecheck lsp \"$LUME\"", "tests/lsp_test.expected"))
 
+  # a gap in Lume, as the person whose program fell into it sees it (milestone 176)
+  all.push(script("a program whose Rust does not compile", "tests/rustc_failure.sh \"$LUME\"", "tests/rustc_failure.expected"))
+  # the README's programs, which tests/docs.sh does not see, compile
+  all.push(script("README's programs", "tests/readme.sh \"$LUME\"", "tests/readme.expected"))
   # `lume build -o` into a folder not there yet: it is made
   # a map's keys told apart when their hashes are the same (milestone 174)
   all.push(script("a map whose hashes collide", "tests/map_collide.sh \"$LUME\"", "tests/map_collide.expected"))

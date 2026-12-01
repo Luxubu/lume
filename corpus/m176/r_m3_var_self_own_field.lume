@@ -1,0 +1,11 @@
+struct Bag:
+  items: [Str]
+
+  def add_from(var self, xs: [Str]):
+    for x in xs:
+      items.push(x)
+
+def main:
+  var c = Bag(["q"])
+  c.add_from(c.items)
+  puts c

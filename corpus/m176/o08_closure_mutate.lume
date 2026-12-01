@@ -1,0 +1,30 @@
+def times(n: Int, f: (Int) -> ()):
+  var i = 0
+  while i < n:
+    f(i)
+    i += 1
+
+struct Acc:
+  total: Int
+  seen: [Str]
+
+def main:
+  var acc = Acc(total: 0, seen: [])
+  times(3) { |i| acc.total += i }
+  puts acc.total
+  times(2) do |i|
+    acc.seen.push("s#{i}")
+    acc.total += acc.seen.len
+  puts acc
+  var text = ""
+  for w in ["a", "b"]:
+    times(2) { |i| text += w + i.to_s }
+  puts text
+  var m: {Str: Int} = {}
+  ["x", "y", "x"].each { |k| m[k] = m[k].or(0) + 1 }
+  puts m
+  var best = ""
+  ["pear", "fig", "banana"].each do |w|
+    if w.len > best.len:
+      best = w
+  puts best

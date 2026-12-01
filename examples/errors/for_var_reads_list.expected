@@ -1,0 +1,6 @@
+error: `for var c` changes the items of `cells` in place, so the loop cannot also read `cells`
+  --> examples/errors/for_var_reads_list.lume:8:3
+  |
+8 |   for var c in cells:
+  |   ^
+  help: work out what it needs from `cells` before the loop, or walk its positions: `for i in 0...cells.len:` and change `cells[i]`

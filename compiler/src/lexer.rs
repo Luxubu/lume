@@ -268,6 +268,9 @@ pub fn lex_full(src: &str) -> Result<(Vec<Token>, LexInfo)> {
             }
             '0'..='9' => {
                 let start_col = col;
+                // `t.0.1`: a number right after a `.` is a tuple's position,
+                // a whole number, and the `.` after it is another step
+                let after_dot = i > 0 && chars[i - 1] == '.' && !(i > 1 && chars[i - 2] == '.');
                 let mut s = String::new();
                 let mut is_float = false;
                 while i < n && (chars[i].is_ascii_digit() || chars[i] == '_') {
@@ -277,7 +280,7 @@ pub fn lex_full(src: &str) -> Result<(Vec<Token>, LexInfo)> {
                     i += 1;
                     col += 1;
                 }
-                if i + 1 < n && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+                if !after_dot && i + 1 < n && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
                     is_float = true;
                     s.push('.');
                     i += 1;
@@ -291,7 +294,7 @@ pub fn lex_full(src: &str) -> Result<(Vec<Token>, LexInfo)> {
                     }
                 }
                 // an exponent: `1e15`, `2.5e-3` (a float either way)
-                if i < n && (chars[i] == 'e' || chars[i] == 'E') {
+                if !after_dot && i < n && (chars[i] == 'e' || chars[i] == 'E') {
                     let mut j = i + 1;
                     if j < n && (chars[j] == '+' || chars[j] == '-') {
                         j += 1;

@@ -1,0 +1,16 @@
+struct C:
+  n: Int
+
+struct Grid:
+  cells: [C]
+
+  def size -> Int = cells.len
+
+  def grow(var self):
+    for var c in cells:
+      c.n += size
+
+def main:
+  var g = Grid([C(0), C(10)])
+  g.grow
+  puts g

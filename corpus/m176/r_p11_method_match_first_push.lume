@@ -1,0 +1,14 @@
+struct Q:
+  items: [Str]
+
+  def echo(var self):
+    match items.first:
+      Some(x) ->
+        items.push(x + "!")
+        puts x
+      None -> ()
+
+def main:
+  var q = Q(["a"])
+  q.echo
+  puts q

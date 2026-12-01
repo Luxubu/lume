@@ -1,0 +1,7 @@
+struct P:
+  tags: [Str]
+
+def main:
+  var p = P(["x"])
+  p.tags += ["y"]
+  puts p

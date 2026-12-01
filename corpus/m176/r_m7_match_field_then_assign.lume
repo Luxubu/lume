@@ -1,0 +1,18 @@
+enum State:
+  Playing(track: Str)
+  Paused(track: Str)
+
+struct Player:
+  state: State
+
+  def toggle(var self):
+    match state:
+      Playing(t) ->
+        state = Paused(t)
+        puts "paused #{t}"
+      Paused(t) -> state = Playing(t)
+
+def main:
+  var p = Player(Playing("song"))
+  p.toggle
+  puts p

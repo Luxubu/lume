@@ -1,0 +1,28 @@
+struct Emp:
+  name: Str
+  dept: Str
+  pay: Int
+
+struct Co:
+  name: Str
+  staff: [Emp]
+
+def main:
+  co = Co("acme", [Emp("ann", "eng", 10), Emp("bo", "ops", 7), Emp("cy", "eng", 12), Emp("di", "ops", 3)])
+  by = co.staff.group_by { |e| e.dept }
+  for d, es in by:
+    puts "#{d}: #{es.map(_.name).join(",")} #{es.map(_.pay).sum}"
+  sorted = co.staff.sort_by { |e| e.pay }
+  puts sorted.map(_.name).to_list
+  puts co.staff.map(_.name).to_list
+  rich = co.staff.filter { |e| e.pay > 5 }.to_list
+  puts rich.len
+  for i, e in co.staff.enumerate:
+    puts "#{i} #{e.name}"
+  top = co.staff.max_by { |e| e.pay }
+  puts top.map(_.name).or("")
+  (eng, other) = co.staff.partition { |e| e.dept == "eng" }
+  puts "#{eng.len} #{other.len}"
+  puts co.name + " " + co.staff.len.to_s
+  names = co.staff.map { |e| e.name + "@" + co.name }.join(" ")
+  puts names

@@ -1,0 +1,32 @@
+def main:
+  var a = "left"
+  var b = "right"
+  (a, b) = (b, a)
+  puts "#{a} #{b}"
+  var xs = [1, 2]
+  var ys = [3]
+  tmp = xs
+  xs = ys
+  ys = tmp
+  puts xs
+  puts ys
+  puts tmp
+  name = " Ada "
+  name = name.trim
+  name = name + "!"
+  puts name
+  var s = "x"
+  t = s
+  s = s + "y"
+  puts t
+  puts s
+  var list = ["a"]
+  saved = list
+  list.push("b")
+  puts saved
+  puts list
+  var v = [1]
+  w = v
+  v = [7]
+  puts w
+  puts v

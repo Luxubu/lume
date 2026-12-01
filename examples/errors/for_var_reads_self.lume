@@ -1,0 +1,18 @@
+# A method of the type reads all of `self`, the list a `for var` changes
+# among it.
+struct Cell:
+  n: Int
+
+struct Grid:
+  cells: [Cell]
+
+  def size -> Int = cells.len
+
+  def grow(var self):
+    for var c in cells:
+      c.n += size
+
+def main:
+  var g = Grid([Cell(1)])
+  g.grow
+  puts g

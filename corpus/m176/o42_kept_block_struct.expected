@@ -1,0 +1,9 @@
+true
+false
+main
+[1]
+[2]
+[false, true]
+["main:a"]
+Cfg(name: "main", limits: [10, 5])
+exit: 0

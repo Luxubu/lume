@@ -3,5 +3,5 @@ error: `a` is immutable, but `deposit` changes it
    |
 10 |     Some(a) -> a.deposit(5)
    |                 ^
-  help: declare it with `var a = ...` on line 10
+  help: `a` is the part the pattern on line 10 took out, to read; to change it, change a `var` copy and put it back where it came from
 exit: 1

@@ -1,0 +1,22 @@
+struct Cfg:
+  name: Str
+  limits: [Int]
+
+def make_check(c: Cfg) -> (Int) -> Bool = { |x| c.limits.all? { |l| x <= l } }
+
+def main:
+  cfg = Cfg("main", [10, 5])
+  ok = make_check(cfg)
+  puts ok(3)
+  puts ok(7)
+  puts cfg.name
+  var cs: [(Int) -> Bool] = []
+  for lim in [1, 2]:
+    c2 = Cfg("c", [lim])
+    f = make_check(c2)
+    cs.push(f)
+    puts c2.limits
+  puts cs.map { |f| f(2) }.to_list
+  label: (Str) -> Str = { |s| cfg.name + ":" + s }
+  puts ["a"].map(label).to_list
+  puts cfg

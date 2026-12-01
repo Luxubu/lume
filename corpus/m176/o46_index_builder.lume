@@ -1,0 +1,14 @@
+def main:
+  text = "a b a c b a"
+  var first_seen: {Str: Int} = {}
+  var positions: {Str: [Int]} = {}
+  for i, w in text.split(" ").enumerate:
+    if not first_seen.contains?(w):
+      first_seen[w] = first_seen.len
+    positions[w].push(i)
+  puts first_seen
+  puts positions
+  var order: {Str: [Int]} = {}
+  for w in ["x", "y", "x"]:
+    order[w].push(order.len)
+  puts order

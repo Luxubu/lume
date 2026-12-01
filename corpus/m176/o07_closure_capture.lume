@@ -1,0 +1,26 @@
+def apply_all(xs: [Int], f: (Int) -> Int) -> [Int] = xs.map(f).to_list
+
+def main:
+  prefix = "n="
+  names = ["x", "y"]
+  labels = names.map { |n| prefix + n }.to_list
+  puts labels
+  puts prefix
+  puts names
+  base = [10, 20]
+  shifted = apply_all([1, 2]) { |i| i + base.at(0) + base.len }
+  puts shifted
+  puts base
+  var log: [Str] = []
+  [1, 2, 3].each { |n| log.push(prefix + n.to_s) }
+  puts log
+  var count = 0
+  names.each do |n|
+    count += n.len
+    log.push(n)
+  puts count
+  puts log.len
+  kept: (Int) -> Str = { |n| prefix + n.to_s + names.join("") }
+  puts kept(5)
+  puts names.len
+  puts prefix

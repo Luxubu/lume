@@ -1,0 +1,9 @@
+struct P:
+  name: Str
+
+def main:
+  var ps = [P("ab")]
+  ps[0].name += "!"
+  for var p in ps:
+    p.name += "?"
+  puts ps

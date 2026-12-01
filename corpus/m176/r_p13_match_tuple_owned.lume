@@ -1,0 +1,8 @@
+def main:
+  a = "left"
+  b = ["x"]
+  match (a, b):
+    ("left", xs) -> puts "L #{xs.len}"
+    (s, _) -> puts s
+  puts a
+  puts b

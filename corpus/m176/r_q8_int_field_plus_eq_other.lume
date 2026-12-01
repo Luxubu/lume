@@ -1,0 +1,10 @@
+struct P:
+  n: Int
+  label: Str
+
+def main:
+  var p = P(1, "x")
+  q = P(5, "y")
+  p.n += q.n
+  p.label = p.label + q.label
+  puts p

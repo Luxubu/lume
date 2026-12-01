@@ -1681,6 +1681,9 @@ pub struct Gen {
     trait_uses: Vec<String>,
     /// Local types (struct/enum names) — interfaces are emitted for these.
     local_types: HashSet<String>,
+    /// Names a `match` arm's pattern bound, with the arm's line: no `var`
+    /// can be written there, so a change to one is said another way.
+    pattern_bound: HashSet<(String, usize)>,
     /// The struct or enum whose method is being generated, if any.
     current_type: Option<String>,
     /// The type of `self` when it is a built-in (inside `extend Str with ...`).
@@ -1861,6 +1864,7 @@ pub fn generate_module(program: &[Item], rust_mod: Option<&str>, module_id: &str
         quiet_index: false,
         trait_uses: Vec::new(),
         local_types: HashSet::new(),
+        pattern_bound: HashSet::new(),
         current_type: None,
         current_self_ty: None,
         in_trait_impl: false,
@@ -6478,6 +6482,39 @@ impl Gen {
         Ok(Some(text?.replacen(&tmp, &format!("({})", place), 1)))
     }
 
+    /// `ps[1].inv.push(x)`: a list, set or map that is a field of an item of
+    /// a list, changed where it is stored, as `ps[1].inv[0] = x` is
+    /// (milestone 176; it was refused as a change to a copy).
+    fn item_field_mutation(&mut self, recv: &Expr, name: &str, args: &[Arg], e: &Expr) -> Result<Option<String>> {
+        if !is_mutating_builtin(name) {
+            return Ok(None);
+        }
+        let ExprKind::Method { recv: owner, name: field, args: fargs } = &recv.kind else { return Ok(None) };
+        if !fargs.is_empty() || !matches!(owner.kind, ExprKind::Index { .. }) {
+            return Ok(None);
+        }
+        let item = match self.ty_of(owner).materialized() {
+            Type::Option(i) => *i,
+            _ => return Ok(None),
+        };
+        let ft = match &item {
+            Type::Named(n) => self.structs.get(n).and_then(|s| s.fields.iter().find(|(f, _)| f == field).map(|(_, t)| t.clone())),
+            _ => None,
+        };
+        let Some(ft) = ft.map(|t| self.ct(&t).materialized()) else { return Ok(None) };
+        if !matches!(ft, Type::List(_) | Type::Set(_) | Type::Map(..)) {
+            return Ok(None);
+        }
+        let place = self.mutable_place(owner, &format!("the field `{}`", field), e.line, e.col)?;
+        let tmp = self.fresh("slot");
+        self.push_scope();
+        self.declare(&tmp, true, false, ft, recv.line);
+        let inner = Expr::new(ExprKind::Method { recv: Box::new(Expr::new(ExprKind::Ident(tmp.clone()), recv.line, recv.col)), name: name.to_string(), args: args.to_vec() }, e.line, e.col);
+        let text = self.expr(&inner);
+        self.pop_scope();
+        Ok(Some(text?.replacen(&tmp, &format!("({}.{})", place, rust_name(field)), 1)))
+    }
+
     /// A value stored somewhere a change can reach: a name, `self`, a field,
     /// a position in a stored list or map.
     fn is_place(&mut self, e: &Expr) -> bool {
@@ -9168,6 +9205,46 @@ impl Gen {
         self.scopes.iter().any(|sc| matches!(sc.get(name), Some(b) if matches!(b.ty, Type::Shared(..))))
     }
 
+    /// `place += value` on text or a list, where `place` is a Rust place: a
+    /// field reached through a name or a list's item. Rust's `String` takes
+    /// `+=` of a `&str` only, and its `Vec` has no `+=`, so text is pushed and
+    /// items extended. A value that reads the place's own root (`p.name +=
+    /// p.name`, `xs += xs`) is made first, so that nothing is lent while the
+    /// place is changed.
+    fn append_in_place(&mut self, place: &str, ty: &Type, value: &Expr, root: Option<&str>) -> Result<()> {
+        let reads_root = root
+            .map(|r| {
+                let r = if self.lookup(r).is_none() && self.field_type(r).is_some() { "self" } else { r };
+                expr_mentions(value, r) || self.reads_root(value, r)
+            })
+            .unwrap_or(true);
+        let rhs = self.ty_of(value).materialized();
+        match ty {
+            Type::Str if rhs == Type::Char => {
+                let v = self.expr(value)?;
+                self.line(&format!("{}.push({});", place, v));
+            }
+            Type::Str => {
+                let v = self.expr(value)?;
+                if reads_root {
+                    self.line(&format!("{{ let lume_v = ({}).to_string(); {}.push_str(&lume_v); }}", v, place));
+                } else {
+                    self.line(&format!("{}.push_str(&*({}));", place, v));
+                }
+            }
+            _ => {
+                let v = self.expr(value)?;
+                let fresh = matches!(value.kind, ExprKind::Call { .. } | ExprKind::Binary { .. }) || is_built(value);
+                if fresh || self.can_consume(value) {
+                    self.line(&format!("{{ let lume_v = {}; {}.extend(lume_v); }}", v, place));
+                } else {
+                    self.line(&format!("{{ let lume_v: Vec<_> = ({}).iter().cloned().collect(); {}.extend(lume_v); }}", v, place));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn can_consume(&self, e: &Expr) -> bool {
         let n = match &e.kind {
             ExprKind::Ident(n) => n,
@@ -9376,6 +9453,14 @@ impl Gen {
     }
 
     fn stmt_inner(&mut self, s: &Stmt, is_tail: bool) -> Result<()> {
+        // `self = v` in a `var self` method: the value is replaced, as the
+        // state machine an enum's method makes wants (milestone 176; it was
+        // a new name `self` here, and the change was lost)
+        if let Stmt::Bind { name, ty: None, value, line, col } = s {
+            if name == "self" {
+                return self.replace_self(value, *line, *col, is_tail);
+            }
+        }
         // A `shared var` place on the left: do the change inside one lock.
         match s {
             Stmt::FieldAssign { recv, value, .. } | Stmt::IndexAssign { recv, value, .. } => {
@@ -9616,6 +9701,12 @@ impl Gen {
                         return Err(LumeError::new(*line, *col, format!("`{}` is `shared` and read-only", name))
                             .with_help(format!("declare it `shared var {}` on line {} if tasks change it", name, bl)));
                     }
+                    // an item of `for var`, or a `var` parameter, is the
+                    // caller's value lent to change: the new one goes there
+                    Some(b) if b.mutable && b.borrowed => {
+                        let v = self.expr_owned_as(value, &b.ty)?;
+                        self.line(&format!("{{ let lume_v = {}; *{} = lume_v; }}", v, rust_name(name)));
+                    }
                     Some(b) if b.mutable => {
                         // a `var` held as an interface boxes the new value as it did the first
                         let v = self.expr_owned_as(value, &b.ty)?;
@@ -9694,6 +9785,14 @@ impl Gen {
                 }
             }
             Stmt::OpAssign { name, op, value, line, col } => {
+                // `text += x` in a method, on the struct's own text or list
+                if *op == "+=" && self.lookup(name).is_none() && !matches!(self.field_type(name), Some(Type::Shared(..))) {
+                    if let Some(ft) = self.field_type(name).map(|t| t.materialized()).filter(|t| matches!(t, Type::Str | Type::List(_))) {
+                        self.require_var_self(name, *line, *col)?;
+                        self.append_in_place(&format!("self.{}", rust_name(name)), &ft, value, Some(name))?;
+                        return if is_tail { self.tail_unit(*line, *col) } else { Ok(()) };
+                    }
+                }
                 if let Some(b) = self.lookup(name).cloned() {
                     let bt = b.ty.materialized();
                     if bt != Type::Unknown {
@@ -9714,6 +9813,21 @@ impl Gen {
                         return self.tail_unit(*line, *col);
                     }
                     return Ok(());
+                }
+                // `s += s`, `xs += xs`: what is added is made first, so the
+                // name is not lent while it changes
+                if *op == "+=" && expr_mentions(value, name) && matches!(self.lookup(name), Some(b) if b.mutable && !matches!(b.ty, Type::Shared(..))) {
+                    match self.lookup(name).map(|b| b.ty.materialized()) {
+                        Some(Type::Str) if !rhs_char => {
+                            self.line(&format!("{{ let lume_v = ({}).to_string(); {}.push_str(&lume_v); }}", v, rust_name(name)));
+                            return if is_tail { self.tail_unit(*line, *col) } else { Ok(()) };
+                        }
+                        Some(Type::List(_)) => {
+                            self.line(&format!("{{ let lume_v: Vec<_> = ({}).iter().cloned().collect(); {}.extend(lume_v); }}", v, rust_name(name)));
+                            return if is_tail { self.tail_unit(*line, *col) } else { Ok(()) };
+                        }
+                        _ => {}
+                    }
                 }
                 // `s += c` with a `Char` pushes it, with no string made for it
                 let push_char = is_str && *op == "+=" && rhs_char;
@@ -9899,6 +10013,16 @@ impl Gen {
                     return Err(self.no_such_member(&sname, field, *line, *col));
                 }
                 let place = self.mutable_place(recv, &format!("the field `{}`", field), *line, *col)?;
+                let raw = self.structs[&sname].fields.iter().find(|(n, _)| n == field).map(|(_, t)| self.ct(t)).unwrap_or(Type::Unknown);
+                let fty = raw.materialized();
+                if *op == Some("+=") && !matches!(raw, Type::Shared(..)) && matches!(fty, Type::Str | Type::List(_)) {
+                    let root = expr_root(recv);
+                    self.append_in_place(&format!("{}.{}", place, rust_name(field)), &fty, value, root.as_deref())?;
+                    if is_tail {
+                        return self.tail_unit(*line, *col);
+                    }
+                    return Ok(());
+                }
                 let v = if op.is_some() { self.expr(value)? } else { self.expr_owned(value)? };
                 self.line(&format!("{}.{} {} {};", place, rust_name(field), op.unwrap_or("="), v));
                 if is_tail {
@@ -9988,6 +10112,14 @@ impl Gen {
                     }
                 }
                 let r = self.expr(recv)?;
+                if *op == Some("+=") && matches!(fty.materialized(), Type::Str | Type::List(_)) {
+                    let root = expr_root(recv);
+                    self.append_in_place(&format!("{}.{}", r, rust_name(field)), &fty.materialized(), value, root.as_deref())?;
+                    if is_tail {
+                        return self.tail_unit(*line, *col);
+                    }
+                    return Ok(());
+                }
                 // a field held as an interface boxes the new value
                 let ft = info.fields.iter().find(|(n, _)| n == field).map(|(_, t)| self.ct(t)).filter(|t| self.is_interface(t)).unwrap_or(Type::Unknown);
                 let v = if op.is_some() { self.expr(value)? } else { self.expr_owned_as(value, &ft)? };
@@ -10222,6 +10354,13 @@ impl Gen {
                             .with_help("loop over the stored list itself (`for var p in xs`), and use `where` or `if` to pick the items to change"));
                     }
                     self.check_receiver_mutable(iter, "for var", iter.line, iter.col)?;
+                    // the list is lent to the loop to change: its body cannot
+                    // read it too, which Rust would refuse (milestone 176)
+                    if let Some(what) = self.for_var_reads_list(iter, body) {
+                        let list = snippet(iter);
+                        return Err(LumeError::new(*line, *col, format!("`for var {}` changes the items of `{}` in place, so the loop cannot also read {}", vars[0], list, what))
+                            .with_help(format!("work out what it needs from `{}` before the loop, or walk its positions: `for i in 0...{}.len:` and change `{}[i]`", list, list, list)));
+                    }
                     let ex = self.expr(iter)?;
                     self.line(&format!("for {} in ({}).iter_mut() {{", rust_name(&vars[0]), ex));
                     self.indent += 1;
@@ -10577,6 +10716,247 @@ impl Gen {
             ExprKind::TupleIndex { recv, index } => Ok(format!("{}.{}", self.lvalue(recv)?, index)),
             _ => self.expr(e),
         }
+    }
+
+    /// What in a `for var` loop's body reads the list it walks, said as a
+    /// reader would: `cs`, or `self` through a method of its own.
+    fn for_var_reads_list(&self, iter: &Expr, body: &Block) -> Option<String> {
+        let root = expr_root(iter)?;
+        let field = self.lookup(&root).is_none() && self.field_type(&root).is_some();
+        let via_self = matches!(iter.kind, ExprKind::Method { ref recv, .. } if matches!(recv.kind, ExprKind::SelfRef));
+        let list = if via_self { match &iter.kind { ExprKind::Method { name, .. } => name.clone(), _ => root.clone() } } else { root.clone() };
+        let in_self = field || via_self;
+        let own_method = |n: &str| self.lookup(n).is_none() && self.current_type.as_ref().and_then(|t| self.methods_of(t)).map(|m| m.contains_key(n)).unwrap_or(false);
+        // a list reached through a field of a name — `row.cells` — is read
+        // when that same path is; `row.bonus` beside it is another field
+        let plain = matches!(iter.kind, ExprKind::Ident(_)) || in_self;
+        let found = std::cell::RefCell::new(None::<String>);
+        block_any_expr(body, &|x: &Expr| {
+            let hit = match &x.kind {
+                _ if !plain && same_expr(x, iter) => Some(format!("`{}`", snippet(iter))),
+                ExprKind::Ident(n) if plain && *n == list => Some(format!("`{}`", list)),
+                ExprKind::Method { recv, name, .. } if in_self && matches!(recv.kind, ExprKind::SelfRef) && *name == list => Some(format!("`{}`", list)),
+                ExprKind::Call { name, .. } | ExprKind::Ident(name) if in_self && own_method(name) => Some(format!("`self`, through `{}`", name)),
+                _ => None,
+            };
+            if hit.is_some() {
+                *found.borrow_mut() = hit;
+                true
+            } else {
+                false
+            }
+        });
+        found.into_inner()
+    }
+
+    /// Whether `e` reads anything reached through `root`; inside a method a
+    /// field, or a call of one of the type's own methods, reads `self`.
+    fn reads_root(&self, e: &Expr, root: &str) -> bool {
+        let field_of_self = |n: &str| self.lookup(n).is_none() && self.field_type(n).is_some();
+        let own_method = |n: &str| self.lookup(n).is_none() && self.current_type.as_ref().and_then(|t| self.methods_of(t)).map(|m| m.contains_key(n)).unwrap_or(false);
+        expr_any(e, &|x: &Expr| match &x.kind {
+            ExprKind::Ident(n) => n == root || (root == "self" && (field_of_self(n) || own_method(n))),
+            ExprKind::SelfRef => root == "self",
+            ExprKind::Call { name, .. } => root == "self" && own_method(name),
+            _ => false,
+        })
+    }
+
+    /// A call that changes a value, given an argument that reads the same
+    /// value — `c.add_from(c.items)`, `m[k].push(m.len)`, `add_all(a, a)` —
+    /// takes that argument made first, as a value of its own: Rust lends
+    /// nothing while it changes (milestone 176). The arguments are worked
+    /// out before the call in either case; this only gives them their own place.
+    fn untangled_call(&mut self, e: &Expr) -> Result<Option<String>> {
+        let norm = |g: &Self, r: String| if g.lookup(&r).is_none() && g.field_type(&r).is_some() { "self".to_string() } else { r };
+        // the roots the call changes, and which arguments are its places
+        let (roots, args, places): (Vec<String>, &Vec<Arg>, Vec<bool>) = match &e.kind {
+            ExprKind::Method { recv, name, args } if !args.is_empty() => {
+                let changer = is_mutating_builtin(name)
+                    || self.structs.keys().chain(self.enums.keys()).any(|t| self.methods_of(t).and_then(|m| m.get(name).map(|sg| sg.self_kind == SelfKind::Mutate)).unwrap_or(false));
+                match expr_root(recv) {
+                    Some(r) if changer => (vec![norm(self, r)], args, vec![false; args.len()]),
+                    _ if args.iter().any(|a| matches!(a.value.kind, ExprKind::Lambda { .. })) => (vec![], args, vec![false; args.len()]),
+                    _ => return Ok(None),
+                }
+            }
+            ExprKind::Call { name, args } if !args.is_empty() && self.lookup(name).is_none() => {
+                if let Some(sg) = self.current_type.as_ref().and_then(|t| self.methods_of(t)).and_then(|m| m.get(name).cloned()).filter(|sg| sg.self_kind == SelfKind::Mutate) {
+                    let _ = sg;
+                    (vec!["self".to_string()], args, vec![false; args.len()])
+                } else if let Some(sg) = self.fns.get(name).cloned() {
+                    if args.iter().any(|a| a.name.is_some()) || sg.var_params.len() != args.len() {
+                        return Ok(None);
+                    }
+                    let roots: Vec<String> = args.iter().zip(&sg.var_params).filter(|(_, v)| **v).filter_map(|(a, _)| expr_root(&a.value)).map(|r| norm(self, r)).collect();
+                    (roots, args, sg.var_params.clone())
+                } else {
+                    return Ok(None);
+                }
+            }
+            _ => return Ok(None),
+        };
+        let simple = |a: &Arg| matches!(a.value.kind, ExprKind::Lambda { .. } | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_));
+        let mut hoist: Vec<usize> = (0..args.len())
+            .filter(|i| !places[*i] && !simple(&args[*i]))
+            .filter(|i| roots.iter().any(|r| self.reads_root(&args[*i].value, r)))
+            .collect();
+        // a block that changes what another argument, or the receiver, is
+        // reached through: that one is a copy made first, as `for` walks a
+        // copy of a list its body changes
+        let blocks: Vec<&Block> = args.iter().filter_map(|a| match &a.value.kind { ExprKind::Lambda { body, .. } => Some(body), _ => None }).collect();
+        if !blocks.is_empty() {
+            for i in 0..args.len() {
+                if places[i] || simple(&args[i]) || hoist.contains(&i) {
+                    continue;
+                }
+                if let Some(r) = expr_root(&args[i].value) {
+                    if blocks.iter().any(|b| self.block_changes(b, &r)) {
+                        hoist.push(i);
+                    }
+                }
+            }
+        }
+        let recv_copy = match &e.kind {
+            ExprKind::Method { recv, .. } if !blocks.is_empty() => expr_root(recv).map(|r| blocks.iter().any(|b| self.block_changes(b, &r))).unwrap_or(false),
+            _ => false,
+        };
+        if hoist.is_empty() && !recv_copy {
+            return Ok(None);
+        }
+        hoist.sort();
+        let mut lets = Vec::new();
+        let mut new_args = args.clone();
+        self.push_scope();
+        let mut new_recv = None;
+        if let (true, ExprKind::Method { recv, .. }) = (recv_copy, &e.kind) {
+            let ty = self.ty_of(recv).materialized();
+            if ty == Type::Unknown || matches!(ty, Type::Fn(..) | Type::Shared(..)) {
+                self.pop_scope();
+                return Ok(None);
+            }
+            let v = match self.expr(recv) {
+                Ok(v) => v,
+                Err(err) => {
+                    self.pop_scope();
+                    return Err(err);
+                }
+            };
+            let tmp = self.fresh("walked");
+            lets.push(format!("let {} = ({}).clone();", tmp, v));
+            self.declare(&tmp, false, false, ty, recv.line);
+            new_recv = Some(Expr::new(ExprKind::Ident(tmp), recv.line, recv.col));
+        }
+        for i in hoist {
+            let a = &args[i].value;
+            let ty = self.ty_of(a).materialized();
+            if ty == Type::Unknown || matches!(ty, Type::Fn(..) | Type::Shared(..)) {
+                self.pop_scope();
+                return Ok(None);
+            }
+            let v = match self.expr_owned(a) {
+                Ok(v) => v,
+                Err(err) => {
+                    self.pop_scope();
+                    return Err(err);
+                }
+            };
+            let tmp = self.fresh("arg");
+            lets.push(format!("let {} = {};", tmp, v));
+            self.declare(&tmp, false, false, ty, a.line);
+            new_args[i] = Arg { name: args[i].name.clone(), value: Expr::new(ExprKind::Ident(tmp), a.line, a.col) };
+        }
+        let call = match &e.kind {
+            ExprKind::Method { recv, name, .. } => Expr::new(ExprKind::Method { recv: Box::new(new_recv.unwrap_or_else(|| (**recv).clone())), name: name.clone(), args: new_args }, e.line, e.col),
+            ExprKind::Call { name, .. } => Expr::new(ExprKind::Call { name: name.clone(), args: new_args }, e.line, e.col),
+            _ => unreachable!(),
+        };
+        let text = self.expr(&call);
+        self.pop_scope();
+        Ok(Some(format!("{{ {} {} }}", lets.join(" "), text?)))
+    }
+
+    /// Whether a block changes what is reached through `root`, a name or a
+    /// field of `self`: by assigning it or a part of it, calling a method on
+    /// it that changes it, or calling one of the type's own `var self`
+    /// methods, which may change any field. Another field of `self` changed
+    /// beside it is no matter: Rust lends a closure the fields it uses.
+    fn block_changes(&self, b: &Block, root: &str) -> bool {
+        if self.changes_root(b, root) {
+            return true;
+        }
+        let field = self.lookup(root).is_none() && self.field_type(root).is_some();
+        if !field && root != "self" {
+            return false;
+        }
+        let self_changer = |name: &str| {
+            self.lookup(name).is_none() && self.current_type.as_ref().and_then(|t| self.methods_of(t)).and_then(|m| m.get(name).map(|sg| sg.self_kind == SelfKind::Mutate)).unwrap_or(false)
+        };
+        block_any_expr(b, &|x: &Expr| match &x.kind {
+            ExprKind::Call { name, .. } | ExprKind::Ident(name) => self_changer(name),
+            _ => false,
+        })
+    }
+
+    /// Whether the block may change what is reached through `root`: assigns
+    /// it or a part of it, or calls a method on it that changes it. Inside a
+    /// method a field is reached through `self`, and so is a call of one of
+    /// the type's own `var self` methods.
+    fn changes_root(&self, b: &Block, root: &str) -> bool {
+        let is_root = |n: &str| n == root || (root == "self" && (n == "self" || (self.lookup(n).is_none() && self.field_type(n).is_some())));
+        let self_changer = |name: &str| {
+            self.current_type.as_ref().and_then(|t| self.methods_of(t)).and_then(|m| m.get(name).map(|sg| sg.self_kind == SelfKind::Mutate)).unwrap_or(false)
+        };
+        // a method of that name on any type of the program that changes its `self`
+        let user_changer = |_recv: &Expr, name: &str| {
+            self.structs.keys().chain(self.enums.keys()).any(|t| self.methods_of(t).and_then(|m| m.get(name).map(|sg| sg.self_kind == SelfKind::Mutate)).unwrap_or(false))
+        };
+        let in_expr = |e: &Expr| match &e.kind {
+            ExprKind::Method { recv, name, .. } => expr_root(recv).map(|r| is_root(&r)).unwrap_or(false) && (is_mutating_builtin(name) || user_changer(recv, name)),
+            ExprKind::Call { name, .. } => root == "self" && self.lookup(name).is_none() && self_changer(name),
+            _ => false,
+        };
+        fn stmt_targets(s: &Stmt, is_root: &dyn Fn(&str) -> bool) -> bool {
+            let blk = |b: &Block| b.stmts.iter().any(|st| stmt_targets(st, is_root));
+            match s {
+                Stmt::Bind { name, .. } | Stmt::OpAssign { name, .. } => is_root(name),
+                Stmt::FieldAssign { recv, .. } | Stmt::IndexAssign { recv, .. } => expr_root(recv).map(|r| is_root(&r)).unwrap_or(false),
+                Stmt::While { body, .. } | Stmt::For { body, .. } => blk(body),
+                Stmt::Expr(e) => match &e.kind {
+                    ExprKind::If { branches, else_block } => branches.iter().any(|(_, b)| blk(b)) || else_block.as_ref().map(blk).unwrap_or(false),
+                    ExprKind::Match { arms, .. } => arms.iter().any(|a| blk(&a.body)),
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+        b.stmts.iter().any(|st| stmt_targets(st, &is_root)) || block_any_expr(b, &in_expr)
+    }
+
+    fn replace_self(&mut self, value: &Expr, line: usize, col: usize, is_tail: bool) -> Result<()> {
+        let Some(owner) = self.current_type.clone() else {
+            return Err(LumeError::new(line, col, "there is no `self` here to replace: `self` is the value a method is called on")
+                .with_help("give the new value a name of its own"));
+        };
+        if self.current_self != SelfKind::Mutate {
+            return Err(LumeError::new(line, col, format!("`{}` replaces `self`, but its `self` is read-only", self.current_fn))
+                .with_help(format!("write `def {}(var self, ...)` to allow it", self.current_fn)));
+        }
+        let ty = self.current_self_ty.clone().unwrap_or_else(|| Type::Named(owner.clone()));
+        let generic = self.structs.get(&owner).map(|s| !s.generics.is_empty()).unwrap_or(false) || self.enums.get(&owner).map(|e| !e.generics.is_empty()).unwrap_or(false);
+        self.want.push(ty.clone());
+        let got = self.ty_of(value).materialized();
+        let v = if generic { self.expr_owned(value) } else { self.expr_owned_as(value, &ty) };
+        self.want.pop();
+        let v = v?;
+        if !generic && got != Type::Unknown && got != ty.materialized() {
+            return Err(LumeError::new(line, col, format!("`self` is a `{}`, so it cannot be replaced by a `{}`", type_name(&ty), type_name(&got))));
+        }
+        self.line(&format!("*self = {};", v));
+        if is_tail {
+            return self.tail_unit(line, col);
+        }
+        Ok(())
     }
 
     fn require_var_self(&self, field: &str, line: usize, col: usize) -> Result<()> {
@@ -11236,6 +11616,12 @@ impl Gen {
                 }
                 None => Err(self.unknown_name(n, e.line, e.col)),
             },
+            // a field of a `var` value, or an item of a `var` list: changed
+            // where it is stored (milestone 176)
+            ExprKind::Method { .. } | ExprKind::Index { .. } if self.is_place(e) => {
+                let place = self.mutable_place(e, &format!("`{}`", snippet(e)), e.line, e.col)?;
+                Ok(format!("&mut {}", place))
+            }
             _ => Err(LumeError::new(e.line, e.col, format!("`{}` changes its `{}` argument, so it needs a named `var` value, not an expression", callee, pname))
                 .with_help("bind the value to a `var` first")),
         }
@@ -12176,6 +12562,7 @@ impl Gen {
             format!("({})", s)
         };
         self.check_exhaustive(&st, arms, e)?;
+        let scrut_root = expr_root(scrutinee);
 
         let saved = std::mem::take(&mut self.out);
         let base = self.indent;
@@ -12192,8 +12579,22 @@ impl Gen {
             nested_lists |= cp.guards.iter().any(|g| g.contains("matches!("));
             self.push_scope();
             let mut rebinds: Vec<String> = Vec::new();
+            // an arm that changes what is being matched holds nothing of it:
+            // what it bound is copied out first (milestone 176)
+            for (name, _, _) in &cp.binds {
+                self.pattern_bound.insert((name.clone(), arm.line));
+            }
+            let copy_out = by_ref && !uses_list_pat && arm.guard.is_none() && scrut_root.as_deref().map(|r| self.changes_root(&arm.body, r)).unwrap_or(false);
             for (name, ty, kind) in &cp.binds {
                 match kind {
+                    BindKind::Ref if copy_out => {
+                        rebinds.push(format!("let {} = ({}).clone();", rust_name(name), rust_name(name)));
+                        self.declare(name, false, false, ty.clone(), arm.line);
+                    }
+                    BindKind::Boxed if copy_out => {
+                        rebinds.push(format!("let {} = (**{}).clone();", rust_name(name), rust_name(name)));
+                        self.declare(name, false, false, ty.clone(), arm.line);
+                    }
                     BindKind::Deref => {
                         rebinds.push(format!("let {} = *{};", rust_name(name), rust_name(name)));
                         self.declare(name, false, false, ty.clone(), arm.line);
@@ -13142,6 +13543,9 @@ impl Gen {
             }
             return self.expr(&renamed);
         }
+        if let Some(text) = self.untangled_call(e)? {
+            return Ok(text);
+        }
         // a step of a statement written on a later line — `.map { ... }`
         // under the line it continues — gets a line of the Rust of its own,
         // marked, so a stop inside it names its line, not the statement's
@@ -14014,6 +14418,9 @@ impl Gen {
                 if let Some(text) = self.indexed_collection_mutation(recv, name, args, e)? {
                     return Ok(text);
                 }
+                if let Some(text) = self.item_field_mutation(recv, name, args, e)? {
+                    return Ok(text);
+                }
                 if is_mutating_builtin(name) && !self.is_place(recv) {
                     let rt = self.ty_of(recv).materialized();
                     if matches!(rt, Type::List(_) | Type::Set(_) | Type::Map(..) | Type::Option(_)) {
@@ -14244,7 +14651,10 @@ impl Gen {
                 if let Some(last) = args.last() {
                     if matches!(last.value.kind, ExprKind::Lambda { .. }) {
                         let rt = self.ty_of(recv).materialized();
-                        if !self.user_block_method(&rt, name) {
+                        // `fs.push({ |x| x * k })` on a list of blocks: the
+                        // block is the item, not a block for `push` to run
+                        let block_item = matches!(&rt, Type::List(el) if matches!(**el, Type::Fn(..))) && matches!(name.as_str(), "push" | "insert");
+                        if !block_item && !self.user_block_method(&rt, name) {
                             return self.block_method(recv, name, &args[..args.len() - 1], &last.value, e);
                         }
                     }
@@ -14760,6 +15170,13 @@ impl Gen {
                     Err(match self.fn_params.iter().find(|(p, l, _)| p == n && *l == b.line) {
                         // a parameter is made `var` in the signature
                         Some((_, _, t)) => err.with_help(format!("declare the parameter `var {}: {}` on line {} to change the caller's value, or copy it into a `var` of another name first", n, type_name(t), b.line)),
+                        // a part a pattern took out is a copy of it to read
+                        None if self.pattern_bound.contains(&(n.clone(), b.line)) => err.with_help(format!(
+                            "`{}` is the part the pattern on line {} took out, to read; to change it, change a `var` copy and put it back where it came from{}",
+                            n,
+                            b.line,
+                            if self.current_self == SelfKind::Mutate { ", or make the new whole and write `self = ...`" } else { "" }
+                        )),
                         None => err.with_help(format!("declare it with `var {} = ...` on line {}", n, b.line)),
                     })
                 }
@@ -16502,6 +16919,60 @@ fn expr_assigns(e: &Expr, name: &str) -> bool {
 
 fn block_mentions_self(b: &Block) -> bool {
     b.stmts.iter().any(|st| stmt_mentions(st, "self"))
+}
+
+/// Whether any expression in the block, at any depth, is one `f` says yes to.
+fn block_any_expr(b: &Block, f: &dyn Fn(&Expr) -> bool) -> bool {
+    b.stmts.iter().any(|st| stmt_any_expr(st, f))
+}
+
+fn stmt_any_expr(s: &Stmt, f: &dyn Fn(&Expr) -> bool) -> bool {
+    match s {
+        Stmt::Bind { value, .. } | Stmt::Var { value, .. } | Stmt::OpAssign { value, .. } | Stmt::Destructure { value, .. } | Stmt::Shared { value, .. } | Stmt::Yield { value, .. } => expr_any(value, f),
+        Stmt::FieldAssign { recv, value, .. } => expr_any(recv, f) || expr_any(value, f),
+        Stmt::IndexAssign { recv, index, value, .. } => expr_any(recv, f) || expr_any(index, f) || expr_any(value, f),
+        Stmt::Expr(e) => expr_any(e, f),
+        Stmt::Return { value, .. } => value.as_ref().map(|v| expr_any(v, f)).unwrap_or(false),
+        Stmt::While { cond, body } => expr_any(cond, f) || block_any_expr(body, f),
+        Stmt::For { iter, filter, body, .. } => expr_any(iter, f) || filter.as_ref().map(|x| expr_any(x, f)).unwrap_or(false) || block_any_expr(body, f),
+        Stmt::Assert { cond, .. } => expr_any(cond, f),
+        _ => false,
+    }
+}
+
+fn expr_any(e: &Expr, f: &dyn Fn(&Expr) -> bool) -> bool {
+    if f(e) {
+        return true;
+    }
+    let blk = |b: &Block| block_any_expr(b, f);
+    match &e.kind {
+        ExprKind::Str(pieces) => pieces.iter().any(|p| matches!(p, StrPiece::Expr(x) if expr_any(x, f))),
+        ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::SetLit(items) => items.iter().any(|i| expr_any(i, f)),
+        ExprKind::MapLit(pairs) => pairs.iter().any(|(k, v)| expr_any(k, f) || expr_any(v, f)),
+        ExprKind::Await(x) | ExprKind::Unary { expr: x, .. } | ExprKind::Some(x) | ExprKind::Ok(x) | ExprKind::Try(x) | ExprKind::Unwrap(x) | ExprKind::Puts(x) | ExprKind::Warn(x) => expr_any(x, f),
+        ExprKind::TupleIndex { recv, .. } => expr_any(recv, f),
+        ExprKind::Spawn(b) | ExprKind::Lambda { body: b, .. } => blk(b),
+        ExprKind::Range { lo, hi, .. } => expr_any(lo, f) || expr_any(hi, f),
+        ExprKind::Index { recv, index } => expr_any(recv, f) || expr_any(index, f),
+        ExprKind::Binary { lhs, rhs, .. } => expr_any(lhs, f) || expr_any(rhs, f),
+        ExprKind::Call { args, .. } => args.iter().any(|a| expr_any(&a.value, f)),
+        ExprKind::Method { recv, args, .. } => expr_any(recv, f) || args.iter().any(|a| expr_any(&a.value, f)),
+        ExprKind::If { branches, else_block } => branches.iter().any(|(c, b)| expr_any(c, f) || blk(b)) || else_block.as_ref().map(blk).unwrap_or(false),
+        ExprKind::Match { scrutinee, arms } => expr_any(scrutinee, f) || arms.iter().any(|a| a.guard.as_ref().map(|g| expr_any(g, f)).unwrap_or(false) || blk(&a.body)),
+        _ => false,
+    }
+}
+
+/// The name a place is reached through: `p` of `p.name`, `ps` of
+/// `ps[0].tags`, `self` of a field of `self`.
+fn expr_root(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Ident(n) => Some(n.clone()),
+        ExprKind::SelfRef => Some("self".to_string()),
+        ExprKind::Method { recv, args, .. } if args.is_empty() => expr_root(recv),
+        ExprKind::Index { recv, .. } | ExprKind::TupleIndex { recv, .. } => expr_root(recv),
+        _ => None,
+    }
 }
 
 fn expr_mentions(e: &Expr, name: &str) -> bool {

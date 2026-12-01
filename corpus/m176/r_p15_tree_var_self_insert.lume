@@ -1,0 +1,23 @@
+enum Tree:
+  Leaf
+  Node(left: Tree, value: Int, right: Tree)
+
+  def insert(var self, v: Int):
+    match self:
+      Leaf -> self = Node(Leaf, v, Leaf)
+      Node(l, x, r) ->
+        if v < x:
+          l.insert(v)
+        else:
+          r.insert(v)
+
+  def items -> [Int]:
+    match self:
+      Leaf -> []
+      Node(l, x, r) -> l.items + [x] + r.items
+
+def main:
+  var t = Tree.Leaf
+  for v in [5, 2, 8, 1]:
+    t.insert(v)
+  puts t.items

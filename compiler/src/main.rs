@@ -100,15 +100,200 @@ struct Compiled {
     rust: String,
     deps: Vec<(String, String)>,
     has_rust_blocks: bool,
+    /// each Lume file in the program, as its marks in `rust` name it, and its text
+    sources: Vec<(String, String)>,
 }
 
-fn rustc_failed_banner(has_rust_blocks: bool, file: &Path, tool: &str, err: &str) -> String {
-    let why = if has_rust_blocks {
-        "This program has `rust:` blocks; if the message below points inside one, the problem is in that Rust code. Otherwise it is a gap in the Lume compiler."
+/// Where Lume's bugs are reported.
+const ISSUES: &str = "https://github.com/Luxubu/lume/issues";
+
+/// What a failure of rustc, or of cargo, says to the reader.
+///
+/// A program Lume accepted whose Rust does not compile is Lume's bug, never
+/// the program's: the message says so, points at the Lume line the first
+/// error is in, and writes a report to send beside the program, in `.lume/`.
+/// rustc's own words are in the report, and shown here too with
+/// `LUME_RUSTC_ERRORS=1`. An error inside a `rust:` block is Rust the
+/// program wrote by hand, and rustc's message is shown whole.
+struct RustcFailure<'a> {
+    /// the program `lume` was given
+    program: &'a Path,
+    /// the file rustc was given: what its error locations name
+    generated: &'a Path,
+    rust: &'a str,
+    sources: &'a [(String, String)],
+    has_rust_blocks: bool,
+    /// `rustc`, or `cargo`
+    tool: &'a str,
+    err: &'a str,
+    /// the name the program's build goes by in `.lume/`
+    stem: &'a str,
+}
+
+impl RustcFailure<'_> {
+    fn message(&self) -> String {
+        let first = first_rustc_error(self.err, self.generated);
+        let place = first.as_ref().and_then(|(_, l)| *l).and_then(|l| lume_place(self.rust, self.sources, l));
+        if self.has_rust_blocks {
+            match &place {
+                Some((f, n, text)) if text.contains("rust:") || text.contains("rust(") => {
+                    return format!(
+                        "error: the Rust in the `rust:` block at {}:{} did not compile\n  help: that is Rust written by hand, outside what Lume checks; the lines {} names are in {}\n\n{} said:\n{}",
+                        f, n, self.tool, self.generated.shown(), self.tool, self.err
+                    );
+                }
+                None => {
+                    return format!(
+                        "error: the generated Rust did not compile. This program has `rust:` blocks; if the message below points inside one, the problem is in that Rust code. Otherwise it is a bug in Lume.\n  generated file: {}\n\n{} said:\n{}",
+                        self.generated.shown(), self.tool, self.err
+                    );
+                }
+                _ => {}
+            }
+        }
+        let mut out = String::from("error: Lume accepted this program, but the generated Rust did not compile\n");
+        if let Some((f, n, text)) = &place {
+            let num = n.to_string();
+            let pad = " ".repeat(num.len());
+            let start = text.len() - text.trim_start().len();
+            out.push_str(&format!("  --> {}:{}:{}\n{} |\n{} | {}\n{} | {}{}\n", f, n, start + 1, pad, num, text, pad, " ".repeat(start), "^".repeat(text.trim().chars().count().max(1))));
+        }
+        out.push_str("  This is a bug in Lume, not in your program: what Lume accepts, it should build.\n");
+        if let Some((headline, _)) = &first {
+            out.push_str(&format!("  {} said: {}\n", self.tool, headline));
+        }
+        if place.is_some() {
+            out.push_str("  help: until it is fixed, writing this line another way, in two steps or with a name for a part of it, often gets past it\n");
+        }
+        match self.write_report(&first, &place) {
+            Ok(report) => out.push_str(&format!(
+                "  help: please report it at {}, with {}: it holds what {} said, and the lines of your program around this one, so read it before you send it\n",
+                ISSUES, report.shown(), self.tool
+            )),
+            Err(_) => out.push_str(&format!("  help: please report it at {}, with what `LUME_RUSTC_ERRORS=1 lume ...` shows\n", ISSUES)),
+        }
+        if env::var("LUME_RUSTC_ERRORS").map(|v| v.trim() != "0").unwrap_or(false) {
+            out.push_str(&format!("\n{} said:\n{}", self.tool, self.err));
+        }
+        out
+    }
+
+    /// `.lume/<stem>-rustc-failure.md`: what a bug report wants.
+    fn write_report(&self, first: &Option<(String, Option<usize>)>, place: &Option<(String, usize, String)>) -> std::io::Result<PathBuf> {
+        let dir = self.program.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")).join(".lume");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("{}-rustc-failure.md", self.stem));
+        let rustc = Command::new("rustc").arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        let mut r = String::new();
+        r.push_str("# A program Lume accepted, whose Rust did not compile\n\n");
+        r.push_str(&format!(
+            "This is a bug in Lume. Please send this file to {}.\nIt holds lines of your program: read it first, and cut what you would rather not share.\nThe smallest program that still shows the error helps most.\n\n",
+            ISSUES
+        ));
+        r.push_str(&format!("- lume: {}\n- rustc: {}\n- on: {} {}\n- program: {}\n", env!("CARGO_PKG_VERSION"), rustc, env::consts::OS, env::consts::ARCH, self.program.shown()));
+        if let Some((f, n, _)) = place {
+            r.push_str(&format!("- at: {}:{}\n", f, n));
+        }
+        if let Some((f, n, _)) = place {
+            if let Some((_, src)) = self.sources.iter().find(|(name, _)| name == f) {
+                r.push_str("\n## The Lume around it\n\n```ruby\n");
+                let lines: Vec<&str> = src.lines().collect();
+                for i in n.saturating_sub(6)..(n + 5).min(lines.len()) {
+                    r.push_str(&format!("{}{:>4} | {}\n", if i + 1 == *n { ">" } else { " " }, i + 1, lines[i]));
+                }
+                r.push_str("```\n");
+            }
+        }
+        if let Some((_, Some(line))) = first {
+            let lines: Vec<&str> = self.rust.lines().collect();
+            r.push_str("\n## The Rust it made there\n\n```rust\n");
+            for i in line.saturating_sub(7)..(line + 6).min(lines.len()) {
+                let text = without_marks(lines[i]);
+                r.push_str(&format!("{}{:>6} | {}\n", if i + 1 == *line { ">" } else { " " }, i + 1, text.trim_end()));
+            }
+            r.push_str("```\n");
+        }
+        r.push_str(&format!("\n## What {} said\n\n```text\n{}\n```\n", self.tool, self.err.trim_end()));
+        fs::write(&path, r)?;
+        Ok(path)
+    }
+}
+
+/// For the suite only: with `LUME_RUSTC_FAILURE_TEST=1`, the program's
+/// first statement in its own file gets a line of Rust that cannot compile,
+/// so that what a gap in Lume looks like to its reader can be checked
+/// without keeping a gap in Lume to show it.
+fn broken_for_test(rust: &str) -> String {
+    let Some(f) = rust.find("/*@F") else { return rust.to_string() };
+    let Some(l) = rust[f..].find("/*@L").map(|l| f + l) else { return rust.to_string() };
+    let Some(end) = rust[l..].find("*/").map(|e| l + e + 2) else { return rust.to_string() };
+    format!("{}let _lume_test_broken: i64 = \"not a number\"; {}", &rust[..end], &rust[end..])
+}
+
+/// rustc's first error, as a line — `cannot move out of `x` (E0507)` — and
+/// the line of the generated file it is at, when it is there and not in a
+/// crate's own code.
+fn first_rustc_error(err: &str, generated: &Path) -> Option<(String, Option<usize>)> {
+    let lines: Vec<&str> = err.lines().collect();
+    let at = lines.iter().position(|l| l.starts_with("error") && !l.starts_with("error: could not compile") && !l.starts_with("error: aborting"))?;
+    let head = lines[at];
+    let headline = if let Some(rest) = head.strip_prefix("error[") {
+        match rest.split_once("]: ") {
+            Some((code, msg)) => format!("{} ({})", msg, code),
+            None => head.to_string(),
+        }
     } else {
-        "This is a gap in the Lume compiler, not necessarily in your program."
+        head.strip_prefix("error: ").unwrap_or(head).to_string()
     };
-    format!("error: the generated Rust did not compile. {}\n  generated file: {}\n\n{} said:\n{}", why, file.shown(), tool, err)
+    let name = generated.file_name();
+    let mut line = None;
+    for l in &lines[at + 1..] {
+        if l.starts_with("error") || l.starts_with("warning") {
+            break;
+        }
+        if let Some(loc) = l.trim_start().strip_prefix("--> ") {
+            let mut parts = loc.rsplitn(3, ':');
+            let (_col, n, file) = (parts.next(), parts.next(), parts.next());
+            if let (Some(n), Some(file)) = (n.and_then(|n| n.parse::<usize>().ok()), file) {
+                if Path::new(file).file_name() == name {
+                    line = Some(n);
+                }
+            }
+            break;
+        }
+    }
+    Some((headline, line))
+}
+
+/// The Lume file and line a line of the generated Rust came from, with that
+/// line's text: the last `/*@F file*/` and `/*@L n*/` marks at or before it,
+/// as the run-time table reads them.
+fn lume_place(rust: &str, sources: &[(String, String)], rust_line: usize) -> Option<(String, usize, String)> {
+    let mut file: Option<&str> = None;
+    let mut line = 0usize;
+    for text in rust.lines().take(rust_line) {
+        let mut rest = text;
+        while let Some(at) = rest.find("/*@") {
+            let after = &rest[at + 3..];
+            let Some(end) = after.find("*/") else { break };
+            let mark = &after[..end];
+            rest = &after[end + 2..];
+            if let Some(f) = mark.strip_prefix('F') {
+                file = Some(f);
+                line = 0;
+            } else if let Some(n) = mark.strip_prefix('L').and_then(|n| n.parse::<usize>().ok()) {
+                if file.is_some() {
+                    line = n;
+                }
+            }
+        }
+    }
+    let f = file?;
+    if line == 0 {
+        return None;
+    }
+    let (_, src) = sources.iter().find(|(n, _)| n == f)?;
+    Some((f.to_string(), line, src.lines().nth(line - 1).unwrap_or("").trim_end().to_string()))
 }
 
 /// Loads the entry file and its imports, compiles each module in dependency
@@ -285,7 +470,7 @@ fn compile_to_rust(path: &Path, test_mode: bool) -> Result<Compiled, String> {
         let own: Vec<&loader::Module> = modules.iter().filter(|m| !m.from_dependency).collect();
         rust.push_str(&test_runner(&own));
     }
-    Ok(Compiled { rust, deps, has_rust_blocks })
+    Ok(Compiled { rust, deps, has_rust_blocks, sources })
 }
 
 /// The table a failure at run time is looked up in: from the marks codegen
@@ -627,7 +812,8 @@ fn cargo_in(proj: &Path) -> Command {
 }
 
 /// Builds through cargo when the program imports Rust crates or uses async.
-fn build_with_cargo(path: &Path, rust: &str, deps: &[(String, String)], bin: &Path, has_rust_blocks: bool, mode: Mode) -> Result<(), String> {
+fn build_with_cargo(path: &Path, compiled: &Compiled, stem: &str, bin: &Path, mode: Mode) -> Result<(), String> {
+    let (rust, deps) = (&compiled.rust, &compiled.deps);
     let proj = write_cargo_project(path, deps)?;
     let src_dir = proj.join("src");
     fs::write(src_dir.join("main.rs"), rust).map_err(|e| format!("error: cannot write main.rs: {}", e))?;
@@ -644,7 +830,8 @@ fn build_with_cargo(path: &Path, rust: &str, deps: &[(String, String)], bin: &Pa
         .map_err(|e| format!("error: cannot run cargo: {}\n  help: install Rust from https://rustup.rs", e))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        return Err(rustc_failed_banner(has_rust_blocks, &src_dir.join("main.rs"), "cargo", &err));
+        let generated = src_dir.join("main.rs");
+        return Err(RustcFailure { program: path, generated: &generated, rust, sources: &compiled.sources, has_rust_blocks: compiled.has_rust_blocks, tool: "cargo", err: &err, stem }.message());
     }
     let built = shared_target_dir().join(profile).join(format!("{}{}", cargo_bin_name(path), env::consts::EXE_SUFFIX));
     // copied beside it, then renamed over it: a new file, never the old one
@@ -772,13 +959,16 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool, test_mode: bool, mode: 
     // warnings are shown when the program is compiled, as cargo shows them,
     // not again on every run of a program that has not changed
     let (compiled, warnings) = diag::collecting(|| compile_to_rust(path, test_mode));
-    let compiled = compiled?;
+    let mut compiled = compiled?;
+    if env::var("LUME_RUSTC_FAILURE_TEST").is_ok() {
+        compiled.rust = broken_for_test(&compiled.rust);
+    }
     let show_warnings = || {
         for w in &warnings {
             eprint!("{}", w);
         }
     };
-    let rust = compiled.rust;
+    let rust = compiled.rust.clone();
     let mut stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("out".into());
     if test_mode {
         stem.push_str("-test");
@@ -805,7 +995,7 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool, test_mode: bool, mode: 
     show_warnings();
 
     if !compiled.deps.is_empty() {
-        build_with_cargo(path, &rust, &compiled.deps, &bin, compiled.has_rust_blocks, mode)?;
+        build_with_cargo(path, &compiled, &stem, &bin, mode)?;
         let _ = fs::write(&stamp_path, &stamp);
         if !quiet {
             eprintln!("compiled {} -> {} in {:.2}s (cargo, {} crate{})", path.shown(), bin.shown(), t0.elapsed().as_secs_f64(), compiled.deps.len(), if compiled.deps.len() == 1 { "" } else { "s" });
@@ -839,7 +1029,7 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool, test_mode: bool, mode: 
         .map_err(|e| format!("error: cannot run rustc: {}\n  help: install Rust from https://rustup.rs", e))?;
     if !status.status.success() {
         let err = String::from_utf8_lossy(&status.stderr);
-        return Err(rustc_failed_banner(compiled.has_rust_blocks, &rs_path, "rustc", &err));
+        return Err(RustcFailure { program: path, generated: &rs_path, rust: &compiled.rust, sources: &compiled.sources, has_rust_blocks: compiled.has_rust_blocks, tool: "rustc", err: &err, stem: &stem }.message());
     }
     let _ = fs::write(&stamp_path, &stamp);
     if !quiet {

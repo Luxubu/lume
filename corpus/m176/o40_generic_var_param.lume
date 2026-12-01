@@ -1,0 +1,32 @@
+def push_twice[T](var xs: [T], x: T):
+  xs.push(x)
+  xs.push(x)
+
+def swap_first[T](var xs: [T], var ys: [T]):
+  if xs.empty? or ys.empty?:
+    return
+  a = xs.at(0)
+  xs[0] = ys.at(0)
+  ys[0] = a
+
+def last_or[T](xs: [T], d: T) -> T:
+  match xs.last:
+    Some(v) -> v
+    None -> d
+
+def main:
+  var a = ["p"]
+  push_twice(a, "q")
+  puts a
+  var b = [[1]]
+  push_twice(b, [2])
+  puts b
+  var c = ["z"]
+  swap_first(a, c)
+  puts a
+  puts c
+  puts last_or(a, "none")
+  e: [Str] = []
+  puts last_or(e, "none")
+  d = "dflt"
+  puts last_or(e, d) + d

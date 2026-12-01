@@ -1,0 +1,7 @@
+struct P:
+  name: Str
+
+def main:
+  var p = P("ab")
+  p.name += "!"
+  puts p.name

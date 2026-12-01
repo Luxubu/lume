@@ -1,0 +1,5 @@
+def main:
+  var ws = ["a", "b"]
+  for var w in ws:
+    w = w.upcase
+  puts ws

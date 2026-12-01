@@ -1,0 +1,13 @@
+warning: `list` holds values of different types behind `Shape`, so calls on its items go through a pointer
+  --> corpus/m176/o19_interfaces_owned.lume:39:3
+   |
+39 |   list: [Shape] = [r, Sq(1, "tiny")]
+   |   ^
+  help: fine for most code; use a single concrete type or an enum if this is a hot loop
+r/x
+sq
+19
+["r", "x"]
+r/x,tiny
+2
+exit: 0

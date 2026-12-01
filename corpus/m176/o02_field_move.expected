@@ -1,0 +1,8 @@
+Badge(label: "Ada", tags: ["math", "code"])
+Person(name: "Ada", tags: ["math", "code"], age: 36)
+Ada 2
+Person(name: "Ada", tags: ["math", "code"], age: 37)
+["math", "code"]
+["math", "code", "chess"]
+["Ada", "Ada", "Ada"]
+exit: 0

@@ -1,0 +1,31 @@
+struct Inv:
+  items: [Str]
+  count: Int
+
+def add(var inv: Inv, x: Str):
+  inv.items.push(x)
+  inv.count += 1
+
+def add_all(var xs: [Str], ys: [Str]):
+  for y in ys:
+    xs.push(y)
+
+def main:
+  var inv = Inv([], 0)
+  name = "apple"
+  add(inv, name)
+  add(inv, name + "2")
+  puts inv
+  puts name
+  var a = ["x"]
+  b = ["y", "z"]
+  add_all(a, b)
+  add_all(a, a)
+  puts a
+  puts b
+  var c = a
+  add_all(c, ["w"])
+  puts a.len
+  puts c.len
+  add_all(inv.items, b)
+  puts inv.items

@@ -1,0 +1,9 @@
+struct Doc:
+  text: Str
+
+def main:
+  var d = Doc("a")
+  parts = ["b", "c"]
+  for p in parts:
+    d.text += p
+  puts d

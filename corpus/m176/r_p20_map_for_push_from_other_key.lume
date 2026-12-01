@@ -1,0 +1,5 @@
+def main:
+  var m: {Str: [Int]} = {"a": [1, 2], "b": []}
+  for x in m["a"].or([]):
+    m["b"].push(x)
+  puts m

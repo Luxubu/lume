@@ -1,0 +1,29 @@
+struct Item:
+  name: Str
+  tags: [Str]
+
+def combine(a: Item, b: Item) -> Str = "#{a.name}+#{b.name}:#{a.tags.len + b.tags.len}"
+
+def pair(a: Str, b: Str) -> Str = a + "/" + b
+
+def keep(a: [Str], b: [Str]) -> [Str]:
+  var out = a
+  for x in b:
+    out.push(x)
+  out
+
+def wrap(a: Str, b: Str) -> Item = Item(name: a, tags: [b, a])
+
+def main:
+  it = Item(name: "pen", tags: ["blue", "cheap"])
+  puts combine(it, it)
+  s = "hi"
+  puts pair(s, s)
+  puts pair(s, s + "!")
+  xs = ["a", "b"]
+  ys = keep(xs, xs)
+  puts ys
+  puts xs
+  puts it.name
+  puts wrap(s, s)
+  puts s

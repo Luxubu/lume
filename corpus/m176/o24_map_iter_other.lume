@@ -1,0 +1,22 @@
+struct Acct:
+  owner: Str
+  bal: Int
+
+def main:
+  accts = {"a1": Acct("ann", 10), "a2": Acct("bo", 5)}
+  rates = {"ann": 2, "bo": 3}
+  var out: {Str: Acct} = {}
+  for id, a in accts:
+    r = rates[a.owner].or(1)
+    out[id] = Acct(a.owner, a.bal * r)
+  puts out
+  puts accts
+  var merged = accts.merge(out)
+  merged["a3"] = Acct("cy", 0)
+  puts merged.keys
+  puts accts.len
+  total = accts.values.map(_.bal).sum + out.values.map(_.bal).sum
+  puts total
+  for id, a in out:
+    if accts[id].map(_.bal).or(0) < a.bal:
+      puts "#{id} grew"

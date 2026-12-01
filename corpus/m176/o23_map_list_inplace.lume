@@ -1,0 +1,22 @@
+def main:
+  var m: {Str: [Str]} = {"a": ["x"], "b": []}
+  m["a"].push("y")
+  m["b"].push("z")
+  m["c"].push("new")
+  puts m
+  var nums: {Int: [Int]} = {}
+  for i in 1..6:
+    nums[i % 3].push(i)
+  puts nums
+  for k in nums.keys:
+    nums[k] = nums[k].or([]).map { |x| x * 10 }.to_list
+  puts nums
+  var tally: {Str: Int} = {}
+  words = "the cat the dog the end".split(" ").to_list
+  for w in words:
+    tally[w] = tally[w].or(0) + 1
+  puts tally
+  puts words.len
+  big = tally.filter { |k, v| v > 1 }
+  puts big
+  puts tally.len

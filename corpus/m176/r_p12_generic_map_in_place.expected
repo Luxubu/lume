@@ -1,0 +1,3 @@
+Stack(items: ["aa", "bb"])
+Stack(items: ["AA", "BB"])
+exit: 0

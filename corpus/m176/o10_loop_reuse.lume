@@ -1,0 +1,30 @@
+def total(xs: [Int]) -> Int:
+  var t = 0
+  for x in xs:
+    t += x
+  t
+
+def main:
+  words = ["aa", "b", "ccc"]
+  var lens: [Int] = []
+  for w in words:
+    lens.push(w.len)
+  for w in words:
+    puts w
+  joined = words.join("-")
+  puts joined
+  puts total(lens) + total(lens)
+  var acc: [Str] = []
+  for round in 1..2:
+    for w in words:
+      acc.push(w + round.to_s)
+  puts acc
+  grid = [[1, 2], [3], []]
+  for row in grid:
+    puts row.len
+  flat = grid.flatten
+  puts flat
+  puts grid
+  for row in grid:
+    for x in row:
+      puts x * 10

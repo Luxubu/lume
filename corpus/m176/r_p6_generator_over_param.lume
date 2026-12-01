@@ -1,0 +1,12 @@
+struct U:
+  name: Str
+
+def names(us: [U]) -> Iterator[Str]:
+  for u in us:
+    yield u.name
+
+def main:
+  us = [U("a"), U("b")]
+  for n in names(us):
+    puts n
+  puts us.len

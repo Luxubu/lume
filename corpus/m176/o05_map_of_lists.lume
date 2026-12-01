@@ -1,0 +1,22 @@
+def main:
+  var idx: {Str: [Int]} = {}
+  words = ["a", "b", "a", "c", "b", "a"]
+  for i, w in words.enumerate:
+    idx[w].push(i)
+  puts idx
+  list_a = idx["a"].or([])
+  puts list_a
+  var copy = idx
+  copy["a"].push(99)
+  puts idx["a"].or([]).len
+  puts copy["a"].or([]).len
+  for k, v in idx:
+    puts "#{k}: #{v.sum}"
+  var totals: {Str: Int} = {}
+  for k, v in copy:
+    totals[k] = v.len + idx[k].or([]).len
+  puts totals
+  key = "z"
+  idx[key] = [1]
+  puts key
+  puts idx.keys

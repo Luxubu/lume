@@ -1,0 +1,2 @@
+Stack(items: ["aa", "bb"])
+Stack(items: ["AA", "BB"])

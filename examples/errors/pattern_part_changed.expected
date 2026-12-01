@@ -1,0 +1,6 @@
+error: `l` is immutable, but `insert` changes it
+  --> examples/errors/pattern_part_changed.lume:12:12
+   |
+12 |           l.insert(v)
+   |            ^
+  help: `l` is the part the pattern on line 10 took out, to read; to change it, change a `var` copy and put it back where it came from, or make the new whole and write `self = ...`

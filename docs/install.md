@@ -47,6 +47,37 @@ time — tokio for `async` — which takes a few seconds once.
 beside it — the VS Code extension, a `rust:` block, the Rust Lume writes —
 are outside the promise. [What is settled](stability.md) says which.
 
+## A ready-built compiler
+
+Each release from 1.9.0 on has the compiler ready-built on its GitHub
+release page, so building it is a step you can skip. You still need Rust,
+because the compiler hands its output to `rustc`:
+
+| machine | archive |
+|---|---|
+| Linux, x86-64 | `lume-<version>-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS, Apple silicon | `lume-<version>-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `lume-<version>-x86_64-apple-darwin.tar.gz` |
+| Windows, x86-64 | `lume-<version>-x86_64-pc-windows-msvc.zip` |
+
+Each has a `.sha256` beside it. Unpack it, and put `lume` somewhere on your
+`PATH`:
+
+```sh
+tar -xzf lume-1.9.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c lume-1.9.0-aarch64-apple-darwin.tar.gz.sha256
+cp lume-1.9.0-aarch64-apple-darwin/lume ~/.local/bin/
+```
+
+On macOS, a file a browser downloaded is held back until you say it may
+run, as the binary is not signed by Apple. `xattr -d com.apple.quarantine
+~/.local/bin/lume` says so. A file `curl` or `gh release download` fetched
+is not held back.
+
+The archives are made by `.github/workflows/release.yml` when a tag is
+pushed, with `tools/package.sh`, which also packs a compiler you built
+yourself.
+
 ## Without installing
 
 If you would rather not copy anything:
@@ -91,6 +122,15 @@ signal stops — killed, or crashed — is named with the signal,
 
 Warnings are shown when a program is compiled, as cargo shows them, not
 again each time an unchanged program runs. `lume check` always shows them.
+
+**A program Lume accepted should always build.** When its Rust does not
+compile, that is a bug in Lume, and the message says so: it names the Lume
+line the first error is at, what rustc said in a line, and a report it
+wrote beside the program, `.lume/<name>-rustc-failure.md`, with rustc's
+whole message, the Rust it made there and the lines of your program around
+it, to send to [the issues page](https://github.com/Luxubu/lume/issues).
+`LUME_RUSTC_ERRORS=1` prints rustc's message too. An error inside a `rust:`
+block is Rust written by hand, and is shown as rustc gives it.
 
 **Rebuilding after an edit** takes about 0.75 s for a 9,000-line program and
 1.6 s for 27,000 lines: Lume's own work is a small part of that (0.15 s at

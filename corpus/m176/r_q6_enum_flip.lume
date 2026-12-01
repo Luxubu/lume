@@ -1,0 +1,13 @@
+enum Light:
+  Red
+  Green
+
+  def flip(var self):
+    match self:
+      Red -> self = Green
+      Green -> self = Red
+
+def main:
+  var l = Light.Red
+  l.flip
+  puts l

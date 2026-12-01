@@ -1,0 +1,10 @@
+struct P:
+  n: Int
+
+  def reset(var self):
+    self = P(0)
+
+def main:
+  var p = P(5)
+  p.reset
+  puts p

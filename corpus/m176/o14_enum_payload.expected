@@ -1,0 +1,9 @@
+text hi (2)
+batch a+b (2)
+["a", "b"]
+Batch(items: ["a", "b"])
+quit (0)
+x
+Batch(items: ["x"])
+true
+exit: 0

@@ -1,0 +1,41 @@
+interface Shape:
+  def area -> Int
+  def name -> Str
+
+struct Sq:
+  side: Int
+  tag: Str
+  def area -> Int = side * side
+  def name -> Str = tag
+
+struct Rect:
+  w: Int
+  h: Int
+  labels: [Str]
+  def area -> Int = w * h
+  def name -> Str = labels.join("/")
+
+struct Scene:
+  shapes: [Shape]
+  hero: Shape
+
+def biggest(xs: [Shape]) -> Str:
+  var best = ""
+  var ba = 0
+  for s in xs:
+    if s.area > ba:
+      ba = s.area
+      best = s.name
+  best
+
+def main:
+  sq = Sq(3, "sq")
+  r = Rect(2, 5, ["r", "x"])
+  sc = Scene(shapes: [sq, r], hero: sq)
+  puts biggest(sc.shapes)
+  puts sc.hero.name
+  puts sq.area + r.area
+  puts r.labels
+  list: [Shape] = [r, Sq(1, "tiny")]
+  puts list.map(_.name).join(",")
+  puts sc.shapes.len

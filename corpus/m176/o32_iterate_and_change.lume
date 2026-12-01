@@ -1,0 +1,18 @@
+def main:
+  var xs = [1, 2, 3]
+  for x in xs:
+    if x > 1:
+      xs.push(x * 10)
+  puts xs
+  var ys = [1, 2]
+  for y in ys:
+    ys = ys + [y]
+  puts ys
+  var m = {"a": 1, "b": 2}
+  for k, v in m:
+    m[k] = v * 100
+    m[k + k] = v
+  puts m
+  var zs = [5, 6]
+  zs.each { |z| zs.push(z + 1) }
+  puts zs

@@ -1,0 +1,6 @@
+error: `next` is the keyword that moves a loop on to its next turn, so it is not a value
+  --> examples/errors/next_as_value.lume:7:22
+  |
+7 |   def after -> Int = next
+  |                      ^
+  help: a field or method named `next` is reached through its value: `self.next` inside the type, `node.next` outside

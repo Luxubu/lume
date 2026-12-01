@@ -1,0 +1,8 @@
+def each(xs: [Int], f: (Int) -> ()):
+  for x in xs:
+    f(x)
+
+def main:
+  var xs = [1, 2]
+  each(xs) { |x| xs.push(x * 10) }
+  puts xs

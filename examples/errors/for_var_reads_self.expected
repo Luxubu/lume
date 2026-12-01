@@ -1,0 +1,6 @@
+error: `for var c` changes the items of `cells` in place, so the loop cannot also read `self`, through `size`
+  --> examples/errors/for_var_reads_self.lume:12:5
+   |
+12 |     for var c in cells:
+   |     ^
+  help: work out what it needs from `cells` before the loop, or walk its positions: `for i in 0...cells.len:` and change `cells[i]`

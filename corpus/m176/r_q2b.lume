@@ -1,0 +1,10 @@
+struct Doc:
+  tags: [Str]
+
+  def tag(var self, t: Str):
+    tags += [t]
+
+def main:
+  var d = Doc([])
+  d.tag("x")
+  puts d

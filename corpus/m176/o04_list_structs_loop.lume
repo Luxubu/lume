@@ -1,0 +1,33 @@
+struct Task:
+  title: Str
+  done: Bool
+  notes: [Str]
+
+  def finish(var self, note: Str):
+    done = true
+    notes.push(note)
+
+def titles(ts: [Task]) -> [Str]:
+  var out: [Str] = []
+  for t in ts:
+    out.push(t.title)
+  out
+
+def main:
+  var tasks = [Task("wash", false, []), Task("cook", false, ["salt"]), Task("eat", true, [])]
+  for t in tasks:
+    puts "#{t.title} #{t.done}"
+  for var t in tasks:
+    if not t.done:
+      t.finish("ok " + t.title)
+  puts tasks.map(_.notes.len).to_list
+  tasks[0].title = "scrub"
+  tasks[2].finish("late")
+  puts titles(tasks)
+  kept = tasks
+  puts kept.len
+  head = kept[0]
+  match head:
+    Some(t) -> puts t.notes
+    None -> puts "none"
+  puts kept.at(1).notes

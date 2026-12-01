@@ -1,0 +1,15 @@
+struct Bag:
+  items: [Str]
+  extra: [Str]
+
+  def add_from(var self, xs: [Str]):
+    for x in xs:
+      items.push(x)
+
+  def absorb_extra(var self):
+    add_from(extra)
+
+def main:
+  var b = Bag(["a"], ["b", "c"])
+  b.absorb_extra
+  puts b.items

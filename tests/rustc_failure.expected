@@ -1,0 +1,23 @@
+error: Lume accepted this program, but the generated Rust did not compile
+  --> gap.lume:6:3
+  |
+6 |   sum = prices.sum
+  |   ^^^^^^^^^^^^^^^^
+  This is a bug in Lume, not in your program: what Lume accepts, it should build.
+  rustc said: mismatched types (E0308)
+  help: until it is fixed, writing this line another way, in two steps or with a name for a part of it, often gets past it
+  help: please report it at https://github.com/Luxubu/lume/issues, with .lume/gap-rustc-failure.md: it holds what rustc said, and the lines of your program around this one, so read it before you send it
+exit: 1
+-- the report
+# A program Lume accepted, whose Rust did not compile
+- program: gap.lume
+- at: gap.lume:6
+## The Lume around it
+>   6 |   sum = prices.sum
+## The Rust it made there
+> (its line) | let _lume_test_broken: i64 = "not a number";     let sum = (prices).lume_sum();
+## What rustc said
+-- a rust: block
+error: the Rust in the `rust:` block at hand.lume:5 did not compile
+  help: that is Rust written by hand, outside what Lume checks; the lines rustc names are in .lume/hand.rs
+exit: 1

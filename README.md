@@ -1,24 +1,50 @@
 # Lume
 
-Ruby's feel and Nim's terseness on the surface, Gleam's discipline in the rules,
-Rust's memory model and speed underneath.
+**Write it like Ruby. Ship it like Rust.**
+
+Lume is a programming language for people who know Ruby or Python and need
+Rust's speed, mostly for backend services. You write indentation, blocks
+and types that are worked out for you; Lume compiles that to Rust, and
+`rustc` makes a native binary. There is no garbage collector and no
+interpreter, you never write `&`, `.clone()` or a lifetime, and every crate
+on crates.io is one `import rust.<crate>` away.
 
 ```ruby
-def fib(n: Int) -> Int:
-  if n < 2: n
-  else: fib(n - 1) + fib(n - 2)
+import http
+import json
 
-def main:
-  for i in 0..10:
-    puts "fib(#{i}) = #{fib(i)}"
+struct Order:
+  id: Int
+  dish: Str
+  table: Int
+
+def answer(req: http.Incoming, orders: [Order]) -> http.Reply:
+  match (req.method, req.path.split("/").reject(_.empty?).to_list):
+    ("GET", ["orders"]) -> http.reply_json(200, orders.to_json)
+    ("GET", ["orders", id]) ->
+      match orders.find { |o| o.id.to_s == id }:
+        Some(o) -> http.reply_json(200, o.to_json)
+        None    -> http.reply(404, "no order #{id}")
+    _ -> http.reply(404, "nothing at #{req.path}")
+
+def main -> () or Error:
+  orders = [Order(id: 1, dish: "soup", table: 4), Order(id: 2, dish: "pie", table: 9)]
+  server = http.listen("127.0.0.1:8080")?
+  puts "listening on http://#{server.address}"
+  for req in server.requests:
+    req.respond(answer(req, orders))?
+  ()
 ```
 
-Lume compiles to Rust, and `rustc` compiles that to a native binary. No garbage
-collector, no interpreter, no runtime. `fib(35)` runs in about 30 ms; the same
-program takes about 1 s in Python and 1.4 s in Ruby.
+```
+$ lume build main.lume -o orders     # a 1 MB binary, nothing to install beside it
+$ curl localhost:8080/orders/2
+{"id":2,"dish":"pie","table":9}
+```
 
-The language design lives in the [Lume Language Design](https://claude.ai/code/artifact/1872fe63-1816-4b1e-9983-dec2774382fb)
-document. This repository is the compiler and the examples.
+*Which Lume?* This one is a compiled programming language, whose files end
+in `.lume`. It is not Lume the static site generator for Deno, nor Lume the
+virtual machine tool for macOS.
 
 ## Start here
 
@@ -27,30 +53,70 @@ document. This repository is the compiler and the examples.
 lume run examples/fib.lume
 ```
 
+Lume compiles through Rust, so it needs a Rust toolchain
+([rustup.rs](https://rustup.rs)) wherever you build. A program you build
+needs nothing. There are also [ready-built compilers](docs/install.md#a-ready-built-compiler)
+for Linux, macOS and Windows on each release.
+
 Then:
 
-- **[A tour of Lume](docs/tour.md)** — the language in half an hour.
-- **[The reference](docs/README.md)** — how a value prints, what `pad` fills,
+- **[Coming from Ruby or Python](docs/from-ruby-or-python.md)**: what carries
+  over, what is different, and the path to a service in production.
+- **[A tour of Lume](docs/tour.md)**: the language in half an hour.
+- **[The tutorial](docs/tutorial/README.md)**: twenty-seven lunch-sized
+  chapters, from hello to a web service.
+- **[The reference](docs/README.md)**: how a value prints, what `pad` fills,
   which methods a list has, the precedence table.
-- **[The examples](docs/examples.md)** — 7,000 lines of working programs, in a
+- **[The examples](docs/examples.md)**: 7,000 lines of working programs, in a
   reading order.
-- **[Installing](docs/install.md)** — and what each command does.
-- **[Changes](CHANGELOG.md)** — what each release holds; 1.9.0 is the latest.
-- **[What is settled](docs/stability.md)** — the parts you can build on,
+- **[Installing](docs/install.md)**, and what each command does.
+- **[Changes](CHANGELOG.md)**: what each release holds; 1.9.0 is the latest.
+- **[What is settled](docs/stability.md)**: the parts you can build on,
   what the promise does not cover, and how a settled part is allowed to
   change.
-- **[Lume on macOS, for a real app](docs/macos.md)** — from nothing
+- **[Lume on macOS, for a real app](docs/macos.md)**: from nothing
   installed to a service built for release and run by `launchd`.
 
 Every example in the documentation is compiled, run, and checked against the
 output it claims, by `tests/docs.sh`. An answer that stops being true fails
 the build.
 
+## Why Lume, and not…
+
+**Rust itself.** Lume gives you Rust's results: its speed, its memory without
+a collector, its crates, its deployment. You don't pay for them in ownership,
+borrowing and lifetimes, which Lume works out for you. If you already enjoy
+writing Rust, keep writing Rust. Lume's output is plain Rust you can read,
+and a `rust:` block takes Rust written by hand where you need it.
+
+**Crystal**, the closest relative: Ruby-like and compiled. Crystal has a
+garbage collector, its own runtime and its own library ecosystem. Lume has no
+collector and no runtime, and uses Rust's ecosystem directly. A failure is a
+value (`T or Error`) rather than an exception, and a missing value is a `T?`
+rather than a `nil` that can turn up anywhere.
+
+**Go**: a fast compiler, a mature ecosystem and a simple language. Lume reads
+closer to Ruby and Python, has no `nil` and no collector's pauses, and
+checks more before a program runs: every case of an `enum` matched, and every
+failure handled or handed on.
+
+**Ruby or Python with a Rust extension**: two languages, a boundary between
+them, and the slow part is still the part you didn't rewrite. A Lume program
+is one language, fast all the way through.
+
+**What you give up**, said plainly in
+[Coming from Ruby or Python](docs/from-ruby-or-python.md#what-you-give-up):
+a compile step, a Rust toolchain where you build, a small ecosystem of Lume
+packages (the crates make up for most of it), and a young language that is
+largely one person's work.
+
 ## What it is
 
 Lume is a compiled language. Indentation makes blocks, types are inferred and
-written where they help, and there is no garbage collector and no runtime —
-ownership is worked out at compile time and the output is a native binary.
+written where they help, and there is no garbage collector and no runtime.
+Ownership is worked out at compile time, and the output is a native binary.
+`fib(35)` runs in about 30 ms; the same program takes about 1 s in Python
+and 1.4 s in Ruby.
 
 ```ruby
 struct Record:
@@ -269,3 +335,14 @@ examples/tests/          files with `test` blocks; expected `lume test` output
 examples/fmt/            badly spaced input; expected `lume fmt` output
 examples/errors/         programs that must keep failing, with good messages
 ```
+
+## Licence
+
+Lume is free to use, change and share, under either of
+
+- the [Apache License, Version 2.0](LICENSE-APACHE), or
+- the [MIT licence](LICENSE-MIT),
+
+at your choice, as Rust itself is. Unless you say otherwise, anything you
+send to be included in Lume is offered under the same two licences, with no
+other terms.

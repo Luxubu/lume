@@ -1,0 +1,7 @@
+error: interface method `bump` needs a return type
+  --> corpus/m176/o41_interface_var_self.lume:2:3
+  |
+2 |   def bump(var self)
+  |   ^
+  help: there is no body to infer it from: `def area -> Float`, or `def reset(var self) -> ()` for one that gives nothing
+exit: 1

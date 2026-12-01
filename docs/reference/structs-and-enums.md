@@ -281,7 +281,40 @@ def main:
   puts o.log     #=> ["restocked"]
 ```
 
-Without it, the assignment is refused where it happens:
+**`self = ...` replaces the whole value** the method was called on, as an
+enum's state machine wants. A name a `match` arm took out of `self` is a copy
+of that part, so the arm can use it after:
+
+```lume
+enum Door:
+  Open
+  Shut
+  Locked(code: Str)
+
+  def lock(var self, code: Str):
+    match self:
+      Shut -> self = Locked(code)
+      _    -> ()
+
+  def unlock(var self, attempt: Str) -> Bool:
+    match self:
+      Locked(code) ->
+        if code == attempt:
+          self = Shut
+          return true
+        false
+      _ -> false
+
+def main:
+  var d = Door.Shut
+  d.lock("1234")
+  puts d                    #=> Locked(code: "1234")
+  puts d.unlock("0000")     #=> false
+  puts d.unlock("1234")     #=> true
+  puts d                    #=> Shut
+```
+
+Without `var self`, the assignment is refused where it happens:
 
 ```lume-bad
 struct Counter:

@@ -1,0 +1,30 @@
+struct Holder[T]:
+  item: T
+  history: [T]
+
+  def swap(var self, x: T) -> T:
+    old = item
+    history.push(old)
+    item = x
+    history.at(history.len - 1)
+
+def dup[T](x: T) -> [T] = [x, x]
+def pick[T](a: T, b: T, first: Bool) -> T = if first: a else: b
+
+def main:
+  var h = Holder(item: "a", history: [])
+  puts h.swap("b")
+  puts h.swap("c")
+  puts h
+  s = "word"
+  puts dup(s)
+  puts s
+  xs = [1, 2]
+  puts dup(xs)
+  puts pick(xs, [9], false)
+  puts pick(s, "other", true)
+  puts xs
+  var hl = Holder(item: [1], history: [])
+  got = hl.swap([2, 3])
+  puts got
+  puts hl.history

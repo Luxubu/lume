@@ -1,0 +1,30 @@
+def each_pair(xs: [Int], ys: [Int], f: (Int, Int) -> ()):
+  for x in xs:
+    for y in ys:
+      f(x, y)
+
+struct Counter:
+  n: Int
+  hist: [Int]
+
+  def bump(var self, by: Int):
+    n += by
+    hist.push(n)
+
+def main:
+  var total = 0
+  xs = [1, 2]
+  ys = [10, 20]
+  xs.each { |x| ys.each { |y| total += x * y } }
+  puts total
+  var c = Counter(0, [])
+  each_pair(xs, ys) { |x, y| c.bump(x + y) }
+  puts c
+  var names: [Str] = []
+  xs.each do |x|
+    ys.each do |y|
+      names.push("#{x}-#{y}")
+  puts names
+  var seen: {Int} = {}
+  each_pair(xs, xs) { |a, b| seen.add(a * b) }
+  puts seen

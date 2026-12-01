@@ -1,0 +1,8 @@
+struct C:
+  n: Int
+
+def main:
+  var cs = [C(1), C(2)]
+  for var c in cs:
+    c.n += cs.len
+  puts cs

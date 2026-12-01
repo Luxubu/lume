@@ -1,0 +1,10 @@
+["bad", "evil"]
+bad: long=true,ok=false
+good: long=true,ok=true
+no: long=false,ok=true
+hello!
+hello
+[10, 20, 30]
+true
+2
+exit: 0

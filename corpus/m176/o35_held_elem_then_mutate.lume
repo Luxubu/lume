@@ -1,0 +1,32 @@
+def main:
+  var words = ["pear", "fig"]
+  head = words.first.or("")
+  words.push("kiwi")
+  words[0] = "plum"
+  puts head
+  longest = words.max_by { |w| w.len }.or("")
+  words.push("banana")
+  puts longest
+  item = words.at(1)
+  gone = words.remove_at(1)
+  puts item + gone
+  var line = "alpha beta gamma"
+  parts = line.split(" ")
+  took = parts.at(1)
+  line = "zzz"
+  puts took
+  puts parts.len
+  var text = "one two"
+  w0 = text.split(" ").at(0)
+  text += " three"
+  puts w0
+  puts text
+  var a = "short"
+  var b = "longer"
+  best = if a.len > b.len: a else: b
+  b = "x"
+  puts best
+  puts a + b
+  sl = line[0..1]
+  line = "q"
+  puts sl + line

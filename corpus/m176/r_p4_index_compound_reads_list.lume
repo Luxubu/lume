@@ -1,0 +1,7 @@
+struct P:
+  hp: Int
+
+def main:
+  var ps = [P(1), P(10)]
+  ps[0].hp += ps.at(1).hp
+  puts ps

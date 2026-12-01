@@ -1,0 +1,23 @@
+struct Person:
+  name: Str
+  tags: [Str]
+  score: Int
+
+enum Ev:
+  Joined(who: Str, n: Int)
+
+def main:
+  p = Person("ann", ["a", "b"], 1)
+  q = Person(name: p.name, tags: p.tags, score: p.tags.len)
+  puts q
+  r = Person(name: q.name + q.name, tags: q.tags + [q.name], score: q.score)
+  puts r
+  e = Joined(r.name, r.name.len)
+  puts e
+  t = (r.tags, r.tags.len, r)
+  puts t
+  s = Person(name: "s", tags: [], score: 0)
+  pair = [s, s]
+  puts pair.len
+  m = {s.name: s}
+  puts m

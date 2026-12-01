@@ -34,3 +34,21 @@ it is the regression test written while fixing finding 3, every block method
 over every item shape (225 cells). `*.exp` files are the reviewer's
 hand-computed expectations, kept as evidence; `*.expected` is what the suite
 compares.
+
+## m176/ — ownership review round
+
+Forty-six programs (`o*.lume`) by a reviewer who learned Lume from the
+README, the tour and the reference alone, aimed at what a compiler that
+works out ownership could get wrong: a value used twice in a call, fields
+moved out of a value still in use, blocks that capture and change, `for var`,
+`match` arms that change what they match, maps of lists, generics,
+recursion. Their first run: 33 ok, 9 rustc leaks, 4 Lume errors (3 of them
+doubtful), 0 crashes. Cut down, with 38 more probes (`r_*.lume`), the leaks
+were nine causes, and one change was silently lost: `self = ...` in a `var
+self` method. Every cause is fixed (milestone 176); a `for var` whose body
+reads the list it changes is now refused with a way that works.
+`REPORT.md` is the reviewer's report; `BRIEF.md` is what they were asked.
+The `o09`, `o27`, `o29` and `o30` here are their first tries, refused then,
+running now. `*.exp` are their hand-computed outputs (`o46.exp` has a slip
+of theirs: `r_p3` expects what Lume prints); `*.expected` is what the suite
+compares.

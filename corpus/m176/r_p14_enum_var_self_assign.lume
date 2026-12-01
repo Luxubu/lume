@@ -1,0 +1,15 @@
+enum Count:
+  Zero
+  Some2(n: Int, tag: Str)
+
+  def bump(var self):
+    match self:
+      Zero -> self = Some2(1, "first")
+      Some2(n, tag) -> self = Some2(n + 1, tag + "+")
+
+def main:
+  var c = Count.Zero
+  c.bump
+  c.bump
+  c.bump
+  puts c

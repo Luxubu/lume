@@ -1,0 +1,29 @@
+struct Batch:
+  id: Int
+  rows: [Str]
+
+def consume(rows: [Str]) -> Int = rows.map(_.len).sum
+
+def tagged(b: Batch, tag: Str) -> Batch = Batch(b.id, b.rows.map { |r| tag + r }.to_list)
+
+def main:
+  bs = [Batch(1, ["ab", "c"]), Batch(2, [])]
+  for b in bs:
+    n = consume(b.rows)
+    t = tagged(b, "#")
+    puts "#{b.id} #{n} #{t.rows}"
+  var all: [Str] = []
+  for b in bs:
+    for r in b.rows:
+      all.push(r)
+    all.push(b.id.to_s)
+  puts all
+  wrapped = bs.map { |b| tagged(b, "*") }.to_list
+  puts wrapped.at(0).rows
+  puts bs.at(0).rows
+  ids = bs.map(_.id).to_list
+  puts ids
+  tail = bs.last
+  match tail:
+    Some(b) -> puts b.rows.empty?
+    None -> ()

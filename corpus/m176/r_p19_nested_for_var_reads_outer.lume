@@ -1,0 +1,13 @@
+struct C:
+  n: Int
+
+struct Row:
+  cells: [C]
+  bonus: Int
+
+def main:
+  var grid = [Row([C(1), C(2)], 10), Row([C(3)], 20)]
+  for var row in grid:
+    for var c in row.cells:
+      c.n += row.bonus
+  puts grid

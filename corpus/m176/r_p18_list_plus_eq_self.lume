@@ -1,0 +1,4 @@
+def main:
+  var xs = [1, 2]
+  xs += xs
+  puts xs

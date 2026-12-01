@@ -432,7 +432,7 @@ impl Parser {
                 (f, false) => {
                     if f.ret.is_none() {
                         return Err(LumeError::new(dl, dc, format!("interface method `{}` needs a return type", f.name))
-                            .with_help("there is no body to infer it from: `def area -> Float`"));
+                            .with_help("there is no body to infer it from: `def area -> Float`, or `def reset(var self) -> ()` for one that gives nothing"));
                     }
                     required.push(f);
                 }
@@ -2319,6 +2319,8 @@ impl Parser {
                 "test" => Err(LumeError::new(line, col, "`test` blocks go at the top level of the file, not inside a function")),
                 "assert" => Err(LumeError::new(line, col, "`assert` is a statement and starts its own line")),
                 "interface" | "extend" | "import" => Err(LumeError::new(line, col, format!("`{}` goes at the top level of the file", s))),
+                "next" => Err(LumeError::new(line, col, "`next` is the keyword that moves a loop on to its next turn, so it is not a value")
+                    .with_help("a field or method named `next` is reached through its value: `self.next` inside the type, `node.next` outside")),
                 _ if lexer::is_keyword(&s) => {
                     Err(LumeError::new(line, col, format!("unexpected keyword `{}` here", s)))
                 }

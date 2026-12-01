@@ -1,0 +1,11 @@
+Item(name: "pen", qty: 3)
+cup
+4
+pen 3
+cup 1
+pen 30
+cup 20
+{"a": 2, "b": 1}
+pen,cup
+2
+exit: 0

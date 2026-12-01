@@ -1,0 +1,31 @@
+struct Doc:
+  title: Str
+  body: [Str]
+
+def summary(d: Doc) -> Str:
+  if d.body.empty?:
+    return d.title
+  for line in d.body:
+    if line.starts_with?("!"):
+      return line
+  d.title + ": " + d.body.at(0)
+
+def find_doc(ds: [Doc], word: Str) -> Doc?:
+  for d in ds:
+    if d.title.contains?(word):
+      return d
+    for l in d.body:
+      if l.contains?(word):
+        return Some(d)
+  None
+
+def main:
+  ds = [Doc("empty", []), Doc("note", ["hello", "!urgent"]), Doc("memo", ["tea time"])]
+  for d in ds:
+    puts summary(d)
+  puts find_doc(ds, "tea").map(_.title).or("-")
+  puts find_doc(ds, "zzz").map(_.title).or("-")
+  match find_doc(ds, "urg"):
+    Some(d) -> puts "#{d.title} #{d.body.len}"
+    None -> puts "no"
+  puts ds.len

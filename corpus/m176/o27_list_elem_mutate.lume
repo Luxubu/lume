@@ -1,0 +1,28 @@
+struct Player:
+  name: Str
+  hp: Int
+  inv: [Str]
+
+def main:
+  var ps = [Player("a", 10, []), Player("b", 5, ["sword"])]
+  head = ps.at(0)
+  ps[0].hp -= 3
+  puts head.hp
+  puts ps.at(0).hp
+  ps[1].inv.push("shield")
+  item = ps.at(1).inv.at(0)
+  ps[1].inv[0] = "axe"
+  puts item
+  puts ps.at(1).inv
+  var i = 0
+  while i < ps.len:
+    ps[i].hp += i * 100
+    i += 1
+  puts ps.map(_.hp).to_list
+  ps.push(ps.at(0))
+  ps[2].name = "c"
+  puts ps.map(_.name).join("")
+  moved = ps.remove_at(0)
+  puts moved.name + ps.len.to_s
+  ps[0].inv = ps.at(1).inv
+  puts ps.at(0).inv

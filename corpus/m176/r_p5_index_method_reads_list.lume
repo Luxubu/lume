@@ -1,0 +1,11 @@
+struct P:
+  name: Str
+  friends: [Str]
+
+  def befriend(var self, who: Str):
+    friends.push(who)
+
+def main:
+  var ps = [P("a", []), P("b", [])]
+  ps[0].befriend(ps.at(1).name)
+  puts ps.at(0)

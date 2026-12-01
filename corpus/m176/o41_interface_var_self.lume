@@ -1,0 +1,32 @@
+interface Counter:
+  def bump(var self)
+  def value -> Int
+
+struct A:
+  n: Int
+
+  def bump(var self):
+    n += 1
+
+  def value -> Int = n
+
+struct B:
+  hits: [Int]
+
+  def bump(var self):
+    hits.push(hits.len)
+
+  def value -> Int = hits.sum
+
+def main:
+  var cs: [Counter] = [A(0), B([])]
+  for var c in cs:
+    c.bump
+    c.bump
+  puts cs.map(_.value).to_list
+  cs[1].bump
+  puts cs.at(1).value
+  head = cs.at(0)
+  cs[0].bump
+  puts head.value
+  puts cs.at(0).value

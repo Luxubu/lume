@@ -1,0 +1,11 @@
+Ada
+("Ada", "Lovelace")
+ann: 2
+bo: 0
+x+yann
+ann
+["x", "y"]
+("ann", ["x", "y"])
+Lovelace
+(("Ada", "Lovelace"), 2)
+Lovelace

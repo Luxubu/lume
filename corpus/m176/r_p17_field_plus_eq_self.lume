@@ -1,0 +1,9 @@
+struct P:
+  name: Str
+  tags: [Str]
+
+def main:
+  var p = P("ab", ["x"])
+  p.name += p.name
+  p.tags += p.tags
+  puts p

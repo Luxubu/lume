@@ -1,0 +1,2 @@
+Cust(name: "z", addr: Addr(lines: ["z", "x"]))
+exit: 0

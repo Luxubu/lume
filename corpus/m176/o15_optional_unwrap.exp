@@ -1,0 +1,9 @@
+root
+root>a
+root
+Some("root")
+4
+3
+Node(name: "b", parent: Some("root"), kids: [])
+Node(name: "a", parent: Some("root"), kids: ["b", "c"])
+true

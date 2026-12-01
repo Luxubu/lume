@@ -1,0 +1,34 @@
+struct Bin:
+  label: Str
+  items: [Str]
+
+def longer(a: Str, b: Str) -> Str:
+  if a.len >= b.len: a else: b
+
+def pick(a: Bin, b: Bin, first: Bool) -> Bin:
+  if first:
+    return a
+  b
+
+def label_of(b: Bin) -> Str = b.label
+def first_item(b: Bin) -> Str = b.items.first.or("none")
+def items_of(b: Bin) -> [Str] = b.items
+
+def main:
+  x = "apple"
+  y = "fig"
+  z = longer(x, y)
+  puts z
+  puts x + y
+  b1 = Bin("one", ["a"])
+  b2 = Bin("two", [])
+  p = pick(b1, b2, false)
+  puts p
+  puts b1.label + b2.label
+  puts label_of(b1)
+  puts first_item(b1) + first_item(b2)
+  var its = items_of(b1)
+  its.push("b")
+  puts its
+  puts b1.items
+  puts longer(longer(x, y), "kiwi!!")

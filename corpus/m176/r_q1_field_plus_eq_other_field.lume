@@ -1,0 +1,8 @@
+struct P:
+  name: Str
+
+def main:
+  var p = P("ab")
+  q = P("cd")
+  p.name += q.name
+  puts p

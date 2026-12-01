@@ -1,0 +1,12 @@
+struct Doc:
+  text: Str
+  tags: [Str]
+
+  def append(var self, other: Doc):
+    text += other.text
+    tags += other.tags
+
+def main:
+  var a = Doc("a", ["t1"])
+  a.append(Doc("b", ["t2"]))
+  puts a
