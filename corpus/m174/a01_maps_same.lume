@@ -1,0 +1,109 @@
+# Milestone 174: a map keeps each key once, in its entry, and finds it
+# through a table of positions of its own — and gives what it gave. Order
+# as put in; a key overwritten keeps its place; one removed and put back
+# goes last; a map grown past many resizes, and emptied, and grown again;
+# tombstones closed up; text looked up by a borrowed key; sets, which are
+# maps; and a run of changes checked against a plain list of pairs.
+
+struct Pt:
+  x: Int
+  y: Int
+
+# a number from the one before, the same on every run
+def next_of(n: Int) -> Int = (n * 1103515245 + 12345) % 2147483648
+
+# the model: a list of pairs, searched from the start
+def model_put(pairs: [(Int, Int)], k: Int, v: Int) -> [(Int, Int)]:
+  if pairs.any? { |p| p.0 == k }:
+    return pairs.map { |p| if p.0 == k: (k, v) else: p }.to_list
+  pairs + [(k, v)]
+
+def model_drop(pairs: [(Int, Int)], k: Int) -> [(Int, Int)] = pairs.reject { |p| p.0 == k }.to_list
+
+def main:
+  var m: {Str: Int} = {}
+  m["b"] = 2
+  m["a"] = 1
+  m["c"] = 3
+  m["a"] = 10
+  puts m
+  m.remove("b")
+  puts m
+  m["b"] = 20
+  puts m
+  puts "#{m["a"]} #{m["zz"]} #{m.contains?("c")} #{m.contains?("b2")} #{m.len}"
+
+  # grown past many resizes, every key still found, in order
+  var big: {Int: Int} = {}
+  for i in 0...5000:
+    big[i * 7919 % 10007] = i
+  puts "#{big.len} #{big.keys.take(5).to_list} #{big[7919]} #{big[10006]} #{big[1]}"
+  # most taken out: what is left closed up, still in order
+  for i in 0...4990:
+    big.remove(i * 7919 % 10007)
+  puts "#{big.len} #{big.to_list}"
+  for k in big.keys.to_list:
+    big.remove(k)
+  puts "#{big.len} #{big.empty?} #{big}"
+  for i in 0...20:
+    big[i] = i * i
+  puts "#{big.len} #{big[19]} #{big.keys.to_list}"
+
+  # text keys, looked up by a borrowed key; a tally and an index
+  words = "the cat and the hat and the bat sat on the mat".split(" ").to_list
+  var counts: {Str: Int} = {}
+  var where_: {Str: [Int]} = {}
+  for i, w in words.enumerate:
+    counts[w] = counts[w].or(0) + 1
+    where_[w].push(i)
+  puts counts
+  puts where_
+  word = "th" + "e"
+  puts "#{counts[word]} #{counts.contains?(word.upcase)}"
+  puts words.group_by { |w| w.len }
+
+  # keys of a type of one's own, and tuples
+  var at: {Pt: Str} = {}
+  at[Pt(x: 1, y: 2)] = "a"
+  at[Pt(x: 2, y: 1)] = "b"
+  at[Pt(x: 1, y: 2)] = "c"
+  puts "#{at.len} #{at[Pt(x: 1, y: 2)]} #{at[Pt(x: 9, y: 9)]}"
+  var pairs: {(Int, Str): Bool} = {}
+  pairs[(1, "a")] = true
+  pairs[(1, "b")] = false
+  puts "#{pairs[(1, "a")]} #{pairs[(1, "b")]} #{pairs[(2, "a")]}"
+
+  # sets are maps
+  var seen: {Str} = {}
+  for w in words:
+    seen.add(w)
+  seen.remove("cat")
+  seen.add("cat")
+  puts "#{seen} #{seen.len} #{seen.contains?("cat")}"
+
+  # a run of changes, each kind, checked against the model
+  var live: {Int: Int} = {}
+  var model: [(Int, Int)] = []
+  var n = 42
+  var agree = true
+  for step in 0...3000:
+    n = next_of(n)
+    k = n % 97
+    if n % 5 == 0:
+      live.remove(k)
+      model = model_drop(model, k)
+    else:
+      live[k] = step
+      model = model_put(model, k, step)
+    agree = agree and live.to_list == model
+  puts "#{live.len} #{model.len} agree: #{agree}"
+  puts live.to_list.take(6)
+
+  # a copy is its own
+  var copy = counts
+  copy["zebra"] = 1
+  copy.remove("the")
+  puts "#{counts.len} #{copy.len} #{counts["the"]} #{copy["the"]} #{counts == copy}"
+  same: {Str: Int} = {"a": 1, "b": 2}
+  other: {Str: Int} = {"b": 2, "a": 1}
+  puts same == other

@@ -21,6 +21,21 @@ value wanted, and put to use.
 - Signed values stay a preview for a release of that use; the stability
   page says so.
 
+Milestone 174: a map keeps each key once — `{K: V}` stores a key only in
+its entry, and finds it through std's own table of the keys' hashes, which
+it keeps beside them. A map that grows does no more than it must:
+
+- **400,000 distinct keys put in a map and each looked up** in 27 ms, where
+  1.9.0 took 50 and the Rust a person would write, a `HashMap<String, _>`,
+  takes 34: a key is not copied for an index, and growing hashes no key
+  again. `bench/b9_index` keeps it so, at 80% of Rust.
+- Order, overwriting, removal, a key put back going last, equality and
+  printing are as they were; `corpus/m174` gives what 1.9.0 gives. A tally
+  of few keys (`b3_wordcount`) is as quick as it was.
+- Two keys whose hashes are the same — next to never, as each map's are
+  seeded afresh — are told apart; `tests/map_collide.sh` runs the corpus
+  program with every hash cut to four bits, and it prints the same.
+
 ## 1.9.0 — the editor, and text quicker
 
 Three milestones after 1.8.0 (169–171). `lume lsp`, and so the VS Code

@@ -258,21 +258,71 @@ fn lume_path_stem(p: &str) -> String {
     match base.rfind('.') { Some(i) if i > 0 => base[..i].to_string(), _ => base }
 }
 /// Lume's map: insertion-ordered (as in Ruby), hash lookups, one copy of each key.
-/// Entries live in a Vec, which alone carries the order; a key -> position index
-/// finds them in one hash and one compare. Removal leaves a tombstone; the Vec is
-/// compacted when tombstones outnumber live entries.
+/// Entries live in a Vec, which alone carries the order, each key's hash beside
+/// it. The index is std's own table, but of hashes, not keys: a hash finds a
+/// position, whose key is then compared. So a key is stored once, in its entry,
+/// and the table holds numbers that need no hashing again. Two keys whose 64-bit
+/// hashes are the same — next to never, and not on purpose, as the hashes are
+/// seeded afresh for each map — are told apart by `extra`. Removal leaves a
+/// tombstone; the Vec is compacted when tombstones outnumber live entries.
 #[derive(Clone, Debug)]
 pub struct LumeMap<K, V> {
     entries: Vec<Option<(K, V)>>,
-    /// key -> its position in `entries`. One hash and one compare per
-    /// lookup; `entries` alone carries the insertion order.
-    index: std::collections::HashMap<K, usize>,
+    /// `hashes[i]` is the hash of `entries[i]`'s key
+    hashes: Vec<u64>,
+    /// a hash -> the position of the first live entry with it
+    index: std::collections::HashMap<u64, usize, std::hash::BuildHasherDefault<LumeHashed>>,
+    /// positions of live entries whose hash another entry had first
+    extra: Vec<usize>,
     live: usize,
+    /// std's own, as its `HashMap` has: keys seeded afresh, so no input can
+    /// be made to collide on purpose
+    hasher: std::collections::hash_map::RandomState,
+}
+/// A hash already made, taken as its own hash.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LumeHashed(u64);
+impl std::hash::Hasher for LumeHashed {
+    fn finish(&self) -> u64 { self.0 }
+    fn write(&mut self, bytes: &[u8]) { for b in bytes { self.0 = self.0.rotate_left(8) ^ *b as u64; } }
+    fn write_u64(&mut self, n: u64) { self.0 = n; }
 }
 impl<K: std::hash::Hash + Eq + Clone, V: Clone> LumeMap<K, V> {
-    fn new() -> Self { LumeMap { entries: Vec::new(), index: std::collections::HashMap::new(), live: 0 } }
+    fn new() -> Self {
+        LumeMap { entries: Vec::new(), hashes: Vec::new(), index: Default::default(), extra: Vec::new(), live: 0, hasher: std::collections::hash_map::RandomState::new() }
+    }
+    fn hash_of<Q: std::hash::Hash + ?std::marker::Sized>(&self, k: &Q) -> u64 {
+        use std::hash::BuildHasher;
+        self.hasher.hash_one(k)
+    }
+    fn key_at<Q>(&self, i: usize, k: &Q) -> bool where K: std::borrow::Borrow<Q>, Q: Eq + ?std::marker::Sized {
+        matches!(&self.entries[i], Some((ek, _)) if ek.borrow() == k)
+    }
+    /// The position of the entry for `k`, hashed as `h`.
+    fn find<Q>(&self, h: u64, k: &Q) -> Option<usize> where K: std::borrow::Borrow<Q>, Q: Eq + ?std::marker::Sized {
+        let i = *self.index.get(&h)?;
+        if self.key_at(i, k) { return Some(i); }
+        self.extra.iter().copied().find(|&j| self.hashes[j] == h && self.key_at(j, k))
+    }
     fn position<Q>(&self, k: &Q) -> Option<usize> where K: std::borrow::Borrow<Q>, Q: std::hash::Hash + Eq + ?std::marker::Sized {
-        self.index.get(k).copied()
+        if self.live == 0 { return None; }
+        self.find(self.hash_of(k), k)
+    }
+    /// Files the entry at `i`, hashed as `h`.
+    fn file(&mut self, h: u64, i: usize) {
+        match self.index.entry(h) {
+            std::collections::hash_map::Entry::Vacant(e) => { e.insert(i); }
+            std::collections::hash_map::Entry::Occupied(_) => self.extra.push(i),
+        }
+    }
+    /// Keeps a new entry, hashed as `h`, whose key is not in the map; its position.
+    fn push_new(&mut self, h: u64, k: K, v: V) -> usize {
+        let i = self.entries.len();
+        self.entries.push(Some((k, v)));
+        self.hashes.push(h);
+        self.file(h, i);
+        self.live += 1;
+        i
     }
     fn get<Q>(&self, k: &Q) -> Option<&V> where K: std::borrow::Borrow<Q>, Q: std::hash::Hash + Eq + ?std::marker::Sized {
         self.position(k).and_then(|i| self.entries[i].as_ref().map(|(_, v)| v))
@@ -283,12 +333,11 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> LumeMap<K, V> {
     }
     fn contains_key<Q>(&self, k: &Q) -> bool where K: std::borrow::Borrow<Q>, Q: std::hash::Hash + Eq + ?std::marker::Sized { self.position(k).is_some() }
     fn insert(&mut self, k: K, v: V) -> Option<V> {
-        if let Some(i) = self.position(&k) {
+        let h = self.hash_of(&k);
+        if let Some(i) = self.find(h, &k) {
             return self.entries[i].as_mut().map(|e| std::mem::replace(&mut e.1, v));
         }
-        self.index.insert(k.clone(), self.entries.len());
-        self.entries.push(Some((k, v)));
-        self.live += 1;
+        self.push_new(h, k, v);
         None
     }
     /// The value for `k`, starting from an empty one if absent: `m[k].push(x)`.
@@ -302,42 +351,53 @@ impl<K: std::hash::Hash + Eq + Clone, V: Clone> LumeMap<K, V> {
         K: std::borrow::Borrow<Q>,
         Q: std::hash::Hash + Eq + ?std::marker::Sized + ToOwned<Owned = K>,
     {
-        let i = match self.position(k) {
+        let h = self.hash_of(k);
+        let i = match self.find(h, k) {
             Some(i) => i,
-            None => {
-                self.index.insert(k.to_owned(), self.entries.len());
-                self.entries.push(Some((k.to_owned(), default)));
-                self.live += 1;
-                self.entries.len() - 1
-            }
+            None => self.push_new(h, k.to_owned(), default),
         };
         &mut self.entries[i].as_mut().unwrap().1
     }
     /// The value for `k`, inserting `default` first if absent.
     fn entry_or_insert(&mut self, k: K, default: V) -> &mut V {
-        let i = match self.position(&k) {
+        let h = self.hash_of(&k);
+        let i = match self.find(h, &k) {
             Some(i) => i,
-            None => {
-                self.index.insert(k.clone(), self.entries.len());
-                self.entries.push(Some((k, default)));
-                self.live += 1;
-                self.entries.len() - 1
-            }
+            None => self.push_new(h, k, default),
         };
         &mut self.entries[i].as_mut().unwrap().1
     }
     fn remove<Q>(&mut self, k: &Q) -> Option<V> where K: std::borrow::Borrow<Q>, Q: std::hash::Hash + Eq + ?std::marker::Sized {
-        let i = self.index.remove(k)?;
+        if self.live == 0 { return None; }
+        let h = self.hash_of(k);
+        let i = self.find(h, k)?;
+        if self.index.get(&h) == Some(&i) {
+            // another with the same hash, if any, is found first now
+            match self.extra.iter().position(|&j| self.hashes[j] == h) {
+                Some(at) => { let j = self.extra.swap_remove(at); self.index.insert(h, j); }
+                None => { self.index.remove(&h); }
+            }
+        } else {
+            self.extra.retain(|&j| j != i);
+        }
         let (_, v) = self.entries[i].take()?;
         self.live -= 1;
         if self.entries.len() > 8 && self.live * 2 < self.entries.len() { self.compact(); }
         Some(v)
     }
+    /// The live entries closed up, in their order, and filed afresh.
     fn compact(&mut self) {
-        let old = std::mem::take(&mut self.entries);
+        let entries = std::mem::take(&mut self.entries);
+        let hashes = std::mem::take(&mut self.hashes);
+        for (e, h) in entries.into_iter().zip(hashes) {
+            if e.is_some() {
+                self.entries.push(e);
+                self.hashes.push(h);
+            }
+        }
         self.index.clear();
-        self.live = 0;
-        for e in old.into_iter().flatten() { self.insert(e.0, e.1); }
+        self.extra.clear();
+        for i in 0..self.entries.len() { self.file(self.hashes[i], i); }
     }
     fn len(&self) -> usize { self.live }
     fn is_empty(&self) -> bool { self.live == 0 }

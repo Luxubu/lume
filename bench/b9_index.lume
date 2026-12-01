@@ -1,0 +1,16 @@
+# Four hundred thousand distinct keys into a `{Str: Int}`, then each looked up:
+# a map that grows, as an index of records does, rather than a tally of few.
+
+def main:
+  keys = (0...400000).map { |i| "customer-#{i * 7919 % 1000003}-#{i}" }.to_list
+  t0 = Time.now_ms
+  var m: {Str: Int} = {}
+  for i, k in keys.enumerate:
+    m[k] = i
+  var odd = 0
+  for k in keys:
+    odd += m[k].or(0) % 2
+  t1 = Time.now_ms
+
+  puts "#{m.len} keys, #{odd} odd"
+  puts "#{t1 - t0} ms"

@@ -5,6 +5,8 @@
 # b7 from 130 to 105 in milestone 128: a generator that is a loop around one `yield` is a plain iterator.
 # b8 from 160 to 130 in milestone 170: `Time.parse` reads a pattern of numbers byte by byte, `group_by` on a text field
 # borrows it to look it up, a slice of ASCII text is cut by bytes, and a list just collected is sorted without a copy.
+# b9 added in milestone 174, at 80: a map keeps each key once and indexes it by its hash, which it keeps,
+# so it grows without hashing a key again; 1.9.0's map took it at 147%.
 b1_generic_blocks 97
 b2_interface_values 100
 b3_wordcount 107
@@ -13,3 +15,4 @@ b5_printing 100
 b6_iterators 100
 b7_generators 105
 b8_logq 130
+b9_index 80
