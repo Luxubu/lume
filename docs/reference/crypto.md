@@ -63,9 +63,32 @@ back; `crypto.unsign(secret, signed)` gives the value only if no one without
 the secret changed it, and an `Error` saying so if anyone did. It is signed,
 not hidden: anyone may read the value inside.
 
-*A preview*, new in 1.6, as the rest of the package is not: nothing has
-used it yet, and a value that should stop being good after a while may
-want a place in its shape ([what is settled](../stability.md#previews)).
+A value that should stop being good after a while — a link to send, a
+ticket for a stream a browser opens without a header — is signed with the
+time it is good until:
+
+```lume-skip
+ticket = crypto.sign_until(secret, "user:42", Time.now + 60)   # a minute
+crypto.unsign(secret, ticket)      # Ok("user:42") for that minute, then:
+# Error: the signed value was good until 2026-12-01 10:00:00 UTC, and is no longer
+```
+
+`crypto.sign_until(secret, value, until)` takes a time as `Time.now` gives
+one, seconds since 1970. The time is signed with the value: one who moves it
+has changed the value, and `unsign` says so, as for any other change. It is
+as open to read as the value. A value signed with `sign` is good for as long
+as the secret is.
+
+| | gives | |
+|---|---|---|
+| `crypto.sign(secret, value)` | `Str` | the value and its signature |
+| `crypto.sign_until(secret, value, until)` | `Str` | the value, the time it is good until, and their signature |
+| `crypto.unsign(secret, signed)` | `Str or Error` | the value, if the signature is the secret's and its time, if it has one, has not passed |
+
+*A preview*, new in 1.6, as the rest of the package is not; `sign_until`
+is new in 1.10. `verity-lume` uses them for the tickets its live feed is
+opened with; one release of that use, and they settle
+([what is settled](../stability.md#previews)).
 
 ## Encodings
 

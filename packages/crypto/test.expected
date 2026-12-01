@@ -4,6 +4,7 @@ test tokens are random, URL-safe, and as long as asked ... ok
 test base64 and hex, each way ... ok
 test secrets compared whole ... ok
 test a signed value comes back, and a changed one does not ... ok
+test a value signed until a time is good until then, and not after ... ok
 
-6 tests: 6 passed, 0 failed
+7 tests: 7 passed, 0 failed
 exit: 0

@@ -1,7 +1,8 @@
 # crypto — what an app's logins and keys need: passwords hashed with argon2,
 # SHA-256 and HMAC, random tokens from the operating system, base64 and hex,
 # secrets compared in constant time, and values signed so they cannot be
-# changed unseen. Settled in 1.7, but for `sign` and `unsign`, a preview.
+# changed unseen. Settled in 1.7, but for `sign`, `sign_until` and `unsign`,
+# a preview.
 #
 #   stored = crypto.hash_password(password)?          keep this, never the password
 #   crypto.verify_password(attempt, stored)           true for the right one
@@ -193,16 +194,33 @@ pub def sign(secret: Str, value: Str) -> Str:
   body = base64url(value)
   "#{body}.#{base64url_hex(hmac_sha256(secret, body))}"
 
-# The value `sign` signed, if the signature is `secret`'s; an `Error` for
-# one that was changed, made with another secret, or is not a signed value.
+# A value signed with `secret` that is good until `until`, a time as
+# `Time.now` gives one — `Time.now + 60` for a minute, or when a session
+# ends — and refused by `unsign` after then. The time is signed with the
+# value, so it cannot be moved unseen, and is as open to read as the value:
+# the value URL-safe, `.`, the time, `.`, the signature.
+pub def sign_until(secret: Str, value: Str, until: Int) -> Str:
+  body = "#{base64url(value)}.#{until}"
+  "#{body}.#{base64url_hex(hmac_sha256(secret, body))}"
+
+# The value `sign` or `sign_until` signed, if the signature is `secret`'s
+# and its time has not passed; an `Error` for one that was changed, made
+# with another secret, past its time, or not a signed value. The signature
+# is checked first: a time that was changed is a changed value.
 pub def unsign(secret: Str, signed: Str) -> Str or Error:
   parts = signed.split(".").to_list
-  if parts.len != 2:
+  if parts.len != 2 and parts.len != 3:
     return Error("not a signed value")
-  (body, mac) = (parts.at(0), parts.at(1))
-  if not equal(mac, base64url_hex(hmac_sha256(secret, body))):
+  body = parts.take(parts.len - 1).join(".")
+  if not equal(parts.at(parts.len - 1), base64url_hex(hmac_sha256(secret, body))):
     return Error("the signature does not match: the value was changed, or signed with another secret")
-  from_base64(body)
+  if parts.len == 3:
+    until = match parts.at(1).to_int:
+      Ok(t) -> t
+      Error(_) -> return Error("not a signed value")
+    if Time.now > until:
+      return Error("the signed value was good until #{Time.format(until, "%Y-%m-%d %H:%M:%S")} UTC, and is no longer")
+  from_base64(parts.at(0))
 
 # 64 hex digits as the 32 bytes they are, in URL-safe base64: a shorter
 # signature than the hex.
@@ -262,3 +280,18 @@ test "a signed value comes back, and a changed one does not":
   forged = base64url("user:1") + "." + s.split(".").to_list.at(1)
   assert unsign("the secret", forged).error != None
   assert unsign("the secret", "no dot here").error.map { |e| e.message } == Some("not a signed value")
+
+test "a value signed until a time is good until then, and not after":
+  s = sign_until("the secret", "user:42", Time.now + 60)
+  assert s.split(".").to_list.len == 3
+  assert unsign("the secret", s)! == "user:42"
+  assert unsign("another secret", s).error.map { |e| e.message } == Some("the signature does not match: the value was changed, or signed with another secret")
+  # a minute ago, and at the second 2024-09-29 08:53:20
+  assert unsign("the secret", sign_until("the secret", "user:42", Time.now - 60)).error != None
+  assert unsign("the secret", sign_until("the secret", "user:42", 1727600000)).error.map { |e| e.message } == Some("the signed value was good until 2024-09-29 08:53:20 UTC, and is no longer")
+  # its time moved, or taken off: a changed value, not one still good
+  parts = s.split(".").to_list
+  later = "#{parts.at(0)}.#{Time.now + 3600}.#{parts.at(2)}"
+  assert unsign("the secret", later).error.map { |e| e.message } == Some("the signature does not match: the value was changed, or signed with another secret")
+  assert unsign("the secret", "#{parts.at(0)}.#{parts.at(2)}").error.map { |e| e.message } == Some("the signature does not match: the value was changed, or signed with another secret")
+  assert unsign("the secret", "a.b.c.d").error.map { |e| e.message } == Some("not a signed value")

@@ -1,5 +1,26 @@
 # Changes
 
+## Unreleased
+
+Milestone 173: a signed value that stops being good — signed values, a
+preview since 1.6 that nothing had used, given the place a time-limited
+value wanted, and put to use.
+
+- **`crypto.sign_until(secret, value, until)`**: a value signed with the
+  time it is good until, a time as `Time.now` gives one — `Time.now + 60`
+  for a minute. `crypto.unsign` gives the value until then, and after it
+  an `Error`: "the signed value was good until 2026-12-01 10:00:00 UTC, and
+  is no longer". The time is signed with the value: one moved, or taken
+  off, is a changed value, and refused as one. A value signed with `sign`
+  is read as before.
+- **`verity-lume` opens its live feed with a ticket**: `POST
+  /api/events/ticket` gives a minute's leave, the user's number signed
+  until then with the service's own secret, kept in the database so every
+  instance shares it; `GET /api/events?ticket=...` takes it in place of
+  signing in, for an `EventSource`, which sends no header of its own.
+- Signed values stay a preview for a release of that use; the stability
+  page says so.
+
 ## 1.9.0 — the editor, and text quicker
 
 Three milestones after 1.8.0 (169–171). `lume lsp`, and so the VS Code
