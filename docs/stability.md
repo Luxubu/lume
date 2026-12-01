@@ -1,6 +1,6 @@
 # What is settled, and what may change
 
-Lume is at 1.8, and still growing. This page says which parts of it you can
+Lume is at 1.9, and still growing. This page says which parts of it you can
 build on — write programs in, teach, write tutorials about — and
 what the promise does not cover. It also says how a settled part is allowed
 to change, so that what you write keeps working.
@@ -58,7 +58,7 @@ a release says so; from then on the promise above covers it.
 | The commands: `lume run`, `build`, `check`, `test`, `fmt`, `new`, `clean`, `update` | [Install](install.md#the-commands) |
 | Rust crates: `import rust.<crate>`, `[rust]` in `lume.toml`, how a crate's types are read, builders, `lume crate` — settled in 0.8 | [Rust crates](reference/crates.md) |
 | Serving HTTP: `http.listen`, `Server`, `Incoming`, `Reply` — settled in 1.2. An `Incoming` and a `Reply` may gain fields, as a `Request` may: build a reply with `http.reply` and its steps; `held` is Lume's own. `Server.close_on_signal`, `Server.open?` and `Reply.secure_cookies` — new in 1.8, settled with it | [HTTP](reference/http.md#serving), lunch 27 |
-| For editors and tools: the fields of `lume check --json`, and the protocol `lume lsp` speaks — settled in 0.8; what a hover or a completion says is not, as no message's words are | [Install](install.md#editors) |
+| For editors and tools: the fields of `lume check --json`, and the protocol `lume lsp` speaks — settled in 0.8; the requests it answers since 1.9, references, rename, formatting, the outline, signature help, quick fixes, inlay hints, type definitions and workspace symbols, settled with it. What a hover, a completion, a quick fix or a hint says is not, as no message's words are, nor which fixes and hints are offered | [Install](install.md#editors) |
 | The `postgres` package: `connect`, `pool`, `Db` and its statements, `transaction`, `copy`, `Row` and its readers, the parameters, `Value` — settled in 1.4. A `Value` may gain variants as the package reads more of PostgreSQL's types: a `match` on one keeps a `_` arm. What an `Error` says is the server's words, and not promised, as no message's are. `Db.begin`, `Db.finish` and `held` are the package's own | [PostgreSQL](reference/postgres.md) |
 | `Db.each`, a query's rows as they arrive, and `Db.migrate`, SQL files applied once each, in the `postgres` package — settled in 1.7. The table `lume_migrations` is the package's own: read it, but do not write to it | [PostgreSQL](reference/postgres.md#rows-as-they-arrive) |
 | The `csv` package: `csv.read`, `parse`, `rows`, `each`, `Sheet`, `write`, `line`, `field` — settled in 1.7 | [CSV](reference/csv.md) |

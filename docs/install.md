@@ -11,7 +11,7 @@ Get Lume's source at a release, and install it:
 ```sh
 git clone https://github.com/Luxubu/lume
 cd lume
-git checkout v1.8.0
+git checkout v1.9.0
 ./install.sh
 ```
 
@@ -112,8 +112,9 @@ each program once, as a test suite or CI does.
 
 ## Editors
 
-`editors/vscode/` is an extension for VS Code: highlighting, and Lume's
-errors and warnings as you type. Its README says how to install it.
+`editors/vscode/` is an extension for VS Code: highlighting, Lume's errors
+and warnings as you type, and everything below that `lume lsp` answers. Its
+README says how to install it.
 
 Other editors can use the same server. `lume lsp` speaks the Language Server
 Protocol over stdin and stdout. It checks the program a file belongs to on

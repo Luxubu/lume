@@ -1,50 +1,54 @@
 # Changes
 
-## Unreleased
+## 1.9.0 — the editor, and text quicker
 
-Milestone 169: the editor catches up — what `lume lsp` answers, and so
-what every editor that speaks the protocol gets.
+Three milestones after 1.8.0 (169–171). `lume lsp`, and so the VS Code
+extension and every editor that speaks the protocol, came to answer what
+an editor is used for beyond errors, hover and completion: references and
+rename, formatting, the outline, signature help, quick fixes, inlay hints,
+type definitions and workspace symbols. A log parsed and summed up went
+from 156% of the time the Rust a person would write takes to 130%. Nothing
+settled has changed; no preview has settled, as each still wants use.
 
-- **`lume lsp` answers `references`, `rename` and `prepareRename`,
-  `formatting`, `documentSymbol`, `signatureHelp` and `codeAction`**:
-  - find all references and rename, across a program's modules, from what
-    the compiler resolved — each place a name is written, used, or named an
-    argument by, `Person(name: ..)`. A rename is refused, with why, for a
-    name built into Lume or a package's, a keyword, a new name that changes
-    a capital or a `?`, and while the program has errors;
-  - formatting, `lume fmt`'s, on the text not saved yet;
-  - the outline: functions, types and their fields, variants and methods,
-    constants and tests;
-  - signature help: a function's parameters, or a struct's fields, as its
-    call is written, the one being written marked;
-  - quick fixes, where a message's help names the change exactly: `_x` for
-    a name not used, the name a misspelling meant, `var`, `await`.
-- **The VS Code extension**: Lume: Run This File and Lume: Run the Tests,
-  in a terminal, from the palette or the title bar; a `rust:` block
-  highlighted as Rust.
+### Install
 
-Milestone 170: text, quicker — `bench/b8_logq`, a log parsed and summed
-up, from 156% of the Rust a person would write to 130%, and its budget
-with it, nothing else slower:
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.9.0
+./install.sh
+lume run examples/fib.lume
+```
 
-- **`Time.parse`** reads a pattern of numbers — `%Y %m %d %H %M %S` and
-  what stands between them — byte by byte, twice as quick; anything
-  else, and any mismatch, is read as before, with the same words for what
-  is wrong.
-- **`group_by` on a text field**, `{ |e| e.path }`, borrows the field to
-  look it up, and copies it only for a key not seen yet.
-- **A slice of ASCII text** is cut by bytes, not counted character by
-  character.
-- **A list just made by a chain** is sorted as it is, not copied first.
+It needs a Rust toolchain (<https://rustup.rs>). On Windows, run it from
+Git's bash. See `docs/install.md`, and on a Mac `docs/macos.md`. Take the
+packages with `tag = "v1.9.0"`; `http`, `json`, `postgres`, `csv`,
+`crypto` and `log` are at 1.9.0, unchanged but for their version.
 
-Milestone 171: the editor's remaining common requests — `lume lsp` answers
-inlay hints, go to type definition and workspace symbols.
+### New, and settled with what they belong to
 
+The protocol `lume lsp` speaks has been settled since 0.8; each request it
+answers now is settled as the protocol defines it. What a hover, a quick
+fix or a hint says is not, as no message's words are, nor which fixes and
+hints are offered.
+
+- **Find all references, and rename** (`references`, `rename`,
+  `prepareRename`), across a program's modules, from what the compiler
+  resolved — each place a name is written, used, or names an argument,
+  `Person(name: ..)`. A rename is refused, with why, for a name built into
+  Lume or a package's, a keyword, a new name that changes a capital or a
+  `?`, and while the program has errors.
+- **Formatting**, `lume fmt`'s, on the text not saved yet.
+- **The outline** (`documentSymbol`): functions, types and their fields,
+  variants and methods, constants and tests.
+- **Signature help**: a function's parameters, or a struct's fields, as
+  its call is written, the one being written marked.
+- **Quick fixes** (`codeAction`), where a message's help names the change
+  exactly: `_x` for a name not used, the name a misspelling meant, `var`,
+  `await`.
 - **Inlay hints**: the type the compiler found for each name bound without
   one — a local, a block's parameter, a `for`'s variable, a part of a
   tuple taken apart: `names: [Str] = people.map { |p: Person| p.name }` —
-  except where its value says it already, a literal or `Person(..)`; and a
-  parameter's name before an argument that is a bare number or
+  but not where its value says it already, a literal or `Person(..)`; and
+  a parameter's name before an argument that is a bare number or
   `true`/`false`, `scale(p, by: 3, round: true)`, unless the parameter's
   name is one letter or ends the function's own, `set_width(3)`.
 - **Go to type definition**: from a value to where its type is written, the
@@ -52,9 +56,56 @@ inlay hints, go to type definition and workspace symbols.
   a `{Int: [Person]}`.
 - **Workspace symbols**: every function, type, member, constant and test of
   the project by name, the letters typed in order, best matches first.
-- The JSON methods the compiler writes for a type no longer reach an
-  editor's index: hover, references and hints stand only where something
-  is written.
+- **The VS Code extension**, 1.9.0: all of the above, and Lume: Run This
+  File and Lume: Run the Tests, in a terminal, from the palette or the
+  title bar; a `rust:` block is highlighted as Rust. Against an older
+  `lume` it gives what that one answers.
+
+### Quicker
+
+`bench/b8_logq`, a log parsed and summed up, from 156% of the Rust a
+person would write to 130%, its budget with it; nothing else slower.
+
+- **`Time.parse`** reads a pattern of numbers — `%Y %m %d %H %M %S` and
+  what stands between them — byte by byte, twice as quick; anything else,
+  and any mismatch, is read as before, with the same words for what is
+  wrong.
+- **`group_by` on a text field**, `{ |e| e.path }`, or on the item itself,
+  borrows it to look it up, and copies it only for a key not seen yet.
+- **A slice of ASCII text** is cut by bytes, not counted character by
+  character.
+- **A list just made by a chain** is sorted as it is, not copied first.
+
+### Still previews
+
+Each says why in [what is settled](docs/stability.md#previews); none has
+been used more since 1.8.0.
+
+- **Server-sent events** (`http`), **`LISTEN` and `NOTIFY`** (`postgres`)
+  and **`Held`**, new in 1.8.
+- **Signed values**, `crypto.sign` and `crypto.unsign`, and **another
+  origin**, `http.preflight` and `Reply.allow_origin`.
+
+### Fixed
+
+- In a program using `json`, the JSON methods the compiler writes for each
+  type reached the editor's index at places near the type, where nothing
+  is written: a hover there could answer for one of their names. Nothing
+  in them reaches it now, so references, rename and hints stand only where
+  something is written. (In 1.8.0.)
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, 1546 checks and 719 docs examples, byte
+  for byte; among them the language server driven as an editor drives it,
+  each new request played. PostgreSQL's checks run where there is a
+  server: on Linux in CI, and in Docker on a Mac.
+- **`verity-lume`**: its own tests and its check, built and run on the
+  release installed from a clean copy, and its Docker image built on it;
+  the hints read over its modules.
+- **The benchmarks**, all within budget.
+- **Installed from a clean copy and run**; the extension packaged and
+  installed in VS Code.
 
 ## 1.8.0 — a service in a container, its changes as they happen, and letting go
 
