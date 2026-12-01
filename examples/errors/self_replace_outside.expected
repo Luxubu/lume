@@ -1,6 +1,0 @@
-error: there is no `self` here to replace: `self` is the value a method is called on
-  --> examples/errors/self_replace_outside.lume:3:3
-  |
-3 |   self = 3
-  |   ^
-  help: give the new value a name of its own

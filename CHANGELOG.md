@@ -1,106 +1,149 @@
 # Changes
 
-## Unreleased
+## 1.10.0 — ready for others, and a program accepted is a program built
 
-Milestone 173: a signed value that stops being good — signed values, a
-preview since 1.6 that nothing had used, given the place a time-limited
-value wanted, and put to use.
+Five milestones after 1.9.0 (173–177). Lume has a licence, a compiler you
+need not build, and a first page that says who it is for: people who know
+Ruby or Python and need Rust's speed, mostly for backend services. A
+program Lume accepts whose Rust does not compile now says the bug is
+Lume's, and a review round aimed at ownership closed nine ways that could
+happen. A map with many keys is twice as quick. Nothing settled has
+changed but for the faults below; one form that compiled to nothing warns
+that it will be refused in 1.11.
 
-- **`crypto.sign_until(secret, value, until)`**: a value signed with the
-  time it is good until, a time as `Time.now` gives one — `Time.now + 60`
-  for a minute. `crypto.unsign` gives the value until then, and after it
-  an `Error`: "the signed value was good until 2026-12-01 10:00:00 UTC, and
-  is no longer". The time is signed with the value: one moved, or taken
-  off, is a changed value, and refused as one. A value signed with `sign`
-  is read as before.
-- **`verity-lume` opens its live feed with a ticket**: `POST
-  /api/events/ticket` gives a minute's leave, the user's number signed
-  until then with the service's own secret, kept in the database so every
-  instance shares it; `GET /api/events?ticket=...` takes it in place of
-  signing in, for an `EventSource`, which sends no header of its own.
-- Signed values stay a preview for a release of that use; the stability
-  page says so.
+### Install
 
-Milestone 174: a map keeps each key once — `{K: V}` stores a key only in
-its entry, and finds it through std's own table of the keys' hashes, which
-it keeps beside them. A map that grows does no more than it must:
+A ready-built compiler, for the first time: from the release's page, take
+the archive for your machine — Linux x86-64, macOS on Apple silicon or
+Intel, Windows x86-64 — check it against its `.sha256`, and put `lume` on
+your `PATH`; [installing](docs/install.md#a-ready-built-compiler) says
+how. Or build it:
 
-- **400,000 distinct keys put in a map and each looked up** in 27 ms, where
-  1.9.0 took 50 and the Rust a person would write, a `HashMap<String, _>`,
-  takes 34: a key is not copied for an index, and growing hashes no key
-  again. `bench/b9_index` keeps it so, at 80% of Rust.
-- Order, overwriting, removal, a key put back going last, equality and
-  printing are as they were; `corpus/m174` gives what 1.9.0 gives. A tally
-  of few keys (`b3_wordcount`) is as quick as it was.
-- Two keys whose hashes are the same — next to never, as each map's are
-  seeded afresh — are told apart; `tests/map_collide.sh` runs the corpus
-  program with every hash cut to four bits, and it prints the same.
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.10.0
+./install.sh
+lume run examples/fib.lume
+```
 
-Milestone 175: ready for others — what someone new to Lume needs before
-the language itself: a licence, a compiler they need not build, and a first
-page that says who it is for.
+Either way it needs a Rust toolchain (<https://rustup.rs>), as the
+compiler hands its output to `rustc`. On Windows, run it from Git's bash.
+See `docs/install.md`, and on a Mac `docs/macos.md`. Take the packages
+with `tag = "v1.10.0"`; `http`, `json`, `postgres`, `csv`, `crypto` and
+`log` are at 1.10.0.
 
-- **Lume is under the MIT licence or the Apache License 2.0**, at the
-  user's choice, as Rust is (`LICENSE-MIT`, `LICENSE-APACHE`); the
-  compiler's `Cargo.toml` and the VS Code extension say so, and
-  `CONTRIBUTING.md` says a contribution comes under the same two.
-- **Ready-built compilers**: a tag pushed builds `lume` for Linux x86-64,
-  macOS on Apple silicon and Intel, and Windows x86-64, checks each says
-  the tag's version and compiles a program, and puts the archives, with
-  their SHA-256 sums, on the tag's GitHub release, whose notes are its
-  section of this file (`.github/workflows/release.yml`). Run by hand with a
-  tag, it does the same for a release already made. `tools/package.sh`
-  packs a compiler built here the same way. [Installing](docs/install.md#a-ready-built-compiler)
-  says how to use one.
-- **The README opens with who Lume is for** — people who know Ruby or
-  Python and need Rust's speed, mostly for backend services — with a JSON
-  service in place of `fib`; which Lume this is; and why Lume rather than
-  Rust, Crystal, Go, or Ruby and Python with a Rust extension, with what you
-  give up. The suite now checks that the README's programs compile
-  (`tests/readme.sh`), as `tests/docs.sh` does the docs'.
-- **[Coming from Ruby or Python](docs/from-ruby-or-python.md)**, a new
-  guide: what carries over, idiom by idiom; what is different (types at a
-  function's edges, no `nil`, failure as a value, no memory written but
-  `var`, a compile step, overflow); the path to a service; and what you
-  give up.
+### Licence
 
-Milestone 176: when the Rust does not compile — a gap in Lume made rare, and
-kind when it happens.
+- **Lume is under the MIT licence or the Apache License 2.0**, at your
+  choice, as Rust is (`LICENSE-MIT`, `LICENSE-APACHE`); the compiler's
+  `Cargo.toml` and the VS Code extension say so, and `CONTRIBUTING.md`
+  says a contribution comes under the same two.
+
+### Changing
+
+- **Changing:** `self = ...` where it can replace nothing — outside a
+  method, in a method whose `self` is read-only, or with a value of
+  another type — compiled in 1.9 as a new name never read, and the value
+  was thrown away. 1.10 warns, "from Lume 1.11 this is an error", and
+  does the same; 1.11 refuses it. In a `var self` method, with a value of
+  its type, it replaces the value: see **Fixed**.
+
+### New, and settled with what they belong to
 
 - **A program Lume accepted whose Rust does not compile says it is Lume's
   bug**, not the program's: "Lume accepted this program, but the generated
   Rust did not compile", at the Lume line the first error is at, with what
-  rustc said in a line. It writes `.lume/<name>-rustc-failure.md` beside the
-  program, with rustc's whole message, the Rust made there and the lines of
-  the program around it, to send to the issues page it names.
+  rustc said in a line. It writes `.lume/<name>-rustc-failure.md` beside
+  the program, with rustc's whole message, the Rust made there and the
+  lines of the program around it, to send to the issues page it names.
   `LUME_RUSTC_ERRORS=1` prints rustc's message too. An error inside a
   `rust:` block says the Rust is the program's own, and shows rustc's
-  message whole.
-- **An ownership review round** (`corpus/m176`: 46 programs and 38 probes)
-  found nine kinds of leak and one change silently lost. All are fixed:
-  - `p.name += "!"`, `ps[0].tags += ["x"]`, `text += other.text` in a
-    method: `+=` on a field of text or a list.
-  - **`self = ...` in a `var self` method replaces the value**, as an enum's
-    state machine wants; it was a new name, and the change was lost. Outside
-    a `var self` method it is refused.
-  - A `match` arm that changes what it matches, then uses what it bound.
-  - A call that changes a value, given an argument that reads it:
-    `c.add_from(c.items)`, `m[k].push(m.len)`, `add_all(a, a)`. The argument
-    is worked out first, as before; it now has a place of its own.
-  - A block that changes the list its method walks walks a copy, as `for`
-    does: `xs.each { |x| xs.push(x) }`, and in a method,
-    `pending.each { |p| record(p) }`.
-  - `for var w in words: w = w.upcase` replaces the item.
-  - `s += s`, `xs += xs`.
-  - `for var c in cells` whose body reads `cells`, or calls a method of the
-    type that does, is refused with a way that works, as Rust would refuse
-    it.
-- Refused before, now taken: `ps[1].inv.push(x)`; a field or an item as a
-  `var` argument, `add_all(inv.items, b)`; `fs.push({ |x| x * k })` on a
-  list of blocks; `t.0.1`, which was read as `t.(0.1)`. Bare `next` where a
-  value goes says it is the loop keyword, and how to reach a field of that
-  name; a name a pattern took out and then changed says to put the whole
-  back.
+  message whole. The words are a message's, and not promised.
+- **Ready-built compilers**: a tag pushed builds `lume` for the four
+  machines above, checks each says the tag's version and compiles a
+  program, and puts the archives, with their SHA-256 sums, on the tag's
+  GitHub release, whose notes are its section of this file
+  (`.github/workflows/release.yml`). `tools/package.sh` packs a compiler
+  built here the same way.
+- **Refused before, now taken**: `ps[1].inv.push(x)`; a field or an item
+  as a `var` argument, `add_all(inv.items, b)`; `fs.push({ |x| x * k })`
+  on a list of blocks; `t.0.1`, which was read as `t.(0.1)`.
+- **Messages that say what to do**: a bare `next` where a value goes says
+  it is the loop keyword, and how to reach a field of that name; a name a
+  pattern took out, then changed, says to put the whole back; `for var c
+  in cells` whose body reads `cells`, or calls a method of the type that
+  does, is refused — it never built — with a way that does.
+- **The README opens with who Lume is for**, with a JSON service in place
+  of `fib`, and why Lume rather than Rust, Crystal, Go, or Ruby and Python
+  with a Rust extension, with what you give up; the suite checks its
+  programs compile. **[Coming from Ruby or Python](docs/from-ruby-or-python.md)**
+  is a new guide: what carries over, idiom by idiom; what is different;
+  the path to a service; and what you give up.
+
+### Quicker
+
+- **A map keeps each key once**: `{K: V}` stores a key only in its entry,
+  and finds it through std's own table of the keys' hashes, kept beside
+  them. 400,000 distinct keys put in and each looked up in 27 ms, where
+  1.9.0 took 50 and the Rust a person would write, a `HashMap<String, _>`,
+  takes 34; `bench/b9_index` keeps it so, at 80% of Rust. Order,
+  overwriting, removal, a key put back going last, equality and printing
+  are as they were; a tally of few keys is as quick as it was. Two keys
+  with one hash — next to never, as each map's are seeded afresh — are
+  told apart (`tests/map_collide.sh`).
+
+### Previews, changed in this release
+
+- **Preview:** **`crypto.sign_until(secret, value, until)`**: a value
+  signed with the time it is good until — `Time.now + 60` for a minute.
+  `crypto.unsign` gives the value until then, and after it an `Error`
+  that says so. The time is signed with the value: one moved, or taken
+  off, is a changed value, and refused as one. A value signed with `sign`
+  is read as before. `verity-lume` opens its live feed with such a
+  ticket, for an `EventSource`, which sends no header of its own.
+
+### Still previews
+
+Each says why in [what is settled](docs/stability.md#previews).
+
+- **Signed values**, `crypto.sign`, `sign_until` and `unsign`: one service
+  uses them now; a release of that use first.
+- **Another origin**, `http.preflight` and `Reply.allow_origin`;
+  **server-sent events** (`http`), **`LISTEN` and `NOTIFY`** (`postgres`)
+  and **`Held`**, new in 1.8.
+
+### Fixed
+
+Each was in 1.9.0 and before. The first lost a change silently; the rest
+were programs Lume accepted whose Rust did not compile, found by a review
+round aimed at ownership (`corpus/m176`: 46 programs and 38 probes by a
+reviewer who read only the docs).
+
+- **`self = ...` in a `var self` method replaces the value**, as an enum's
+  state machine wants. It was taken as a new name, and the change was
+  lost.
+- `+=` on a field of text or a list: `p.name += "!"`, `ps[0].tags +=
+  ["x"]`, `text += other.text` in a method.
+- A `match` arm that changes what it matches, then uses what it bound.
+- A call that changes a value, given an argument that reads it:
+  `c.add_from(c.items)`, `m[k].push(m.len)`, `add_all(a, a)`.
+- A block that changes the list its method walks walks a copy, as `for`
+  does: `xs.each { |x| xs.push(x) }`, and in a method,
+  `pending.each { |p| record(p) }`.
+- `for var w in words: w = w.upcase` replaces the item.
+- `s += s`, `xs += xs`.
+- Server-sent events: each event is sent in one write, so it reaches its
+  client at once on Windows too, where it could come a second late.
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, byte for byte, on Linux, macOS and
+  Windows; among it the README's programs, a program made to fail in
+  rustc on purpose (`tests/rustc_failure.sh`), and every reviewer program
+  of milestone 176 giving the output they worked out by hand.
+- **The benchmarks**, all within budget.
+- **`verity-lume`**: its own tests and its check, on the release.
+- **The ready-built compilers**, downloaded from the release, checked
+  against their sums, and run.
 
 ## 1.9.0 — the editor, and text quicker
 

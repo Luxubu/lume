@@ -314,6 +314,12 @@ def main:
   puts d                    #=> Shut
 ```
 
+It replaces `self` only in a `var self` method, and with a value of the
+same type. Anywhere else — outside a method, in a method whose `self` is
+read-only, or with a value of another type — Lume 1.9 took it as a new name
+and threw the value away. 1.10 warns that it changes nothing, and does the
+same; from 1.11 it is an error.
+
 Without `var self`, the assignment is refused where it happens:
 
 ```lume-bad

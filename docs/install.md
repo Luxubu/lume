@@ -11,7 +11,7 @@ Get Lume's source at a release, and install it:
 ```sh
 git clone https://github.com/Luxubu/lume
 cd lume
-git checkout v1.9.0
+git checkout v1.10.0
 ./install.sh
 ```
 
@@ -49,7 +49,7 @@ are outside the promise. [What is settled](stability.md) says which.
 
 ## A ready-built compiler
 
-Each release from 1.9.0 on has the compiler ready-built on its GitHub
+Each release from 1.10.0 on has the compiler ready-built on its GitHub
 release page, so building it is a step you can skip. You still need Rust,
 because the compiler hands its output to `rustc`:
 
@@ -64,9 +64,9 @@ Each has a `.sha256` beside it. Unpack it, and put `lume` somewhere on your
 `PATH`:
 
 ```sh
-tar -xzf lume-1.9.0-aarch64-apple-darwin.tar.gz
-shasum -a 256 -c lume-1.9.0-aarch64-apple-darwin.tar.gz.sha256
-cp lume-1.9.0-aarch64-apple-darwin/lume ~/.local/bin/
+tar -xzf lume-1.10.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c lume-1.10.0-aarch64-apple-darwin.tar.gz.sha256
+cp lume-1.10.0-aarch64-apple-darwin/lume ~/.local/bin/
 ```
 
 On macOS, a file a browser downloaded is held back until you say it may

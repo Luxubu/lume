@@ -1,13 +1,13 @@
 # Milestone 166: server-sent events. Each event goes to the client as it is
-# made — the first is read while the second is still a second and a half
-# off — and a client that goes away ends the stream: the next ping cannot
+# made — the first is read while the second is still three seconds off,
+# with a second to spare for a slow machine — and a client that goes away ends the stream: the next ping cannot
 # be sent, and the sequence is asked for nothing more.
 
 import http
 
 def two() -> Iterator[http.Event]:
   yield http.event("one").named("tick").with_id("1")
-  Time.sleep(1500)
+  Time.sleep(3000)
   yield http.ping()
   yield http.event("two\nlines").with_id("2")
 
@@ -20,7 +20,7 @@ def endless() -> Iterator[http.Event]:
     Time.sleep(50)
     yield http.ping()
 
-def when(t: Int) -> Str = if Time.now_ms - t < 1000: "at once" else: "a second or more later"
+def when(t: Int) -> Str = if Time.now_ms - t < 2000: "at once" else: "two seconds or more later"
 
 async def main -> () or Error:
   server = http.listen("127.0.0.1:0")?

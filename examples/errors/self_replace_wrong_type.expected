@@ -1,5 +1,0 @@
-error: `self` is a `Counter`, so it cannot be replaced by an `Int`
-  --> examples/errors/self_replace_wrong_type.lume:6:5
-  |
-6 |     self = 0
-  |     ^

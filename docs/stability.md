@@ -1,6 +1,6 @@
 # What is settled, and what may change
 
-Lume is at 1.9, and still growing. This page says which parts of it you can
+Lume is at 1.10, and still growing. This page says which parts of it you can
 build on — write programs in, teach, write tutorials about — and
 what the promise does not cover. It also says how a settled part is allowed
 to change, so that what you write keeps working.
@@ -18,6 +18,12 @@ makes Lume warn wherever a program uses the old form, saying what to write
 instead; the old form keeps working for at least that one release. The
 `CHANGELOG.md` entry for each of those releases says so, in an item that
 begins **Changing:**.
+
+A fault is not part of the promise: a program Lume compiled to do
+something other than what it says — a change it said to make, thrown away
+— does what it says once the fault is fixed, and the release lists the fix
+under **Fixed**. Where a fix would refuse a program that compiled, the
+release before warns, as for any change.
 
 Such a warning looks like this, and the program still runs:
 

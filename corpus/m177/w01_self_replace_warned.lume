@@ -1,0 +1,48 @@
+# Milestone 177: `self = ...` where it can replace nothing. Lume 1.9 took
+# each of these as a new name never read, and threw the value away; 1.10
+# warns and does the same, as the promise asks of a form that is going, and
+# 1.11 refuses them. In a `var self` method of the right type it replaces
+# the value, the fix of milestone 176.
+
+enum Light:
+  Red
+  Green
+
+  # read-only: the new value is thrown away
+  def flip_in_vain:
+    match self:
+      Red -> self = Green
+      Green -> self = Red
+
+  def flip(var self):
+    match self:
+      Red -> self = Green
+      Green -> self = Red
+
+struct Counter:
+  n: Int
+
+  # another type: thrown away
+  def reset_in_vain(var self):
+    self = 0
+
+  def reset(var self):
+    self = Counter(0)
+
+def made(n: Int) -> Int:
+  puts "made #{n}"
+  n
+
+def main:
+  # no method, no `self`: the value is still made
+  self = made(3)
+  var l = Light.Red
+  l.flip_in_vain
+  puts l
+  l.flip
+  puts l
+  var c = Counter(5)
+  c.reset_in_vain
+  puts c
+  c.reset
+  puts c

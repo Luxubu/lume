@@ -1,6 +1,0 @@
-error: `flip` replaces `self`, but its `self` is read-only
-  --> examples/errors/self_replace_read_only.lume:8:14
-  |
-8 |       Red -> self = Green
-  |              ^
-  help: write `def flip(var self, ...)` to allow it

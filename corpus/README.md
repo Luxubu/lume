@@ -52,3 +52,11 @@ The `o09`, `o27`, `o29` and `o30` here are their first tries, refused then,
 running now. `*.exp` are their hand-computed outputs (`o46.exp` has a slip
 of theirs: `r_p3` expects what Lume prints); `*.expected` is what the suite
 compares.
+
+## m177: a form on its way out, warned first
+
+`w01_self_replace_warned`: `self = ...` where it can replace nothing —
+outside a method, in a read-only one, with a value of another type. Lume
+1.9 compiled each as a new name never read; 1.10 warns and does the same,
+as the promise asks before a form compiled is refused, and 1.11 refuses
+them. In a `var self` method of the right type it replaces the value.
