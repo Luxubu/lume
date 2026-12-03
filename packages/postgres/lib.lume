@@ -298,7 +298,8 @@ pub struct Db:
   # Loads rows into `target` — a table, and the columns the values are for:
   # `"people (name, age)"` — with `COPY`, many times quicker than one
   # `INSERT` each. All of them, or none: a load of more than a few thousand
-  # goes in parts, in one transaction. Gives how many rows went in.
+  # goes in parts, in one transaction, each part made while the one before
+  # goes in. Gives how many rows went in.
   def copy(target: Str, rows: Iterator[[Value]]) -> Int or Error =
     transaction { |tx| copy_parts(tx, target, rows) }
 
@@ -358,19 +359,41 @@ def rows_of(id: Int, columns: [Str], why: Str, what: Str) -> Iterator[Row or Err
     Rows { rx, columns: columns.to_vec(), batch: Vec::new().into_iter(), why: if why.is_empty() { None } else { Some(why.to_string()) }, what: what.to_string() }
   }
 
+# The rows a part of a copy holds: few parts for a small row, as each
+# `COPY` costs a round trip, and a part of wide rows still a few megabytes.
+COPY_PART = 50000
+
+# A part goes to the transaction's connection, and the next is made while
+# the server reads it; only then is the one before waited for. One part is
+# in the server's hands at a time, and an error is had at the next wait.
 def copy_parts(tx: Db, target: Str, rows: Iterator[[Value]]) -> Int or Error:
   var part: [[Value]] = []
   var total = 0
+  var waiting = 0
   for row in rows:
     part.push(row)
-    if part.len == 5000:
-      (n, _, _) = op("copy", tx.held.id, target, [], part)?
-      total += n
-      part = []
+    if part.len == COPY_PART:
+      total += part_done(waiting, target)?
+      waiting = part_sent(tx, target, part)?
   if not part.empty?:
-    (n, _, _) = op("copy", tx.held.id, target, [], part)?
-    total += n
+    total += part_done(waiting, target)?
+    waiting = part_sent(tx, target, part)?
+  total += part_done(waiting, target)?
   Ok(total)
+
+# Hands `part` to the transaction's connection, leaving it empty, and gives
+# the number its answer waits under.
+def part_sent(tx: Db, target: Str, var part: [[Value]]) -> Int or Error:
+  rows: Int = rust:
+    lume_hold(std::mem::take(part))
+  (waiting, _, _) = op("copy_send", tx.held.id, target, [Value.Int(rows)], [])?
+  Ok(waiting)
+
+# How many rows the part waited for under `waiting` put in; 0 for none.
+def part_done(waiting: Int, target: Str) -> Int or Error:
+  return Ok(0) if waiting == 0
+  (n, _, _) = op("copy_wait", waiting, target, [], [])?
+  Ok(n)
 
 # The first line of a statement, cut short, for a message.
 def short(sql: Str) -> Str:
@@ -745,6 +768,25 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
         }
       }
       // a value written as COPY's text format writes it
+      // rows as COPY's text: a line each, its values between tabs
+      fn copy_text(rows: &[Vec<Value>]) -> String {
+        let mut text = String::new();
+        for row in rows {
+          for (i, v) in row.iter().enumerate() {
+            if i > 0 { text.push('\t'); }
+            copy_field(v, &mut text);
+          }
+          text.push('\n');
+        }
+        text
+      }
+      fn copy_text_in(c: &mut postgres::Client, sql: &str, text: &str) -> Answer {
+        use std::io::Write;
+        let mut w = c.copy_in(&format!("COPY {} FROM STDIN", sql)).map_err(|e| pg_error(&e))?;
+        w.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+        let n = w.finish().map_err(|e| pg_error(&e))?;
+        Ok((n as i64, Vec::new(), Vec::new()))
+      }
       fn copy_field(v: &Value, out: &mut String) {
         let esc = |s: &str, out: &mut String| for c in s.chars() {
           match c { '\\' => out.push_str("\\\\"), '\t' => out.push_str("\\t"), '\n' => out.push_str("\\n"), '\r' => out.push_str("\\r"), c => out.push(c) }
@@ -822,21 +864,7 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
       fn statement_once(c: &mut postgres::Client, kind: &str, sql: &str, params: &[Value], rows: &[Vec<Value>]) -> Answer {
         match kind {
           "batch" => { forget(None); c.batch_execute(sql).map_err(|e| pg_error(&e))?; Ok((0, Vec::new(), Vec::new())) }
-          "copy" => {
-            use std::io::Write;
-            let mut text = String::new();
-            for row in rows {
-              for (i, v) in row.iter().enumerate() {
-                if i > 0 { text.push('\t'); }
-                copy_field(v, &mut text);
-              }
-              text.push('\n');
-            }
-            let mut w = c.copy_in(&format!("COPY {} FROM STDIN", sql)).map_err(|e| pg_error(&e))?;
-            w.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-            let n = w.finish().map_err(|e| pg_error(&e))?;
-            Ok((n as i64, Vec::new(), Vec::new()))
-          }
+          "copy" => copy_text_in(c, sql, &copy_text(rows)),
           _ => {
             let st = prepared(c, sql).map_err(|e| pg_error(&e))?;
             if st.params().len() != params.len() {
@@ -1204,6 +1232,40 @@ def op(kind: Str, id: Int, sql: Str, params: [Value], rows: [[Value]]) -> (Int, 
                 Err(_) => Err(String::from("its connection stopped")),
               }
             }
+          }
+        }
+        "copy_send" => {
+          // a part of a copy, set aside by `part_sent`, written out as
+          // COPY's text here and let go, on the thread that made it — a
+          // value made on one thread and let go on another costs glibc's
+          // allocator a lock, and the program goes on making the next part
+          // meanwhile — and the text given to the transaction's connection
+          // without waiting: its answer is held under a number of its own,
+          // for `copy_wait`
+          let rows = match params.first() {
+            Some(Value::Int { n }) => lume_held().lock().unwrap().remove(n).and_then(|b| b.downcast::<Vec<Vec<Value>>>().ok()).map(|b| *b),
+            _ => None,
+          };
+          match (rows, free_for(id).and_then(|_| queue(id))) {
+            (None, _) => Err(String::from("the part to copy is gone")),
+            (_, Err(m)) => Err(m),
+            (Some(rows), Ok(q)) => {
+              let text = copy_text(&rows);
+              drop(rows);
+              let (back, answer) = mpsc::channel::<Answer>();
+              let sql = sql.to_string();
+              match q.send(Box::new(move |c: &mut postgres::Client| { let _ = back.send(copy_text_in(c, &sql, &text)); })) {
+                Err(_) => Err(String::from("this Db is closed")),
+                Ok(()) => Ok((lume_hold(answer), Vec::new(), Vec::new())),
+              }
+            }
+          }
+        }
+        "copy_wait" => {
+          let answer = lume_held().lock().unwrap().remove(&id).and_then(|b| b.downcast::<mpsc::Receiver<Answer>>().ok()).map(|b| *b);
+          match answer {
+            None => Err(String::from("no part of a copy waits under that number")),
+            Some(a) => a.recv().map_err(|_| String::from("its connection stopped")).and_then(|got| got),
           }
         }
         "close" => {

@@ -37,11 +37,13 @@ a transfer: Ok(1)
 a transfer that fails: Error("`UPDATE lume_demo.people SET score = $1 WHERE name = $2`: $1: text cannot go to a parameter of type `float8`")
 scores after: ["Ada 10.5", "Bo 6.0"]
 copied 2 rows
-copied 12000 more
-bulk rows: 12000, scores adding up to 72006000
+copied 120005 more
+bulk rows: 120005, scores adding up to 7200660015
 Cy's name kept its tab and line: true
 a bad copy: `lume_demo.people (name, age)`: invalid input syntax for type integer: "forty"
 after the bad copy, Ed is there: false
+a long bad copy: `lume_demo.people (name, age)`: invalid input syntax for type integer: "sixty"
+after it, rows of it there: 0
 ANY of a list: ["Bo", "Di"]
 tags: 1
 copied with tags: 1

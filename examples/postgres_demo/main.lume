@@ -108,7 +108,7 @@ async def main -> () or Error:
   # many rows at once, from a list or a generator
   copied = db.copy("lume_demo.people (name, age, score)", [["Cy\tthe\nsecond".sql, postgres.maybe(None), 1.5.sql], ["Di".sql, 30.sql, 2.sql]])?
   puts "copied #{copied} rows"
-  many = db.copy("lume_demo.people (name, score)", (1..12000).map { |i| ["bulk #{i}".sql, i.sql] })?
+  many = db.copy("lume_demo.people (name, score)", (1..120005).map { |i| ["bulk #{i}".sql, i.sql] })?
   puts "copied #{many} more"
   stats = db.query_one("SELECT count(*)::int AS n, sum(score)::bigint AS s FROM lume_demo.people WHERE name LIKE 'bulk %'", [])?
   puts "bulk rows: #{stats.int("n")?}, scores adding up to #{stats.int("s")?}"
@@ -119,6 +119,12 @@ async def main -> () or Error:
     Error(e) -> puts "a bad copy: #{e.message.split(", line").first.or("")}"
   eds = db.query("SELECT name FROM lume_demo.people WHERE name = 'Ed'", [])?
   puts "after the bad copy, Ed is there: #{not eds.empty?}"
+  # a bad row in a later part, found while the part after it is made: none go in
+  match db.copy("lume_demo.people (name, age)", (1..160000).map { |i| ["late #{i}".sql, (if i == 60000: "sixty" else: "#{i % 90}").sql] }):
+    Ok(n)    -> puts "a long bad copy went in: #{n}?"
+    Error(e) -> puts "a long bad copy: #{e.message.split(", line").first.or("")}"
+  lates = db.query_one("SELECT count(*)::int AS n FROM lume_demo.people WHERE name LIKE 'late %'", [])?
+  puts "after it, rows of it there: #{lates.int("n")?}"
 
   # lists, as arrays: a parameter for `= ANY($1)`, a column, and a copy
   some = db.query("SELECT name FROM lume_demo.people WHERE name = ANY($1) ORDER BY name", [["Bo", "Di", "nobody"].sql])?
