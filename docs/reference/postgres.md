@@ -175,8 +175,10 @@ n = db.copy("people (name, age)", people.map { |p| [p.name.sql, p.age.sql] })?
 ```
 
 All of the rows go in, or none of them: a load of more than a few thousand
-goes in parts of 5,000, all in one transaction, so a generator of millions
-is never held whole.
+goes in parts of 50,000, all in one transaction, so a generator of millions
+is never held whole. Each part is made while the server reads the one
+before, so the program and PostgreSQL work at once; a row the server
+refuses is an `Error` from `copy` all the same, and none of the rows stay.
 
 The values go as `COPY`'s text, and the server reads each by its column's
 type, so `copy` takes what PostgreSQL's own text does: `"12".sql` goes into

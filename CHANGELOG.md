@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+Milestone 180: `db.copy` makes a part while the server reads the last.
+
+- **`db.copy` goes in parts of 50,000 rows, each made while PostgreSQL
+  reads the one before.** A part is written out as `COPY`'s text on the
+  thread that made it and handed to the connection without waiting; the
+  program waits for it only when the next part is ready, so one part is in
+  the server's hands at a time. Parts were 5,000 rows, each waited for, and
+  each copied once more on its way to the connection. All the rows go in,
+  or none, as before, and a row the server refuses is still the `Error`
+  `copy` gives: `examples/postgres_demo` now copies three parts, and has a
+  bad row found while the part after it is made.
+  verity-lume's load of a million records: 29.2 s to 24.5 s with jemalloc,
+  41.2 s to 32.4 s with glibc's allocator (three loads of each). Its block
+  keys, 3.6 million rows of two columns, went from 7.5 s to 5.3 s, and its
+  records and masters from 9.7 s to 7.1 s. Handing the part over unwritten,
+  for the connection's thread to write out and let go, was a second faster
+  still with jemalloc, and 4 s slower with glibc: its allocator takes a lock
+  when a value is let go on another thread than made it.
+
 Milestone 179: the items of `xs.enumerate` are lent too.
 
 - **`xs.enumerate` no longer copies every item into its pair.** Over a
