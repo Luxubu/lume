@@ -707,6 +707,28 @@ def main:
   puts far(ps.at(0), ps.at(1))     #=> true
 ```
 
+**The items of `xs.enumerate` are lent the same way**, to a block of
+`map`, `flat_map`, `try_map`, `each`, `sum`, `count`, `any?`, `all?` or
+`fold`, and to a `for i, x in xs.enumerate:` loop: each pair holds its
+place and the item where it is, as `xs.map` and `for x in xs` do. `filter`,
+`reject` and `take_while` copy only the items they keep, and an item a
+block gives back, or a loop keeps, is copied then. A list not needed again
+gives its items away, as before.
+
+```lume
+struct Point:
+  x: Int
+  y: Int
+
+def main:
+  ps = [Point(x: 0, y: 0), Point(x: 3, y: 4)]
+  puts ps.enumerate.map { |i, p| i + p.x }.to_list      #=> [0, 4]
+  for i, p in ps.enumerate:
+    puts "#{i}: #{p.y}"                                 #=> 0: 0
+                                                        #=> 1: 4
+```
+
 None of this changes what a program prints. It changes only how much work
-the program does. `examples/moves.lume`, `examples/moves_values.lume` and
-`examples/lend_items.lume` show each side of the line.
+the program does. `examples/moves.lume`, `examples/moves_values.lume`,
+`examples/lend_items.lume` and `examples/lend_enumerate.lume` show each
+side of the line.

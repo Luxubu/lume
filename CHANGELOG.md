@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+Milestone 179: the items of `xs.enumerate` are lent too.
+
+- **`xs.enumerate` no longer copies every item into its pair.** Over a
+  list that is needed again, a block of `map`, `flat_map`, `try_map`,
+  `each`, `sum`, `count`, `any?`, `all?` or `fold`, and a
+  `for i, x in xs.enumerate:` loop, get each item where it is, as `xs.map`
+  and `for x in xs` already did. `filter`, `reject` and `take_while` test
+  the items where they are and copy only those they keep; an item a block
+  gives back, or a loop keeps, is copied then. A list not needed again
+  gives its items away, as before, and every other method on
+  `xs.enumerate` takes the pairs as values, as before. Nothing a program
+  prints changes. `examples/lend_enumerate.lume` shows each case. The new
+  `b11_enumerate` benchmark runs at 87% of Rust, where 1.10.0 took about
+  1000%.
+  verity-lume's load of a million records is unchanged by it (44.1 s and
+  44.8 s, three loads of each): the records it copied this way were not
+  where its time goes.
+
 Milestone 178: an item of a list is read where it is.
 
 - **`xs.at(i)` lends the item when it is only read.** When the list is a

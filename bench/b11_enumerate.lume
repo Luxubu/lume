@@ -1,0 +1,29 @@
+# A list of 200,000 records walked by place, ten times over: each record's
+# place and a field of it made into a row, as a loader's rows are; the
+# places of those a test keeps, and a field of each; and a `for` over both.
+
+struct Person:
+  id: Str
+  first: Str
+  last: Str
+  dob: Str
+  address: Str
+
+def main:
+  n = 200000
+  people = (0...n).map { |i| Person(id: "p-#{i}", first: "first-#{i % 5000}", last: "last-#{i % 3000}", dob: "19#{50 + i % 50}-0#{1 + i % 9}-1#{i % 10}", address: "#{i} Long Street Name, Apartment #{i % 300}") }.to_list
+  t0 = Time.now_ms
+  var letters = 0
+  var kept = 0
+  var places = 0
+  var round = 0
+  while round < 10:
+    letters += people.enumerate.map { |i, p| p.last.len + i % 2 }.sum
+    kept += people.enumerate.filter { |i, p| i % 100 == round }.map { |_, p| p.dob }.to_list.len
+    for i, p in people.enumerate:
+      places += i if p.first.len > 9
+    round += 1
+  t1 = Time.now_ms
+
+  puts "#{letters} letters, #{kept} kept, #{places} places"
+  puts "#{t1 - t0} ms"

@@ -9,6 +9,7 @@
 # so it grows without hashing a key again; 1.9.0's map took it at 147%.
 # b10 added in milestone 178, at 105: an item of a list nothing can change is read where it is, not copied
 # out to read a field or to be lent to a function; 1.10.0 took it at about 950%.
+# b11 added in milestone 179, at 90: the items of `xs.enumerate` lent to the block or loop, not copied into pairs (about 1000% on 1.10.0)
 b1_generic_blocks 97
 b2_interface_values 100
 b3_wordcount 107
@@ -19,3 +20,4 @@ b7_generators 105
 b8_logq 130
 b9_index 80
 b10_items 105
+b11_enumerate 90

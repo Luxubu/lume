@@ -1,0 +1,16 @@
+["0:Ada", "1:Ben", "2:Cy"]
+["0 flu", "2 x-ray", "2 cast"]
+1
+true
+4
+3
+["Ada", "Ben", "Cy"]
+0 Ada 1
+1 Ben 0
+2 Cy 2
+["Ada", "Cy"]
+["0 Ada", "2 Cy"]
+3
+Ada
+["0:Di"]
+3

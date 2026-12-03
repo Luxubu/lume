@@ -1,6 +1,6 @@
 # Benchmarks
 
-Nine programs, each with the Rust a person would have written sitting beside
+Eleven programs, each with the Rust a person would have written sitting beside
 it. Run them with `tests/bench.sh`, which builds both sides, takes the best of
 five, and compares the ratio against `BASELINE`.
 
@@ -16,6 +16,7 @@ five, and compares the ratio against `BASELINE`.
 | `b8_logq` | `.lume` | `b8.rs` | `logq`'s parse and summary over a 500,000-line access log |
 | `b9_index` | `.lume` | `b9.rs` | 400,000 distinct keys into a `{Str: Int}`, then each looked up |
 | `b10_items` | `.lume` | `b10.rs` | 2M pairs of records read from a list of 200,000: a field of one, and both handed to a function |
+| `b11_enumerate` | `.lume` | `b11.rs` | a list of 200,000 records walked by place ten times: `map`, `filter` then `map`, and a `for` over `enumerate` |
 
 `b3c_split_only.lume` is `b3` without the map, so the map's share can be told
 apart. `b3.rs` is word count with borrowed keys — not the comparison, since
