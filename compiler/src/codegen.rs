@@ -10939,48 +10939,25 @@ impl Gen {
     }
 
     fn replace_self(&mut self, value: &Expr, line: usize, col: usize, is_tail: bool) -> Result<()> {
-        // Lume 1.9 took `self = v` where it cannot replace anything — outside
-        // a method, in a read-only one, or with another type — as a new name
-        // never read, and the value was thrown away. A settled form is
-        // refused only after a release that warns: 1.10 warns and does what
-        // 1.9 did, 1.11 refuses (`self_kept_as_before` below)
         let Some(owner) = self.current_type.clone() else {
-            let w = LumeError::new(line, col, "`self = ...` changes nothing here: there is no `self` to replace, as `self` is the value a method is called on; from Lume 1.11 this is an error")
-                .with_help("give the new value a name of its own");
-            return self.self_kept_as_before(value, line, is_tail, w);
+            return Err(LumeError::new(line, col, "there is no `self` here to replace: `self` is the value a method is called on")
+                .with_help("give the new value a name of its own"));
         };
         if self.current_self != SelfKind::Mutate {
-            let f = self.current_fn.clone();
-            let w = LumeError::new(line, col, format!("`{}` replaces `self`, but its `self` is read-only, so the new value is thrown away; from Lume 1.11 this is an error", f))
-                .with_help(format!("write `def {}(var self, ...)` to keep it", f));
-            return self.self_kept_as_before(value, line, is_tail, w);
+            return Err(LumeError::new(line, col, format!("`{}` replaces `self`, but its `self` is read-only", self.current_fn))
+                .with_help(format!("write `def {}(var self, ...)` to allow it", self.current_fn)));
         }
         let ty = self.current_self_ty.clone().unwrap_or_else(|| Type::Named(owner.clone()));
         let generic = self.structs.get(&owner).map(|s| !s.generics.is_empty()).unwrap_or(false) || self.enums.get(&owner).map(|e| !e.generics.is_empty()).unwrap_or(false);
-        let got = self.ty_of(value).materialized();
-        if !generic && got != Type::Unknown && got != ty.materialized() {
-            let w = LumeError::new(line, col, format!("`self` is a `{}`, so a `{}` cannot replace it, and the value is thrown away; from Lume 1.11 this is an error", type_name(&ty), type_name(&got)))
-                .with_help(format!("replace it with a `{}`", type_name(&ty)));
-            return self.self_kept_as_before(value, line, is_tail, w);
-        }
         self.want.push(ty.clone());
+        let got = self.ty_of(value).materialized();
         let v = if generic { self.expr_owned(value) } else { self.expr_owned_as(value, &ty) };
         self.want.pop();
         let v = v?;
-        self.line(&format!("*self = {};", v));
-        if is_tail {
-            return self.tail_unit(line, col);
+        if !generic && got != Type::Unknown && got != ty.materialized() {
+            return Err(LumeError::new(line, col, format!("`self` is a `{}`, so it cannot be replaced by a `{}`", type_name(&ty), type_name(&got))));
         }
-        Ok(())
-    }
-
-    /// `self = v` where it replaces nothing: a warning in 1.10, and the value
-    /// made and dropped, as 1.9 did; an error from 1.11
-    fn self_kept_as_before(&mut self, value: &Expr, line: usize, is_tail: bool, warning: LumeError) -> Result<()> {
-        let col = warning.col;
-        self.warnings.push(warning);
-        let v = self.expr_owned(value)?;
-        self.line(&format!("let _lume_self = {};", v));
+        self.line(&format!("*self = {};", v));
         if is_tail {
             return self.tail_unit(line, col);
         }

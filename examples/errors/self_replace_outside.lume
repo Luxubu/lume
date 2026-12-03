@@ -1,0 +1,4 @@
+# Outside a method there is no `self`.
+def main:
+  self = 3
+  puts self
