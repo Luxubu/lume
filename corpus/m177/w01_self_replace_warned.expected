@@ -1,30 +1,7 @@
-warning: `flip_in_vain` replaces `self`, but its `self` is read-only, so the new value is thrown away; from Lume 1.11 this is an error
+error: `flip_in_vain` replaces `self`, but its `self` is read-only
   --> corpus/m177/w01_self_replace_warned.lume:14:14
    |
 14 |       Red -> self = Green
    |              ^
-  help: write `def flip_in_vain(var self, ...)` to keep it
-warning: `flip_in_vain` replaces `self`, but its `self` is read-only, so the new value is thrown away; from Lume 1.11 this is an error
-  --> corpus/m177/w01_self_replace_warned.lume:15:16
-   |
-15 |       Green -> self = Red
-   |                ^
-  help: write `def flip_in_vain(var self, ...)` to keep it
-warning: `self` is a `Counter`, so an `Int` cannot replace it, and the value is thrown away; from Lume 1.11 this is an error
-  --> corpus/m177/w01_self_replace_warned.lume:27:5
-   |
-27 |     self = 0
-   |     ^
-  help: replace it with a `Counter`
-warning: `self = ...` changes nothing here: there is no `self` to replace, as `self` is the value a method is called on; from Lume 1.11 this is an error
-  --> corpus/m177/w01_self_replace_warned.lume:38:3
-   |
-38 |   self = made(3)
-   |   ^
-  help: give the new value a name of its own
-made 3
-Red
-Green
-Counter(n: 5)
-Counter(n: 0)
-exit: 0
+  help: write `def flip_in_vain(var self, ...)` to allow it
+exit: 1

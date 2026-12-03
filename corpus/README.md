@@ -57,6 +57,8 @@ compares.
 
 `w01_self_replace_warned`: `self = ...` where it can replace nothing —
 outside a method, in a read-only one, with a value of another type. Lume
-1.9 compiled each as a new name never read; 1.10 warns and does the same,
+1.9 compiled each as a new name never read; 1.10 warned and did the same,
 as the promise asks before a form compiled is refused, and 1.11 refuses
-them. In a `var self` method of the right type it replaces the value.
+them: the program no longer builds, and its first error is what it prints.
+`examples/errors/self_replace_*` hold each of the three. In a `var self`
+method of the right type it replaces the value.

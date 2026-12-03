@@ -1,0 +1,11 @@
+# What replaces `self` is a value of the same type.
+struct Counter:
+  n: Int
+
+  def reset(var self):
+    self = 0
+
+def main:
+  var c = Counter(5)
+  c.reset
+  puts c

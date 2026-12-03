@@ -316,9 +316,22 @@ def main:
 
 It replaces `self` only in a `var self` method, and with a value of the
 same type. Anywhere else — outside a method, in a method whose `self` is
-read-only, or with a value of another type — Lume 1.9 took it as a new name
-and threw the value away. 1.10 warns that it changes nothing, and does the
-same; from 1.11 it is an error.
+read-only, or with a value of another type — it is an error. (Lume 1.9 took
+it as a new name and threw the value away; 1.10 warned, and 1.11 refuses
+it.)
+
+```lume-bad
+struct Counter:
+  n: Int
+
+  def reset:
+    self = Counter(n: 0)
+
+def main:
+  var c = Counter(n: 5)
+  c.reset
+#! `reset` replaces `self`, but its `self` is read-only
+```
 
 Without `var self`, the assignment is refused where it happens:
 

@@ -35,7 +35,7 @@ Take a release, not whatever `master` holds today:
 ```sh
 git clone https://github.com/Luxubu/lume ~/lume
 cd ~/lume
-git checkout v1.10.0
+git checkout v1.11.0
 ./install.sh
 ```
 
@@ -57,14 +57,14 @@ lume --version
 lume run ~/lume/examples/fib.lume
 ```
 
-**To move to a newer release later**, take its tag — `v1.11.0`, say, when
+**To move to a newer release later**, take its tag — `v1.12.0`, say, when
 there is one — and install again:
 
 ```sh
-cd ~/lume && git fetch --tags && git checkout v1.11.0 && ./install.sh
+cd ~/lume && git fetch --tags && git checkout v1.12.0 && ./install.sh
 ```
 
-[What is settled](stability.md) promises that a program that works on 1.10
+[What is settled](stability.md) promises that a program that works on 1.11
 keeps working on every 1.x, unless a release before warns about the form it
 uses.
 
@@ -79,7 +79,7 @@ file or its tests. It needs Node.js, for packaging it:
 cd ~/lume/editors/vscode
 npm install
 npx @vscode/vsce package
-code --install-extension lume-1.10.0.vsix
+code --install-extension lume-1.11.0.vsix
 ```
 
 It runs `lume lsp`, so `lume` must be on the `PATH` VS Code sees, or its
@@ -107,8 +107,8 @@ name = "todo_api"
 version = "0.1.0"
 
 [dependencies]
-http = { git = "https://github.com/Luxubu/lume", tag = "v1.10.0" }
-json = { git = "https://github.com/Luxubu/lume", tag = "v1.10.0" }
+http = { git = "https://github.com/Luxubu/lume", tag = "v1.11.0" }
+json = { git = "https://github.com/Luxubu/lume", tag = "v1.11.0" }
 ```
 
 The first build fetches them and writes **`lume.lock`**, the exact commit of

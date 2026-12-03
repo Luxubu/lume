@@ -1,8 +1,8 @@
 # Milestone 177: `self = ...` where it can replace nothing. Lume 1.9 took
 # each of these as a new name never read, and threw the value away; 1.10
-# warns and does the same, as the promise asks of a form that is going, and
-# 1.11 refuses them. In a `var self` method of the right type it replaces
-# the value, the fix of milestone 176.
+# warned and did the same, as the promise asks of a form that is going;
+# 1.11 refuses them (milestone 181), and this no longer builds. In a
+# `var self` method of the right type it replaces the value (176).
 
 enum Light:
   Red

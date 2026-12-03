@@ -1,0 +1,14 @@
+# Replacing `self` changes the value the method was called on.
+enum Light:
+  Red
+  Green
+
+  def flip:
+    match self:
+      Red -> self = Green
+      Green -> self = Red
+
+def main:
+  var l = Light.Red
+  l.flip
+  puts l

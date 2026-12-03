@@ -1,8 +1,74 @@
 # Changes
 
-## Unreleased
+## 1.11.0 — items read where they are, and a copy that keeps the server busy
 
-Milestone 180: `db.copy` makes a part while the server reads the last.
+Four milestones after 1.10.0 (178–181). An item of a list that is only
+read is read where it is, by `xs.at(i)` and by `xs.enumerate`, rather than
+copied out first, and `db.copy` makes the next part while PostgreSQL reads
+the last. verity-lume's load of a million records went from 29.2 s to
+24.5 s with these. The form 1.10 warned about is refused, as it said it
+would be; nothing else settled has changed.
+
+### Install
+
+From the release's page, take the archive for your machine — Linux
+x86-64, macOS on Apple silicon or Intel, Windows x86-64 — check it against
+its `.sha256`, and put `lume` on your `PATH`;
+[installing](docs/install.md#a-ready-built-compiler) says how. Or build
+it:
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.11.0
+./install.sh
+lume run examples/fib.lume
+```
+
+Either way it needs a Rust toolchain (<https://rustup.rs>), as the
+compiler hands its output to `rustc`. On Windows, run it from Git's bash.
+Take the packages with `tag = "v1.11.0"`; `http`, `json`, `postgres`,
+`csv`, `crypto` and `log` are at 1.11.0.
+
+### Changing
+
+- **Changing:** `self = ...` where it can replace nothing — outside a
+  method, in a method whose `self` is read-only, or with a value of
+  another type — is an error, as 1.10 warned it would be ("from Lume 1.11
+  this is an error"). 1.9 compiled each as a new name never read, and threw
+  the value away. `examples/errors/self_replace_*` show the three, and
+  `corpus/m177` the program 1.10 warned about, which no longer builds.
+
+### Quicker
+
+- **`xs.at(i)` lends the item when it is only read.** When the list is a
+  name bound with `=` or a parameter, never a `var`, an item whose field is
+  read (`people.at(i).name`), whose `self`-reading method is called
+  (`people.at(i).label`), or which is passed to a function
+  (`same(people.at(i), people.at(j))`) is no longer copied out first. It is
+  borrowed, as Rust's `&xs[i]`. Reading one field of a record in a list of a
+  million now costs that field, not the whole record. An item that is kept
+  (bound to a name, pushed, returned), a `var` list, or a parameter of an
+  open type `T` is copied as before. Nothing a program prints changes, and
+  the Rust for every earlier benchmark is unchanged.
+  `examples/lend_items.lume` shows each case. The new `b10_items`
+  benchmark runs at 104% of Rust, where 1.10.0 took about 950%. verity-lume
+  finds and judges the pairs of a million records in 4.4 s instead of 5.5 s,
+  with the same verdicts and no change to its own code.
+
+- **`xs.enumerate` no longer copies every item into its pair.** Over a
+  list that is needed again, a block of `map`, `flat_map`, `try_map`,
+  `each`, `sum`, `count`, `any?`, `all?` or `fold`, and a
+  `for i, x in xs.enumerate:` loop, get each item where it is, as `xs.map`
+  and `for x in xs` already did. `filter`, `reject` and `take_while` test
+  the items where they are and copy only those they keep; an item a block
+  gives back, or a loop keeps, is copied then. A list not needed again
+  gives its items away, as before, and every other method on
+  `xs.enumerate` takes the pairs as values, as before. Nothing a program
+  prints changes. `examples/lend_enumerate.lume` shows each case. The new
+  `b11_enumerate` benchmark runs at 87% of Rust, where 1.10.0 took about
+  1000%.
+  verity-lume's load of a million records is unchanged by it (44.1 s and
+  44.8 s, three loads of each): the records it copied this way were not
+  where its time goes.
 
 - **`db.copy` goes in parts of 50,000 rows, each made while PostgreSQL
   reads the one before.** A part is written out as `COPY`'s text on the
@@ -21,40 +87,17 @@ Milestone 180: `db.copy` makes a part while the server reads the last.
   still with jemalloc, and 4 s slower with glibc: its allocator takes a lock
   when a value is let go on another thread than made it.
 
-Milestone 179: the items of `xs.enumerate` are lent too.
+### How it was checked
 
-- **`xs.enumerate` no longer copies every item into its pair.** Over a
-  list that is needed again, a block of `map`, `flat_map`, `try_map`,
-  `each`, `sum`, `count`, `any?`, `all?` or `fold`, and a
-  `for i, x in xs.enumerate:` loop, get each item where it is, as `xs.map`
-  and `for x in xs` already did. `filter`, `reject` and `take_while` test
-  the items where they are and copy only those they keep; an item a block
-  gives back, or a loop keeps, is copied then. A list not needed again
-  gives its items away, as before, and every other method on
-  `xs.enumerate` takes the pairs as values, as before. Nothing a program
-  prints changes. `examples/lend_enumerate.lume` shows each case. The new
-  `b11_enumerate` benchmark runs at 87% of Rust, where 1.10.0 took about
-  1000%.
-  verity-lume's load of a million records is unchanged by it (44.1 s and
-  44.8 s, three loads of each): the records it copied this way were not
-  where its time goes.
-
-Milestone 178: an item of a list is read where it is.
-
-- **`xs.at(i)` lends the item when it is only read.** When the list is a
-  name bound with `=` or a parameter, never a `var`, an item whose field is
-  read (`people.at(i).name`), whose `self`-reading method is called
-  (`people.at(i).label`), or which is passed to a function
-  (`same(people.at(i), people.at(j))`) is no longer copied out first. It is
-  borrowed, as Rust's `&xs[i]`. Reading one field of a record in a list of a
-  million now costs that field, not the whole record. An item that is kept
-  (bound to a name, pushed, returned), a `var` list, or a parameter of an
-  open type `T` is copied as before. Nothing a program prints changes, and
-  the Rust for every earlier benchmark is unchanged.
-  `examples/lend_items.lume` shows each case. The new `b10_items`
-  benchmark runs at 104% of Rust, where 1.10.0 took about 950%. verity-lume
-  finds and judges the pairs of a million records in 4.4 s instead of 5.5 s,
-  with the same verdicts and no change to its own code.
+- **The suite**: `tests/run.sh`, byte for byte, on Linux, macOS and
+  Windows, with PostgreSQL for the `postgres` package's checks; the docs'
+  examples among it.
+- **The benchmarks**, within budget but for `b8_logq`, whose Rust is the
+  same as 1.10.0's to the byte: on the shared machine it was measured on,
+  it ran at 165% to 233% of Rust against a baseline of 130%, from run to
+  run, and `b3_wordcount` once at 147% and then at 123%, against 107%.
+- **`verity-lume`**: its own tests and its check, built with this release
+  and its packages, and its load of a million records the same to the row.
 
 ## 1.10.0 — ready for others, and a program accepted is a program built
 
