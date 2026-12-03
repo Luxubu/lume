@@ -1,5 +1,24 @@
 # Changes
 
+## Unreleased
+
+Milestone 178: an item of a list is read where it is.
+
+- **`xs.at(i)` lends the item when it is only read.** When the list is a
+  name bound with `=` or a parameter, never a `var`, an item whose field is
+  read (`people.at(i).name`), whose `self`-reading method is called
+  (`people.at(i).label`), or which is passed to a function
+  (`same(people.at(i), people.at(j))`) is no longer copied out first. It is
+  borrowed, as Rust's `&xs[i]`. Reading one field of a record in a list of a
+  million now costs that field, not the whole record. An item that is kept
+  (bound to a name, pushed, returned), a `var` list, or a parameter of an
+  open type `T` is copied as before. Nothing a program prints changes, and
+  the Rust for every earlier benchmark is unchanged.
+  `examples/lend_items.lume` shows each case. The new `b10_items`
+  benchmark runs at 104% of Rust, where 1.10.0 took about 950%. verity-lume
+  finds and judges the pairs of a million records in 4.4 s instead of 5.5 s,
+  with the same verdicts and no change to its own code.
+
 ## 1.10.0 — ready for others, and a program accepted is a program built
 
 Five milestones after 1.9.0 (173–177). Lume has a licence, a compiler you

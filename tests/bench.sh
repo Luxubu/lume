@@ -33,6 +33,7 @@ b6_iterators:bench/b6_iterators.lume:bench/b6.rs
 b7_generators:bench/b7_generators.lume:bench/b6.rs
 b8_logq:bench/b8_logq.lume:bench/b8.rs
 b9_index:bench/b9_index.lume:bench/b9.rs
+b10_items:bench/b10_items.lume:bench/b10.rs
 b3c_split_only:bench/b3c_split_only.lume:
 "
 
