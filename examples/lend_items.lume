@@ -1,0 +1,79 @@
+# An item of a list that nothing can change — a name bound with `=`, or a
+# parameter — is read where it is when it is only read: a field of it, a
+# method that reads `self`, or an argument, which a function borrows. Where
+# the item is kept, or the list is a `var`, it is copied as before. Each
+# line below is one or the other; the output is the same either way.
+
+struct Patient:
+  id: Str
+  name: Str
+  visits: [Str]
+
+  def label -> Str = "#{id} #{name}"
+  def rename(var self, to: Str):
+    name = to
+
+enum Shift:
+  Day
+  Night
+
+  def hours -> Int:
+    match self:
+      Day -> 8
+      Night -> 12
+
+def same_name(a: Patient, b: Patient) -> Bool = a.name == b.name
+
+def first_visit(visits: [Str]) -> Str = visits.first.or("none")
+
+def longest[T](xs: [T], ys: [T]) -> Int = xs.len.max(ys.len)
+
+# a parameter: its items are lent, never copied, to be read
+def names_alike(ps: [Patient]) -> Int:
+  var n = 0
+  var i = 0
+  while i < ps.len:
+    var j = i + 1
+    while j < ps.len:
+      n += if same_name(ps.at(i), ps.at(j)): 1 else: 0
+      j += 1
+    i += 1
+  n
+
+def main:
+  ps = [
+    Patient(id: "p1", name: "Ada", visits: ["2024-01-02"]),
+    Patient(id: "p2", name: "Ben", visits: []),
+    Patient(id: "p3", name: "Ada", visits: ["2023-11-30", "2024-02-01"]),
+  ]
+  # a field of an item: read where it is
+  puts ps.at(0).name
+  # a method that reads `self`: called on the item where it is
+  puts ps.at(2).label
+  # an argument: lent
+  puts same_name(ps.at(0), ps.at(2))
+  puts first_visit(ps.at(2).visits)
+  puts names_alike(ps)
+  # a list of lists: an item lent as a list
+  rows = [["a", "b"], ["c"]]
+  puts first_visit(rows.at(1))
+  # a function that leaves its parameters' type open (`T`): copied, as before
+  puts longest(rows.at(0), rows.at(1))
+  shifts = [Shift.Day, Shift.Night]
+  puts shifts.at(1).hours
+
+  # kept: a field taken out of an item is copied, the list keeps its own
+  name = ps.at(1).name
+  puts name
+  # kept: the item bound to a `var`, then changed — the list's is not
+  var who = ps.at(1)
+  who.rename("Bea")
+  puts "#{who.label} / #{ps.at(1).label}"
+
+  # a `var` list may change while an item is read: copied, as before
+  var queue = ps
+  queue.push(queue.at(0))
+  puts same_name(queue.at(3), ps.at(0))
+  queue[0] = queue.at(1)
+  puts queue.map { |p| p.name }.join(", ")
+  puts ps.map { |p| p.name }.join(", ")

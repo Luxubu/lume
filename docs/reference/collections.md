@@ -684,6 +684,29 @@ an item, `took = parts.at(5)`, is a slice too, and so is
 `took.slice(0, 2)` when a text method reads it (`.to_int`, `.len`).
 Splitting a log line into fields and reading them costs no strings at all.
 
+**An item of a list nothing can change is read where it is.** When the
+list is a name bound with `=`, or a parameter — never a `var` — an item
+only read is not copied out first: a field of it (`people.at(i).name`), a
+method of it that reads `self` (`people.at(i).label`), or an argument,
+which a function borrows (`same(people.at(i), people.at(j))`). Reading one
+field of a record in a list of a million costs that field, not the record.
+The item is copied, as before, where it is kept — bound to a name, pushed,
+returned — and wherever the list is a `var`, which might change while the
+item is read, or the function leaves the parameter's type open (`T`).
+
+```lume
+struct Point:
+  x: Int
+  y: Int
+
+def far(a: Point, b: Point) -> Bool = (a.x - b.x).abs + (a.y - b.y).abs > 5
+
+def main:
+  ps = [Point(x: 0, y: 0), Point(x: 3, y: 4)]
+  puts ps.at(1).x                  #=> 3
+  puts far(ps.at(0), ps.at(1))     #=> true
+```
+
 None of this changes what a program prints. It changes only how much work
-the program does. `examples/moves.lume` and `examples/moves_values.lume`
-show each side of the line.
+the program does. `examples/moves.lume`, `examples/moves_values.lume` and
+`examples/lend_items.lume` show each side of the line.

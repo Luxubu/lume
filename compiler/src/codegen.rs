@@ -11277,6 +11277,36 @@ impl Gen {
         matches!(&e.kind, ExprKind::Method { recv, name, args } if name == "at" && args.len() == 1 && matches!(&recv.kind, ExprKind::Ident(n) if self.slice_source(n).is_some()))
     }
 
+    /// Whether `name` on a value of type `rt` only reads it: a field of the
+    /// struct, or a method that takes `self` to read (not `var self`).
+    fn reads_self_only(&self, rt: &Type, name: &str) -> bool {
+        let key = self.type_key(rt);
+        if let Some(info) = self.structs.get(&key) {
+            if info.fields.iter().any(|(n, _)| n == name) {
+                return true;
+            }
+        }
+        self.methods_of(&key).and_then(|m| m.get(name).map(|sig| sig.self_kind == SelfKind::Read)).unwrap_or(false)
+    }
+
+    /// `xs.at(i)`, where `xs` is a list nothing can change while the item is
+    /// read: a name bound with `=` or a parameter, never a `var`. Its item
+    /// can be lent where it is (`lume_at_ref`) rather than copied out, when
+    /// it is only read: a field of it, a method that reads `self`, or an
+    /// argument, which a function borrows. Gives the list and the index.
+    fn lendable_at<'e>(&mut self, e: &'e Expr) -> Option<(&'e Expr, &'e Expr)> {
+        if let ExprKind::Method { recv: list, name, args } = &e.kind {
+            if name == "at" && args.len() == 1 && matches!(self.ty_of(list), Type::List(_)) {
+                if let ExprKind::Ident(n) = &list.kind {
+                    if self.lookup(n).map(|b| !b.mutable).unwrap_or(false) {
+                        return Some((list, &args[0].value));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// The local a list of slices named `n` borrows from, if `n` is one here.
     fn slice_source(&self, n: &str) -> Option<String> {
         let (src, line) = self.slices.get(n)?;
@@ -11608,6 +11638,17 @@ impl Gen {
         if *t == Type::Char {
             if let Some(c) = char_literal(e) {
                 return Ok(format!("'{}'", rust_char(c)));
+            }
+        }
+        // `judge(people.at(a), people.at(b))`: the function borrows what it
+        // is given, so an item is lent where it is, not copied out to be lent
+        if !t.is_copy() && !matches!(t, Type::Var(_)) {
+            if let Some((list, at)) = self.lendable_at(e) {
+                if self.ty_of(e).materialized() == t.materialized() {
+                    let l = self.expr(list)?;
+                    let i = self.expr_val(at)?;
+                    return Ok(format!("lume_at_ref(&{}, {})", l, i));
+                }
             }
         }
         let s = self.expr(e)?;
@@ -14782,6 +14823,19 @@ impl Gen {
                         if at == "at" && at_args.len() == 1 && matches!(self.ty_of(list), Type::List(_)) {
                             let l = self.expr(list)?;
                             let i = self.expr_val(&at_args[0].value)?;
+                            r = format!("(*lume_at_ref(&{}, {}))", l, i);
+                        }
+                    }
+                }
+                // `people.at(i).id`, `people.at(i).block_keys`: a field read,
+                // or a method that only reads `self`, reads the item where it
+                // is; copying a whole struct out to read one field of it was
+                // most of what such a line cost
+                if let Type::Named(_) | Type::App(..) = &rt {
+                    if !self.is_interface(&rt) && self.reads_self_only(&rt, name) {
+                        if let Some((list, at)) = self.lendable_at(recv) {
+                            let l = self.expr(list)?;
+                            let i = self.expr_val(at)?;
                             r = format!("(*lume_at_ref(&{}, {}))", l, i);
                         }
                     }

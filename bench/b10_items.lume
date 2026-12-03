@@ -1,0 +1,30 @@
+# Two million pairs of records read from a list of 200,000: a field of one
+# read, and both handed to a function that compares them, as a matcher
+# judges the pairs a blocking step found.
+
+struct Person:
+  id: Str
+  first: Str
+  last: Str
+  dob: Str
+  address: Str
+
+def alike(a: Person, b: Person) -> Bool = a.last == b.last or a.dob == b.dob
+
+def main:
+  n = 200000
+  people = (0...n).map { |i| Person(id: "p-#{i}", first: "first-#{i % 5000}", last: "last-#{i % 3000}", dob: "19#{50 + i % 50}-0#{1 + i % 9}-1#{i % 10}", address: "#{i} Long Street Name, Apartment #{i % 300}") }.to_list
+  t0 = Time.now_ms
+  var same = 0
+  var letters = 0
+  var k = 0
+  while k < 2000000:
+    i = k * 7919 % n
+    j = (i + 150 * (k % 6)) % n
+    letters += people.at(i).first.len
+    same += if alike(people.at(i), people.at(j)): 1 else: 0
+    k += 1
+  t1 = Time.now_ms
+
+  puts "#{same} alike, #{letters} letters"
+  puts "#{t1 - t0} ms"
