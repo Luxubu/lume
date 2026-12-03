@@ -10403,7 +10403,12 @@ impl Gen {
                     return Err(LumeError::new(iter.line, iter.col, format!("`{}` hands out items that arrive later, so a `for` over it waits for each: it goes in async code", describe_value(iter)))
                         .with_help("walk it in an `async def` or a `spawn:` body"));
                 }
+                let lent = if vars.len() == 2 && !self_rooted && chars_of.is_none() && !walks_stream { self.lent_enumerate(iter)? } else { None };
                 let (it, elem_ty, borrowed) = match &it_ty {
+                    _ if lent.is_some() => {
+                        let (it, elem) = lent.unwrap();
+                        (it, elem, true)
+                    }
                     Type::AsyncGen(elem) => (self.give_away(iter)?, (**elem).clone(), false),
                     _ if chars_of.is_some() => (format!("({}).chars()", self.expr_val(chars_of.as_ref().unwrap())?), Type::Char, false),
                     Type::Iter(elem, by_ref) => (self.expr(iter)?, (**elem).clone(), *by_ref && !elem.is_copy()),
@@ -11692,6 +11697,24 @@ impl Gen {
     }
 
     /// The iterator a list, range or chain yields: (rust, elem type, by_ref).
+    /// `xs.enumerate` over a list that is needed again, as `(i64, &T)`
+    /// pairs: each item lent to the block or loop where it is, rather than
+    /// copied into its pair (milestone 179). `None` for anything else, which
+    /// takes the pairs as values, as before.
+    fn lent_enumerate(&mut self, e: &Expr) -> Result<Option<(String, Type)>> {
+        let ExprKind::Method { recv, name, args } = &e.kind else { return Ok(None) };
+        if name != "enumerate" || !args.is_empty() {
+            return Ok(None);
+        }
+        match self.ty_of(recv) {
+            Type::List(elem) if !elem.is_copy() && *elem != Type::Unknown && !self.can_consume(recv) && !fresh_list(recv) => {
+                let r = self.expr(recv)?;
+                Ok(Some((format!("({}).iter().enumerate().map(|(i, x)| (i as i64, x))", r), Type::Tuple(vec![Type::Int, *elem]))))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn iter_base(&mut self, recv: &Expr, e: &Expr) -> Result<(String, Type, bool)> {
         // a type of your own: its sequence, or its items
         if !matches!(&recv.kind, ExprKind::Method { name, .. } if name == "lume_seq") && self.next_item(recv).is_some() {
@@ -12316,7 +12339,21 @@ impl Gen {
             }
             _ => {}
         }
-        let (mut it, elem, mut by_ref) = self.iter_base(recv, e)?;
+        // a block that gives back no item can be lent each one; `filter` and
+        // its kind copy only the items they keep
+        let lent = if matches!(name, "map" | "flat_map" | "try_map" | "each" | "sum" | "count" | "any?" | "all?" | "fold" | "filter" | "reject" | "take_while") {
+            self.lent_enumerate(recv)?
+        } else {
+            None
+        };
+        let lent_pairs = lent.is_some();
+        let (mut it, elem, mut by_ref) = match lent {
+            Some((it, elem)) => {
+                self.map_items = true;
+                (it, elem, true)
+            }
+            None => self.iter_base(recv, e)?,
+        };
         // methods that hand map entries back need owned pairs, not borrowed ones
         if matches!(rt, Type::Map(..)) && matches!(name, "find" | "sort_by" | "min_by" | "max_by" | "group_by" | "partition" | "take_while") {
             self.map_items = false;
@@ -12374,7 +12411,9 @@ impl Gen {
             }
             "filter" | "reject" | "take_while" => {
                 let f = self.gen_lambda_ex(params, body, &elem, by_ref, true, true, None, name == "reject", lam)?;
-                format!("{}.{}({})", it, if name == "reject" { "filter" } else { name }, f)
+                // lent pairs: the items kept become values of their own
+                let kept = if lent_pairs { ".map(|(i, x)| (i, x.clone()))" } else { "" };
+                format!("{}.{}({}){}", it, if name == "reject" { "filter" } else { name }, f, kept)
             }
             "each" => {
                 let f = self.gen_lambda(params, body, &elem, by_ref, false, false, None, lam)?;

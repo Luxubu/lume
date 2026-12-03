@@ -1,0 +1,43 @@
+# The items of `xs.enumerate`, over a list that is needed again, are lent
+# to the block or the loop that reads them, as `xs.map` and `for x in xs`
+# lend theirs: each record is read where it is, not copied into its pair.
+# `filter`, `reject` and `take_while` copy only the items they keep; an item
+# a block gives back, or a loop keeps, is copied then. The output is the
+# same either way.
+
+struct Visit:
+  patient: Str
+  notes: [Str]
+
+def label(i: Int, v: Visit) -> Str = "#{i}:#{v.patient}"
+
+def main:
+  visits = [Visit(patient: "Ada", notes: ["flu"]), Visit(patient: "Ben", notes: []), Visit(patient: "Cy", notes: ["x-ray", "cast"])]
+
+  # read where they are
+  puts visits.enumerate.map { |i, v| label(i, v) }.to_list
+  puts visits.enumerate.flat_map { |i, v| v.notes.map { |n| "#{i} #{n}" }.to_list }.to_list
+  puts visits.enumerate.count { |_, v| v.notes.empty? }
+  puts visits.enumerate.any? { |_, v| v.patient == "Ben" }
+  puts visits.enumerate.sum { |i, v| i * v.notes.len }
+  puts visits.enumerate.fold(0) { |acc, pair| acc + pair.0 }
+  var seen: [Str] = []
+  visits.enumerate.each { |_, v| seen.push(v.patient) }
+  puts seen
+  for i, v in visits.enumerate:
+    puts "#{i} #{v.patient} #{v.notes.len}"
+
+  # the items kept are copies of their own
+  puts visits.enumerate.filter { |i, _| i != 1 }.map { |_, v| v.patient }.to_list
+  kept = visits.enumerate.reject { |_, v| v.notes.empty? }.to_list
+  puts kept.map { |pair| "#{pair.0} #{pair.1.patient}" }.to_list
+  whole = visits.enumerate.map { |_, v| v }.to_list
+  puts whole.len
+  var firsts: [Visit] = []
+  for i, v in visits.enumerate:
+    firsts.push(v) if i == 0
+  puts firsts.at(0).patient
+
+  # a list not needed again gives its items away, as before
+  puts [Visit(patient: "Di", notes: [])].enumerate.map { |i, v| label(i, v) }.to_list
+  puts visits.len
