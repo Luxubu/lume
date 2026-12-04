@@ -1,4 +1,4 @@
-# mdm — a slice of Verity (github.com/Luxubu/verity, MIT), a master-data
+# mdm — a slice of Verity (MIT licence), a master-data
 # service, in Lume, against PostgreSQL: records normalized, filed under
 # block keys, scored pair by pair under Verity's match rules, joined into
 # master records, and the doubtful pairs put to a steward, on a web page.

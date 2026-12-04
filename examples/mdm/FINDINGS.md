@@ -1,9 +1,8 @@
 # What porting a slice of Verity found
 
 Milestone 136 wrote this program to try the `postgres` preview on real
-work before 1.3 settles it. The work is a slice of
-[Verity](https://github.com/Luxubu/verity), a master-data service in Rust:
-how it decides that two records are one person.
+work before 1.3 settles it. The work is a slice of Verity, a master-data
+service in Rust: how it decides that two records are one person.
 
 - **Normalizing** each field (`normalize.lume`, from `normalize.rs`).
 - **Comparing** two values, exactly or fuzzily (`fuzzy.lume`, from `fuzzy.rs`):
@@ -19,9 +18,10 @@ how it decides that two records are one person.
 Verity's own unit tests for the ported functions are ported with them, case
 for case, and pass.
 
-`data/people.csv` is the first 2,000 rows of Verity's `test_10k.csv`.
-Verity is under the MIT licence, copyright 2024 Master Data Management
-Project.
+`data/people.csv` is the first 2,000 rows of Verity's `test_10k.csv`, its
+made-up emails moved to the domains kept for examples (`example.com`,
+`.net` and `.org`). Verity is under the MIT licence, copyright 2024 Master
+Data Management Project.
 
 ## What it does
 
