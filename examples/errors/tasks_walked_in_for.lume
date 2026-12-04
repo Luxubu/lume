@@ -1,0 +1,8 @@
+# Tasks lent to a loop cannot be walked to be taken either.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  groups = [("a", [spawn: double(1)]), ("b", [spawn: double(2)])]
+  for name, jobs in groups:
+    for job in jobs:
+      puts "#{name}: #{await job}"

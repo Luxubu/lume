@@ -1,0 +1,6 @@
+error: struct `Pending` cannot hold a task, and `job` is a `Task[Int]`
+  --> examples/errors/task_in_struct.lume:8:3
+  |
+8 |   job: Task[Int]
+  |   ^
+  help: a struct or enum value is copied and compared, and a task can be neither: keep the task in a local, or a list of tasks, await it there, and keep what it gives back

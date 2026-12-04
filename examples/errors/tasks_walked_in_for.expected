@@ -1,0 +1,6 @@
+error: walking these tasks gives them up, as awaiting one does, but `jobs` is only lent by this `for`, so they are not the loop's to take
+  --> examples/errors/tasks_walked_in_for.lume:7:16
+  |
+7 |     for job in jobs:
+  |                ^
+  help: keep the tasks in a list of their own, `[Task[Int]]`, and await that — `results = await tasks` — or walk it with `for`, which gives each one up

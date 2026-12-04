@@ -1,0 +1,7 @@
+# A list of tasks moves, as a task does: a copy would copy the tasks.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  jobs = [spawn: double(1), spawn: double(2)]
+  kept = jobs
+  puts await jobs

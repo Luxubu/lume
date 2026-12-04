@@ -1,0 +1,6 @@
+error: `await` takes this task, but `job` is only lent by this `for`, so it is not the loop's to take
+  --> examples/errors/task_for_lent.lume:8:28
+  |
+8 |     puts "#{name}: #{await job}"
+  |                            ^
+  help: keep the tasks in a list of their own, `[Task[Int]]`, and await that — `results = await tasks` — or walk it with `for`, which gives each one up

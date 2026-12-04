@@ -425,8 +425,7 @@ A later loop with its own `t = spawn: ..` is another `t`, and is fine.
 **A function cannot await a task it was given.** A parameter is lent to
 the function, a task as much as anything else, and awaiting takes the
 task, which is not the function's to take. The same goes for a list of
-tasks (`var` or not), for walking one with `for`, for a task in a field
-of a parameter, and for a task in a field of `self`:
+tasks (`var` or not), and for walking one with `for`:
 
 ```lume-bad
 async def finish(job: Task[Int]) -> Int:
@@ -447,6 +446,88 @@ async def main:
   job = spawn: 20
   puts finish(await job)    #=> 21
 ```
+
+## Where a task can be kept
+
+A task is a handle to work that is running: it cannot be copied, as the
+work cannot be done twice, and it has nothing to compare or show until it
+is done. **A task can be kept in a local, in a list of tasks, in a tuple,
+or in an optional; and a function can give one back, as `Task[T]` or
+`Task[T] or Error`.** What cannot hold a task is anything Lume copies or
+compares as a whole:
+
+- **a struct's or an enum's field**, and so a generic type such as
+  `Labelled[T]` with a task for its `T` — a struct is copied when it is
+  kept and compared with `==`;
+- **a map's values** — keep the tasks in a list, and their keys in a list
+  beside it.
+
+Nor can a task be printed, or compared with `==`, or anything holding one.
+Lume says so at the line, rather than leave it to fail later:
+
+```lume-bad
+def double(n: Int) -> Int = n * 2
+
+struct Pending:
+  name: Str
+  job: Task[Int]
+
+async def main:
+  p = Pending(name: "double", job: spawn: double(20))
+  puts await p.job
+#! struct `Pending` cannot hold a task, and `job` is a `Task[Int]`
+```
+
+Keep the task beside what describes it, and what it gives back in the
+struct:
+
+```lume
+def double(n: Int) -> Int = n * 2
+
+struct Done:
+  name: Str
+  result: Int
+
+async def main:
+  names = ["one", "two"]
+  jobs = [spawn: double(1), spawn: double(2)]
+  for name, result in names.zip(await jobs):
+    puts Done(name: name, result: result)
+  #=> Done(name: "one", result: 2)
+  #=> Done(name: "two", result: 4)
+```
+
+A pair is taken apart to get its task out, `(name, job) = pair`, and an
+optional with `?`, in a function that gives back an optional. **A `match`
+or a `for` only looks inside what it is given**: a task it binds from a
+pair or an optional is lent to the arm or the loop, and cannot be awaited
+there:
+
+```lume-bad
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  jobs = [("a", spawn: double(1)), ("b", spawn: double(2))]
+  for name, job in jobs:
+    puts "#{name}: #{await job}"
+#! `await` takes this task, but `job` is only lent by this `for`, so it is not the loop's to take
+```
+
+```lume
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  pair = ("a", spawn: double(1))
+  (name, job) = pair
+  puts "#{name}: #{await job}"    #=> a: 2
+```
+
+A list of tasks gives its tasks up at its last use, as a `for` over it
+does. A method that keeps tasks from it — `.take(1)`, `.filter { .. }`,
+`.to_list` — is that last use, and a method that would copy a task out
+(`.first`, `.at`, `jobs[0]`), compare tasks (`.contains?`, `.sort`) or
+print them (`.join`) is refused. Methods that only look — `.len`,
+`.count { .. }`, `.map { .. }` to something else — are fine at any use.
 
 ## A failure inside a task
 

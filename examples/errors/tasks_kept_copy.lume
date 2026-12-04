@@ -1,0 +1,8 @@
+# A chain that keeps tasks takes them out of the list, which only its
+# last use may do: here `jobs` is awaited after.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  jobs = [spawn: double(1), spawn: double(2)]
+  some = jobs.take(1)
+  puts await jobs

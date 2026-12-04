@@ -1,0 +1,9 @@
+# A `match` looks inside a value without taking it apart, so a task it
+# binds is lent to the arm, not given to it.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  maybe = Some(spawn: double(20))
+  match maybe:
+    Some(job) -> puts await job
+    None -> puts "none"

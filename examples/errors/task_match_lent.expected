@@ -1,0 +1,6 @@
+error: `await` takes this task, but `job` is only lent by this `match`, so it is not the arm's to take
+  --> examples/errors/task_match_lent.lume:8:29
+  |
+8 |     Some(job) -> puts await job
+  |                             ^
+  help: a `match` looks inside a value without taking it apart: take it out first — `(name, job) = pair` for a pair, or `job = maybe?` in a function that gives back an optional — and await that

@@ -1,0 +1,6 @@
+error: `.contains?` compares the tasks in a `[Task[Int]]`, and a task has no `==` or `<`
+  --> examples/errors/tasks_contains.lume:7:12
+  |
+7 |   puts jobs.contains?(a)
+  |            ^
+  help: two tasks are never the same one: compare what they give back, once awaited, or keep a name beside each task and compare that

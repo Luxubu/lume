@@ -1,0 +1,7 @@
+# Two tasks are never the same one, and a task has no `==`.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  a = spawn: double(1)
+  b = spawn: double(1)
+  puts a == b

@@ -1,0 +1,6 @@
+# A task has nothing to show until it is done: await it, and print that.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  job = spawn: double(20)
+  puts "job: #{job}"

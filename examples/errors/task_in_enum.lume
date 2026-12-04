@@ -1,0 +1,11 @@
+# An enum's variant cannot hold a task either: its values are copied and
+# compared, as a struct's are.
+def double(n: Int) -> Int = n * 2
+
+enum Work:
+  Done(result: Int)
+  Running(job: Task[Int])
+
+async def main:
+  w = Running(job: spawn: double(20))
+  puts "started"

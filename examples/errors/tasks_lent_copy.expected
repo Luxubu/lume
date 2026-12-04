@@ -1,0 +1,6 @@
+error: `jobs` is only lent here, so its tasks can only be looked at, and keeping them would copy them
+  --> examples/errors/tasks_lent_copy.lume:4:52
+  |
+4 | def firsts(jobs: [Task[Int]]) -> [Task[Int]] = jobs.take(1)
+  |                                                    ^
+  help: await them where they were made — `results = await tasks` — and pass on what came back

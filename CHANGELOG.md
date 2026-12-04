@@ -1,5 +1,29 @@
 # Changes
 
+## Unreleased
+
+Milestone 184: a task is kept only where it can be.
+
+- **Fixed:** a task kept where a task cannot be — a struct's or an enum's
+  field, a generic type given one, a map's values — was accepted, and then
+  the generated Rust did not compile, as a struct is copied and compared
+  and a task can be neither. So was printing a task, comparing tasks with
+  `==`, and a list method that copies a task out (`.first`, `.at`,
+  `xs[i]`), compares tasks (`.contains?`, `.sort`) or prints them
+  (`.join`). `lume check` now says which, and what to keep instead:
+  "struct `Pending` cannot hold a task, and `job` is a `Task[Int]`". A task
+  in a tuple or an optional, which worked, still does.
+- **Fixed:** a list of tasks still needed after a line that copied it —
+  `kept = jobs`, `jobs.take(1)`, `jobs.filter { .. }.to_list` — reached
+  rustc too; it moves as a task does, and Lume says it was given away, or
+  that keeping its tasks would copy them. At the list's last use each
+  works, as before.
+- **Fixed:** a task a `match` or a `for` binds from a pair or an optional
+  is lent to the arm or the loop, and awaiting it is refused, as 1.11.1
+  made it; its message named the function's caller, and now names the
+  `match` or the `for`, and how to take the task out.
+  "Where a task can be kept", in the concurrency page, says all of this.
+
 ## 1.11.1 — ready-built compilers that run where they say
 
 Two milestones after 1.11.0 (182–183), and the release itself fixed. 1.11.0's

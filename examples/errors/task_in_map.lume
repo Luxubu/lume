@@ -1,0 +1,7 @@
+# A map cannot hold tasks: keep them in a list, and their keys in a list
+# beside it.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  jobs = {"a": spawn: double(1), "b": spawn: double(2)}
+  puts jobs.len

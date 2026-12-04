@@ -1,0 +1,6 @@
+# `.join` prints the tasks, which have nothing to show until done.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  jobs = [spawn: double(1), spawn: double(2)]
+  puts jobs.join(", ")
