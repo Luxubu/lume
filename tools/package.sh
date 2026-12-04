@@ -42,7 +42,9 @@ case "$target" in
     ;;
   *)
     archive="$name.tar.gz"
-    tar -czf "$archive" "$name"
+    # macOS's tar packs each file's extended attributes as a `._` file
+    # beside it, which only a Mac unpacks back into attributes
+    COPYFILE_DISABLE=1 tar -czf "$archive" "$name"
     ;;
 esac
 rm -rf "$name"

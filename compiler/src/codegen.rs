@@ -10444,6 +10444,12 @@ impl Gen {
                     // A task is awaited once, and awaiting gives it up: the
                     // loop walks the tasks themselves, which the list must
                     // not be needed for after it
+                    Type::List(elem) if matches!(**elem, Type::Task(_)) && self.lent_task_root(iter, true).is_some() => {
+                        let root = self.lent_task_root(iter, true).unwrap_or_default();
+                        let whose = if root == "self" { "`self` is".to_string() } else { format!("`{}` is", root) };
+                        return Err(LumeError::new(iter.line, iter.col, format!("walking these tasks gives them up, as awaiting one does, but {} only lent here, so they are not this function's to take", whose))
+                            .with_help("await them where they were made — `results = await tasks` — and pass on what came back"));
+                    }
                     Type::List(elem) if matches!(**elem, Type::Task(_)) => match &iter.kind {
                         ExprKind::Ident(n) if !self.used_after(n) => (format!("({}).into_iter()", self.expr(iter)?), (**elem).clone(), false),
                         ExprKind::Ident(n) => {
@@ -11041,6 +11047,50 @@ impl Gen {
     /// other rule should read through it again.
     fn self_is_lent_copy(&self) -> bool {
         self.current_self_ty.as_ref().map(|t| t.materialized().is_copy()).unwrap_or(false)
+    }
+
+    /// What a task (or list of tasks) awaited or walked at `e` is reached
+    /// through, when that is only lent to this function: a read-only
+    /// parameter or loop item, a field or item of one, or a lent `self`. A
+    /// bare `var` parameter holding one task is the caller's to lend as
+    /// `&mut`, which Rust can await; a part of one cannot be moved out of
+    /// it, nor can a list of tasks, which is taken whole (`whole`).
+    fn lent_task_root(&mut self, e: &Expr, whole: bool) -> Option<String> {
+        let mut at = e;
+        let mut part = whole;
+        loop {
+            match &at.kind {
+                ExprKind::Ident(n) => {
+                    let b = self.lookup(n)?;
+                    return if b.borrowed && (!b.mutable || part) { Some(n.clone()) } else { None };
+                }
+                ExprKind::SelfRef => {
+                    return if !self.self_is_lent_copy() && (self.current_self != SelfKind::Mutate || part) { Some("self".to_string()) } else { None };
+                }
+                // a field, not a method that makes something new
+                ExprKind::Method { recv, name, args } if args.is_empty() => {
+                    let rt = self.ty_of(recv);
+                    let field = match &rt {
+                        Type::Named(s) | Type::App(s, _) => self.structs.get(&self.canon(s)).map(|i| i.fields.iter().any(|(n, _)| n == name)).unwrap_or(false),
+                        _ => false,
+                    };
+                    if !field {
+                        return None;
+                    }
+                    at = recv;
+                    part = true;
+                }
+                ExprKind::Method { recv, name, args } if name == "at" && args.len() == 1 => {
+                    at = recv;
+                    part = true;
+                }
+                ExprKind::TupleIndex { recv, .. } => {
+                    at = recv;
+                    part = true;
+                }
+                _ => return None,
+            }
+        }
     }
 
     fn is_borrowed_place(&mut self, e: &Expr) -> bool {
@@ -14103,6 +14153,17 @@ impl Gen {
                             return Err(LumeError::new(x.line, x.col, format!("`await` takes {}, and `{}` is used again below", what, n))
                                 .with_help(format!("a task is the work itself, so waiting for it uses it up; keep what came back with `{}` and use that", keep)));
                         }
+                    }
+                    // A task reached through something only lent here — a
+                    // parameter, a part of one, `self` — is the caller's: it
+                    // cannot be taken to be awaited. This used to reach rustc.
+                    let many = matches!(xt, Type::List(_));
+                    if let Some(root) = self.lent_task_root(x, many) {
+                        let what = if many { "these tasks" } else { "this task" };
+                        let whose = if root == "self" { "`self` is".to_string() } else { format!("`{}` is", root) };
+                        let (fix, they, them) = if many { ("results = await tasks", "they are", "them where they were") } else { ("result = await task", "it is", "it where it was") };
+                        return Err(LumeError::new(x.line, x.col, format!("`await` takes {}, but {} only lent here, so {} not this function's to take", what, whose, they))
+                            .with_help(format!("await {} made — `{}` — and pass on what came back", them, fix)));
                     }
                 }
                 let saved_awaiting = self.awaiting.replace((x.line, x.col));

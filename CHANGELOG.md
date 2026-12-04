@@ -1,5 +1,22 @@
 # Changes
 
+## Unreleased
+
+Milestone 182: a task a function was lent is not its to await.
+
+- **Fixed:** a function that awaits a task it was given — a parameter
+  `job: Task[T]`, a list of tasks (`var` or not), one walked with `for`, a
+  task in a field of a parameter or of `self` — was accepted, and then the
+  generated Rust did not compile (`&JoinHandle` is not a future). A
+  parameter is lent, and awaiting takes the task, so `lume check` now says
+  so: "`await` takes this task, but `job` is only lent here, so it is not
+  this function's to take", with the fix — await it where it was made, and
+  pass on what came back. A bare `var job: Task[T]` is awaited through the
+  caller's `&mut`, as before. `examples/errors/task_param_lent`,
+  `tasks_param_lent` and `tasks_walked_lent` show each.
+- **Fixed:** an archive `tools/package.sh` makes on a Mac no longer holds
+  a `._` file beside each file, macOS's tar's copy of its attributes.
+
 ## 1.11.0 — items read where they are, and a copy that keeps the server busy
 
 Four milestones after 1.10.0 (178–181). An item of a list that is only

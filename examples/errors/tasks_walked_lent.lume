@@ -1,0 +1,13 @@
+# Walking a list of tasks gives each one up, so a function the list is only
+# lent to cannot walk it.
+def double(n: Int) -> Int = n * 2
+
+async def total(jobs: [Task[Int]]) -> Int:
+  var t = 0
+  for j in jobs:
+    t += await j
+  t
+
+async def main:
+  jobs = [1, 2, 3].map { |n| spawn: double(n) }.to_list
+  puts await total(jobs)

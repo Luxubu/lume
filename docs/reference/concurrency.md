@@ -422,6 +422,32 @@ async def main:
 
 A later loop with its own `t = spawn: ..` is another `t`, and is fine.
 
+**A function cannot await a task it was given.** A parameter is lent to
+the function, a task as much as anything else, and awaiting takes the
+task, which is not the function's to take. The same goes for a list of
+tasks (`var` or not), for walking one with `for`, for a task in a field
+of a parameter, and for a task in a field of `self`:
+
+```lume-bad
+async def finish(job: Task[Int]) -> Int:
+  got = await job
+  got + 1
+
+async def main:
+  puts await finish(spawn: 20)
+#! `await` takes this task, but `job` is only lent here, so it is not this function's to take
+```
+
+Await it where it was made, and give the function what came back:
+
+```lume
+def finish(got: Int) -> Int = got + 1
+
+async def main:
+  job = spawn: 20
+  puts finish(await job)    #=> 21
+```
+
 ## A failure inside a task
 
 **A task whose body gives `T or Error` is a `Task[T or Error]`, and the

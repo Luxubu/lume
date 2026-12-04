@@ -1,0 +1,11 @@
+# A task passed to a function is only lent to it, as every parameter is,
+# and awaiting takes the task: await it where it was made instead.
+def double(n: Int) -> Int = n * 2
+
+async def finish(job: Task[Int]) -> Int:
+  got = await job
+  got + 1
+
+async def main:
+  job = spawn: double(20)
+  puts await finish(job)
