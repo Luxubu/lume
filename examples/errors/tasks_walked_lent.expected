@@ -1,0 +1,6 @@
+error: walking these tasks gives them up, as awaiting one does, but `jobs` is only lent here, so they are not this function's to take
+  --> examples/errors/tasks_walked_lent.lume:7:12
+  |
+7 |   for j in jobs:
+  |            ^
+  help: await them where they were made — `results = await tasks` — and pass on what came back

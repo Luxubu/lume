@@ -1,0 +1,11 @@
+# A list of tasks passed to a function is lent, `var` or not, and awaiting
+# them takes the whole list.
+def double(n: Int) -> Int = n * 2
+
+async def total(var jobs: [Task[Int]]) -> Int:
+  got = await jobs
+  got.sum
+
+async def main:
+  var jobs = [1, 2, 3].map { |n| spawn: double(n) }.to_list
+  puts await total(jobs)

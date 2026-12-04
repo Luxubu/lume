@@ -1,0 +1,6 @@
+error: `await` takes these tasks, but `jobs` is only lent here, so they are not this function's to take
+  --> examples/errors/tasks_param_lent.lume:6:15
+  |
+6 |   got = await jobs
+  |               ^
+  help: await them where they were made — `results = await tasks` — and pass on what came back
