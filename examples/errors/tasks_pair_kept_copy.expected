@@ -1,0 +1,6 @@
+error: these tasks can only be looked at here, and keeping them would copy them, which a task cannot be
+  --> examples/errors/tasks_pair_kept_copy.lume:6:16
+  |
+6 |   some = pair.1.take(1)
+  |                ^
+  help: take the tasks from a list at its last use, or await them first — `results = await tasks`

@@ -1,0 +1,10 @@
+# A generic type given a task is a struct holding one.
+def double(n: Int) -> Int = n * 2
+
+struct Labelled[T]:
+  label: Str
+  value: T
+
+async def main:
+  l = Labelled(label: "double", value: spawn: double(20))
+  puts l.label

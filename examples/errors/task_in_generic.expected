@@ -1,0 +1,6 @@
+error: `Labelled` cannot hold a task, and its `T` would be a `Task[Int]`
+  --> examples/errors/task_in_generic.lume:9:7
+  |
+9 |   l = Labelled(label: "double", value: spawn: double(20))
+  |       ^
+  help: a struct or enum value is copied and compared, and a task can be neither: keep the task in a local, or a list of tasks, await it there, and keep what it gives back

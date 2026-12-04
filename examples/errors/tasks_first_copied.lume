@@ -1,0 +1,7 @@
+# `.first` would copy a task out of the list, and a task cannot be copied.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  jobs = [spawn: double(1), spawn: double(2)]
+  first = jobs.first
+  puts await jobs

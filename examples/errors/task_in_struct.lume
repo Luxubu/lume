@@ -1,0 +1,12 @@
+# A struct is copied and compared, and a task can be neither, so a field
+# cannot hold one: keep the task in a local, and what it gives back in
+# the struct.
+def double(n: Int) -> Int = n * 2
+
+struct Pending:
+  name: Str
+  job: Task[Int]
+
+async def main:
+  p = Pending(name: "double", job: spawn: double(20))
+  puts await p.job

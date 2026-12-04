@@ -1,0 +1,6 @@
+error: `==` cannot compare tasks
+  --> examples/errors/tasks_compared.lume:7:10
+  |
+7 |   puts a == b
+  |          ^
+  help: a task has no `==`: two tasks are never the same one; compare what they give back, once awaited

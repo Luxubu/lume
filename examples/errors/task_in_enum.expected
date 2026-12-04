@@ -1,0 +1,6 @@
+error: enum `Work` cannot hold a task, and `Running`'s `job` is a `Task[Int]`
+  --> examples/errors/task_in_enum.lume:7:11
+  |
+7 |   Running(job: Task[Int])
+  |           ^
+  help: a struct or enum value is copied and compared, and a task can be neither: keep the task in a local, or a list of tasks, await it there, and keep what it gives back

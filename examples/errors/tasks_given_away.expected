@@ -1,0 +1,6 @@
+error: `jobs` holds tasks, and it is given away here, so it cannot be used after
+  --> examples/errors/tasks_given_away.lume:6:10
+  |
+6 |   kept = jobs
+  |          ^
+  help: a task is awaited once, wherever it ends up: use the new name from here on, or await the tasks before they go

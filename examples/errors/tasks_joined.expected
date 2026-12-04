@@ -1,0 +1,6 @@
+error: `.join` prints a `[Task[Int]]`, and a task has nothing to show until it is done
+  --> examples/errors/tasks_joined.lume:6:12
+  |
+6 |   puts jobs.join(", ")
+  |            ^
+  help: await the tasks, and print what they give back

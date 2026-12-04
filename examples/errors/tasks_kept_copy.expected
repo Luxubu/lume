@@ -1,0 +1,6 @@
+error: `jobs` is still needed after this, so its tasks can only be looked at here, and keeping them would copy them
+  --> examples/errors/tasks_kept_copy.lume:7:14
+  |
+7 |   some = jobs.take(1)
+  |              ^
+  help: a task leaves a list only at the list's last use: make this the last use of `jobs`, or await it first — `results = await jobs` — and work with what came back

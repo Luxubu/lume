@@ -1,0 +1,8 @@
+# Walking a list lends each item to the loop: a task in a pair stays in
+# the list. Keep the tasks in a list of their own.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  jobs = [("a", spawn: double(1)), ("b", spawn: double(2))]
+  for name, job in jobs:
+    puts "#{name}: #{await job}"

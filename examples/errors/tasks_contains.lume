@@ -1,0 +1,7 @@
+# `.contains?` compares the tasks, and a task has no `==`.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  a = spawn: double(1)
+  jobs = [spawn: double(2)]
+  puts jobs.contains?(a)

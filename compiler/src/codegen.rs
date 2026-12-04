@@ -1693,6 +1693,9 @@ pub struct Gen {
     /// Names a `match` arm's pattern bound, with the arm's line: no `var`
     /// can be written there, so a change to one is said another way.
     pattern_bound: HashSet<(String, usize)>,
+    /// Names a `for` binds by reference, each with its line (milestone 184):
+    /// an item of what it walks, lent to the loop.
+    loop_bound: HashSet<(String, usize)>,
     /// The struct or enum whose method is being generated, if any.
     current_type: Option<String>,
     /// The type of `self` when it is a built-in (inside `extend Str with ...`).
@@ -1874,6 +1877,7 @@ pub fn generate_module(program: &[Item], rust_mod: Option<&str>, module_id: &str
         trait_uses: Vec::new(),
         local_types: HashSet::new(),
         pattern_bound: HashSet::new(),
+        loop_bound: HashSet::new(),
         current_type: None,
         current_self_ty: None,
         in_trait_impl: false,
@@ -2984,6 +2988,7 @@ impl Gen {
         let whole = Type::App(name.to_string(), info.generics.iter().map(|p| Type::Var(p.name.clone())).collect());
         let m = self.infer_call(&info.generics, &info.fields, args, &whole);
         let targs = self.all_bound(&info.generics, &m, &what, line, col)?;
+        self.no_task_type_args(&info.generics, &targs, &what, line, col)?;
         self.check_type_args(&info.generics, &targs, &what, line, col)?;
         Ok(StructInfo {
             generics: Vec::new(),
@@ -3352,6 +3357,15 @@ impl Gen {
     /// A crate type can be printed only when the crate says how (`Display`).
     fn check_printable(&mut self, e: &Expr) -> Result<()> {
         let t = self.ty_of(e).materialized();
+        // a task has nothing to show until it is done (milestone 184)
+        if self.holds_task(&t) {
+            let (what, help) = if matches!(t, Type::Task(_)) {
+                (format!("a `{}` cannot be printed: a task has nothing to show until it is done", type_name(&t)), "await it, and print what it gives back: `puts await t`")
+            } else {
+                (format!("a `{}` cannot be printed: it holds tasks, which have nothing to show until they are done", type_name(&t)), "await the tasks, and print what they give back")
+            };
+            return Err(LumeError::new(e.line, e.col, what).with_help(help));
+        }
         let inner = match &t {
             Type::List(i) | Type::Option(i) => (**i).clone(),
             other => other.clone(),
@@ -3392,6 +3406,7 @@ impl Gen {
         Ok(match &p.pass {
             Pass::Borrow => {
                 if let Type::Iter(elem, by_ref) = self.ty_of(a) {
+                    self.no_task_copy(by_ref, &elem, a)?;
                     let s = self.expr(a)?;
                     let c = self.collect_iter_t(&s, by_ref, &elem);
                     format!("&{}", c)
@@ -4867,6 +4882,7 @@ impl Gen {
                     for fld in &s.fields {
                         self.check_type(&Self::as_vars(&fld.ty, &s.generics), fld.line, fld.col)?;
                         Self::no_fn_outside_params(&Self::as_vars(&fld.ty, &s.generics), "a field", fld.line, fld.col)?;
+                        self.no_task_field(&fld.ty, &format!("struct `{}`", s.name), &format!("`{}` is", fld.name), fld.line, fld.col)?;
                     }
                     self.pop_generics(saved);
                     for m in &s.methods {
@@ -4881,6 +4897,7 @@ impl Gen {
                         for fld in &v.fields {
                             self.check_type(&Self::as_vars(&fld.ty, &e.generics), fld.line, fld.col)?;
                             Self::no_fn_outside_params(&Self::as_vars(&fld.ty, &e.generics), "a field", fld.line, fld.col)?;
+                            self.no_task_field(&fld.ty, &format!("enum `{}`", e.name), &format!("`{}`'s `{}` is", v.name, fld.name), fld.line, fld.col)?;
                         }
                     }
                     self.pop_generics(saved);
@@ -5171,6 +5188,7 @@ impl Gen {
                 for a in args {
                     self.check_type(a, line, col)?;
                 }
+                self.no_task_type_args(&gs, args, &format!("`{}`", n), line, col)?;
                 self.check_type_args(&gs, args, &format!("`{}`", n), line, col)
             }
             Type::Named(n) if !self.is_type(&self.canon(n)) => {
@@ -5226,6 +5244,7 @@ impl Gen {
                 self.check_type(a, line, col)?;
                 if matches!(t, Type::Map(..)) {
                     self.check_key_type(a, "map", line, col)?;
+                    self.no_task_map_value(b, line, col)?;
                 }
                 self.check_type(b, line, col)
             }
@@ -6322,6 +6341,13 @@ impl Gen {
             return Err(LumeError::new(line, col, format!("`{}` cannot compare {}", op, what))
                 .with_help("a block has no `==`: whether two do the same thing cannot be checked; compare the other fields, or give the type its own `def ==`"));
         }
+        // nor does a task, as Rust's `JoinHandle` has none (milestone 184)
+        if matches!(op, "==" | "!=") && (self.holds_task(lt) || self.holds_task(&rt)) {
+            let t = if self.holds_task(lt) { lt.clone() } else { rt.clone() };
+            let what = if matches!(t, Type::Task(_)) { "tasks".to_string() } else { format!("`{}` values: they hold tasks", type_name(&t)) };
+            return Err(LumeError::new(line, col, format!("`{}` cannot compare {}", op, what))
+                .with_help("a task has no `==`: two tasks are never the same one; compare what they give back, once awaited"));
+        }
         // nor does a running program, as Rust's `Child` has none
         if matches!(op, "==" | "!=") && (self.holds_child(lt, &mut Vec::new()) || self.holds_child(&rt, &mut Vec::new())) {
             let direct = matches!(lt, Type::Named(n) if n == "Child");
@@ -6923,6 +6949,85 @@ impl Gen {
             Type::Tuple(ts) => ts.iter().any(|x| self.holds_child(x, seen)),
             _ => false,
         }
+    }
+
+    /// Does a value of type `t` hold a task — be one, or keep one inside a
+    /// list, an optional, a tuple, a map, a result or a generic type? A
+    /// task is a handle to running work: it cannot be copied, compared or
+    /// printed, so whatever holds one cannot be either (milestone 184).
+    fn holds_task(&self, t: &Type) -> bool {
+        match t {
+            // with a `Task` of the program's own, `Task[..]` is never written
+            // for the built-in one, and a converted type has `App` instead
+            Type::Task(_) => !self.own_task,
+            Type::List(i) | Type::Option(i) | Type::Set(i) | Type::Shared(i, _) | Type::Iter(i, _) => self.holds_task(i),
+            Type::Map(k, v) | Type::Result(k, v) => self.holds_task(k) || self.holds_task(v),
+            Type::Tuple(ts) | Type::App(_, ts) => ts.iter().any(|x| self.holds_task(x)),
+            _ => false,
+        }
+    }
+
+    /// A struct's or an enum's field, or what fills a generic type's
+    /// parameter, cannot hold a task: those values are copied and compared
+    /// (`derive(Clone, PartialEq)`), and a task can be neither.
+    fn no_task_field(&self, t: &Type, owner: &str, subject: &str, line: usize, col: usize) -> Result<()> {
+        if self.holds_task(t) {
+            let what = if matches!(t, Type::Task(_)) { format!("a `{}`", type_name(t)) } else { format!("a `{}`, which holds tasks", type_name(t)) };
+            return Err(LumeError::new(line, col, format!("{} cannot hold a task, and {} {}", owner, subject, what))
+                .with_help("a struct or enum value is copied and compared, and a task can be neither: keep the task in a local, or a list of tasks, await it there, and keep what it gives back"));
+        }
+        Ok(())
+    }
+
+    /// The arguments that fill a generic struct or enum: none may hold a task.
+    fn no_task_type_args(&self, gs: &[TypeParam], args: &[Type], what: &str, line: usize, col: usize) -> Result<()> {
+        for (p, a) in gs.iter().zip(args) {
+            self.no_task_field(a, what, &format!("its `{}` would be", p.name), line, col)?;
+        }
+        Ok(())
+    }
+
+    /// What a list of tasks cannot do: copy a task out, compare tasks, or
+    /// print them (milestone 184). `what` is the method or the indexing.
+    fn task_list_error(&self, what: &str, how: &str, rt: &Type, e: &Expr) -> LumeError {
+        let (msg, help) = match how {
+            "copies" => (format!("{} copies a task out of a `{}`, and a task cannot be copied", what, type_name(rt)), "take the tasks themselves: walk them with `for t in tasks`, or await them all, `results = await tasks`, and work with what they gave back"),
+            "compares" => (format!("{} compares the tasks in a `{}`, and a task has no `==` or `<`", what, type_name(rt)), "two tasks are never the same one: compare what they give back, once awaited, or keep a name beside each task and compare that"),
+            _ if matches!(rt, Type::Task(_)) => (format!("{} prints a `{}`, and a task has nothing to show until it is done", what, type_name(rt)), "await it, and print what it gives back: `puts await t`"),
+            _ => (format!("{} prints a `{}`, and a task has nothing to show until it is done", what, type_name(rt)), "await the tasks, and print what they give back"),
+        };
+        LumeError::new(e.line, e.col, msg).with_help(help)
+    }
+
+    /// Tasks walked by reference — from a list still needed after, or one
+    /// only lent here — cannot be kept: keeping them would copy them
+    /// (milestone 184). `at` is the expression that would keep them.
+    fn no_task_copy(&mut self, by_ref: bool, elem: &Type, at: &Expr) -> Result<()> {
+        if !by_ref || !self.holds_task(elem) {
+            return Ok(());
+        }
+        let mut root = at;
+        while let ExprKind::Method { recv, .. } = &root.kind {
+            root = recv;
+        }
+        let err = match &root.kind {
+            ExprKind::Ident(n) if self.lookup(n).map(|b| b.borrowed).unwrap_or(false) => LumeError::new(at.line, at.col, format!("`{}` is only lent here, so its tasks can only be looked at, and keeping them would copy them", n))
+                .with_help("await them where they were made — `results = await tasks` — and pass on what came back"),
+            ExprKind::Ident(n) => LumeError::new(at.line, at.col, format!("`{}` is still needed after this, so its tasks can only be looked at here, and keeping them would copy them", n))
+                .with_help(format!("a task leaves a list only at the list's last use: make this the last use of `{}`, or await it first — `results = await {}` — and work with what came back", n, n)),
+            _ => LumeError::new(at.line, at.col, "these tasks can only be looked at here, and keeping them would copy them, which a task cannot be")
+                .with_help("take the tasks from a list at its last use, or await them first — `results = await tasks`"),
+        };
+        Err(err)
+    }
+
+    /// A map's values cannot hold a task (milestone 184).
+    fn no_task_map_value(&self, v: &Type, line: usize, col: usize) -> Result<()> {
+        if self.holds_task(v) {
+            return Err(LumeError::new(line, col, format!("a map cannot hold a task, and its values would be `{}`", type_name(v)))
+                .with_help("keep the tasks in a list, `[Task[T]]`, and their keys in a list beside it: `results = await tasks` gives back what each made, in order"));
+        }
+        Ok(())
     }
 
     /// Is `recv` what `Process.spawn` gives, not a program's own `Child`?
@@ -10455,9 +10560,7 @@ impl Gen {
                     // not be needed for after it
                     Type::List(elem) if matches!(**elem, Type::Task(_)) && self.lent_task_root(iter, true).is_some() => {
                         let root = self.lent_task_root(iter, true).unwrap_or_default();
-                        let whose = if root == "self" { "`self` is".to_string() } else { format!("`{}` is", root) };
-                        return Err(LumeError::new(iter.line, iter.col, format!("walking these tasks gives them up, as awaiting one does, but {} only lent here, so they are not this function's to take", whose))
-                            .with_help("await them where they were made — `results = await tasks` — and pass on what came back"));
+                        return Err(self.lent_task_error(&root, true, &elem, true, iter.line, iter.col));
                     }
                     Type::List(elem) if matches!(**elem, Type::Task(_)) => match &iter.kind {
                         ExprKind::Ident(n) if !self.used_after(n) => (format!("({}).into_iter()", self.expr(iter)?), (**elem).clone(), false),
@@ -10545,6 +10648,11 @@ impl Gen {
                 } else if let Type::Tuple(ts) = &elem_ty {
                     for (v, t) in vars.iter().zip(ts) {
                         self.declare(v, false, borrowed && !t.is_copy(), t.clone(), *line);
+                    }
+                }
+                if borrowed {
+                    for v in vars.iter() {
+                        self.loop_bound.insert((v.clone(), *line));
                     }
                 }
                 if let Some(f) = filter {
@@ -11064,6 +11172,44 @@ impl Gen {
     /// bare `var` parameter holding one task is the caller's to lend as
     /// `&mut`, which Rust can await; a part of one cannot be moved out of
     /// it, nor can a list of tasks, which is taken whole (`whole`).
+    /// What lends the task `lent_task_root` found, for its message: a
+    /// `match`, a `for`, or (`None`) the caller, as a parameter or `self`.
+    fn task_lent_by(&mut self, root: &str) -> Option<&'static str> {
+        let b = self.lookup(root)?;
+        let key = (root.to_string(), b.line);
+        if self.pattern_bound.contains(&key) {
+            Some("match")
+        } else if self.loop_bound.contains(&key) {
+            Some("for")
+        } else {
+            None
+        }
+    }
+
+    /// The error for awaiting (or walking, `walking`) tasks that something
+    /// only lends: the caller, a `match`, a `for` (milestones 182 and 184).
+    fn lent_task_error(&mut self, root: &str, many: bool, elem: &Type, walking: bool, line: usize, col: usize) -> LumeError {
+        let taking = if walking { "walking these tasks gives them up, as awaiting one does".to_string() } else { format!("`await` takes {}", if many { "these tasks" } else { "this task" }) };
+        let (they, them) = if many { ("they are", "them") } else { ("it is", "it") };
+        match self.task_lent_by(root) {
+            Some(by) => {
+                let help = if by == "match" {
+                    format!("a `match` looks inside a value without taking it apart: take {} out first — `(name, job) = pair` for a pair, or `job = maybe?` in a function that gives back an optional — and await that", them)
+                } else {
+                    format!("keep the tasks in a list of their own, `[{}]`, and await that — `results = await tasks` — or walk it with `for`, which gives each one up", type_name(elem))
+                };
+                let whose = if by == "match" { "the arm's" } else { "the loop's" };
+                LumeError::new(line, col, format!("{}, but `{}` is only lent by this `{}`, so {} not {} to take", taking, root, by, they, whose)).with_help(help)
+            }
+            None => {
+                let whose = if root == "self" { "`self` is".to_string() } else { format!("`{}` is", root) };
+                let fix = if many { "results = await tasks" } else { "result = await task" };
+                LumeError::new(line, col, format!("{}, but {} only lent here, so {} not this function's to take", taking, whose, they))
+                    .with_help(format!("await {} where {} made — `{}` — and pass on what came back", them, if many { "they were" } else { "it was" }, fix))
+            }
+        }
+    }
+
     fn lent_task_root(&mut self, e: &Expr, whole: bool) -> Option<String> {
         let mut at = e;
         let mut part = whole;
@@ -11200,6 +11346,7 @@ impl Gen {
             return Ok(format!("({}).collect::<Vec<_>>()", s));
         }
         if let Type::Iter(elem, by_ref) = t {
+            self.no_task_copy(by_ref, &elem, e)?;
             let s = self.expr(e)?;
             return Ok(self.collect_iter_t(&s, by_ref, &elem));
         }
@@ -11229,10 +11376,16 @@ impl Gen {
         }
         if let Type::Iter(elem, by_ref) = &t {
             let (by_ref, elem) = (*by_ref, (**elem).clone());
+            self.no_task_copy(by_ref, &elem, e)?;
             let s = self.expr(e)?;
             return Ok(self.collect_iter_t(&s, by_ref, &elem));
         }
         if matches!(t, Type::Task(_) | Type::Gen(_) | Type::AsyncGen(_)) {
+            return self.give_away(e);
+        }
+        // a list (an optional, a tuple) of tasks moves as a task does: a
+        // copy of it would copy the tasks (milestone 184)
+        if self.holds_task(&t) && matches!(&e.kind, ExprKind::Ident(n) if self.lookup(n).map(|b| !b.borrowed).unwrap_or(false)) {
             return self.give_away(e);
         }
         let s = self.expr(e)?;
@@ -11289,6 +11442,7 @@ impl Gen {
                 }
                 let s = self.expr(e)?;
                 if self.arg_for_gen {
+                    self.no_task_copy(by_ref, &elem, e)?;
                     Ok(format!("{}.into_iter()", self.collect_iter_t(&s, by_ref, &elem)))
                 } else if by_ref {
                     Ok(format!("{}.cloned()", s))
@@ -11433,8 +11587,10 @@ impl Gen {
                 return Err(match t {
                     Type::Gen(_) | Type::AsyncGen(_) => LumeError::new(e.line, e.col, format!("`{}` is a generator, and it is used up here, so it cannot be used after", n))
                         .with_help("a generator hands out each item once: to walk the items twice, keep them with `.to_list` first"),
-                    _ => LumeError::new(e.line, e.col, format!("`{}` is a task, and it is given away here, so it cannot be used after", n))
+                    Type::Task(_) => LumeError::new(e.line, e.col, format!("`{}` is a task, and it is given away here, so it cannot be used after", n))
                         .with_help("a task is awaited once, wherever it ends up: await it here or there, not both"),
+                    _ => LumeError::new(e.line, e.col, format!("`{}` holds tasks, and it is given away here, so it cannot be used after", n))
+                        .with_help("a task is awaited once, wherever it ends up: use the new name from here on, or await the tasks before they go"),
                 });
             }
         }
@@ -11669,6 +11825,7 @@ impl Gen {
             }
         }
         if let Type::Iter(elem, by_ref) = self.ty_of(e) {
+            self.no_task_copy(by_ref, &elem, e)?;
             let s = self.expr(e)?;
             let c = self.collect_iter_t(&s, by_ref, &elem);
             return Ok(format!("&{}", c));
@@ -12399,14 +12556,16 @@ impl Gen {
         Ok(match name {
             "group_by" => {
                 // the key becomes a map key, so it has to be one
-                if let Type::Map(kt, _) = self.ty_of(e).materialized() {
+                if let Type::Map(kt, vt) = self.ty_of(e).materialized() {
                     self.check_key_type(&kt, "map", lam.line, lam.col)?;
+                    self.no_task_map_value(&vt, e.line, e.col)?;
                 }
                 // a key that is a text field of the item, `{ |e| e.path }`:
                 // borrowed to look it up, and copied only for a key not
                 // seen yet, rather than once for every item
                 if let Some(chain) = self.str_field_key(params, body, &elem) {
-                    let owned = self.owned_iter_t(&it, by_ref, &elem);
+                    self.no_task_copy(by_ref, &elem, e)?;
+                let owned = self.owned_iter_t(&it, by_ref, &elem);
                     return Ok(format!(
                         "{{ let mut lume_m: LumeMap<String, Vec<_>> = LumeMap::new(); for lume_x in {} {{ match lume_m.get_mut(lume_x{}.as_str()) {{ Some(v) => v.push(lume_x), None => {{ let lume_k = lume_x{}.to_string(); lume_m.insert(lume_k, vec![lume_x]); }} }} }} lume_m }}",
                         owned, chain, chain
@@ -12414,6 +12573,7 @@ impl Gen {
                 }
                 // the key function is called with `&item` of an owned copy
                 let f = self.gen_lambda(params, body, &elem, false, true, true, None, lam)?;
+                self.no_task_copy(by_ref, &elem, e)?;
                 let owned = self.owned_iter_t(&it, by_ref, &elem);
                 format!(
                     "{{ let lume_key = {}; let mut lume_m: LumeMap<_, Vec<_>> = LumeMap::new(); for lume_x in {} {{ let lume_k = lume_key(&lume_x); match lume_m.get_mut(&lume_k) {{ Some(v) => v.push(lume_x), None => {{ lume_m.insert(lume_k, vec![lume_x]); }} }} }} lume_m }}",
@@ -12423,6 +12583,7 @@ impl Gen {
             }
             "partition" => {
                 let f = self.gen_lambda(params, body, &elem, false, true, true, None, lam)?;
+                self.no_task_copy(by_ref, &elem, e)?;
                 let owned = self.owned_iter_t(&it, by_ref, &elem);
                 format!("{{ let lume_test = {}; {}.into_iter().partition::<Vec<_>, _>(|lume_x| lume_test(lume_x)) }}", key_closure(&f, &self.rt(&elem)), owned)
             }
@@ -12470,6 +12631,7 @@ impl Gen {
                 format!("{}.{}({})", it, if name == "any?" { "any" } else { "all" }, f)
             }
             "find" => {
+                self.no_task_copy(by_ref, &elem, e)?;
                 let f = self.gen_lambda(params, body, &elem, by_ref, true, true, None, lam)?;
                 if by_ref && elem == Type::Str {
                     // `lines` gives `&str`, a list's `iter` `&String`: either
@@ -12485,6 +12647,7 @@ impl Gen {
                 // the key is called with `&item` of an owned copy
                 let f = self.gen_lambda(params, body, &elem, false, true, true, None, lam)?;
                 // `max_by` walks backwards, which a list can and a chain cannot
+                self.no_task_copy(by_ref, &elem, e)?;
                 let owned = if name == "max_by" { self.collect_iter_t(&it, by_ref, &elem) } else { self.owned_iter_t(&it, by_ref, &elem) };
                 let key = key_closure(&f, &self.rt(&elem));
                 match name {
@@ -13643,6 +13806,7 @@ impl Gen {
             let what = format!("`{}.{}`", en, vname);
             let m = self.infer_call(&info.generics, &fields, args, &whole);
             let targs = self.all_bound(&info.generics, &m, &what, e.line, e.col)?;
+            self.no_task_type_args(&info.generics, &targs, &format!("`{}`", en), e.line, e.col)?;
             self.check_type_args(&info.generics, &targs, &what, e.line, e.col)?;
             fields.iter().map(|(n, t)| (n.clone(), Self::subst(t, &m))).collect()
         };
@@ -14053,6 +14217,12 @@ impl Gen {
             }
             ExprKind::Index { recv, index } => {
                 let rt = self.ty_of(recv).materialized();
+                if let Type::List(el) = &rt {
+                    if self.holds_task(el) {
+                        let what = if matches!(index.kind, ExprKind::Range { .. }) { "a part of a list" } else { "an item of a list" };
+                        return Err(self.task_list_error(&format!("taking {}", what), "copies", &rt, e));
+                    }
+                }
                 let r = self.expr_val(recv)?;
                 match rt {
                     Type::List(_) => {
@@ -14113,8 +14283,9 @@ impl Gen {
                     "Default::default()".to_string()
                 } else {
                     // the typed form checks its key type; an inferred one must too
-                    if let Type::Map(kt, _) = self.ty_of(e).materialized() {
+                    if let Type::Map(kt, vt) = self.ty_of(e).materialized() {
                         self.check_key_type(&kt, "map", e.line, e.col)?;
+                        self.no_task_map_value(&vt, e.line, e.col)?;
                     }
                     let mut parts = Vec::new();
                     for (k, v) in pairs {
@@ -14168,11 +14339,8 @@ impl Gen {
                     // cannot be taken to be awaited. This used to reach rustc.
                     let many = matches!(xt, Type::List(_));
                     if let Some(root) = self.lent_task_root(x, many) {
-                        let what = if many { "these tasks" } else { "this task" };
-                        let whose = if root == "self" { "`self` is".to_string() } else { format!("`{}` is", root) };
-                        let (fix, they, them) = if many { ("results = await tasks", "they are", "them where they were") } else { ("result = await task", "it is", "it where it was") };
-                        return Err(LumeError::new(x.line, x.col, format!("`await` takes {}, but {} only lent here, so {} not this function's to take", what, whose, they))
-                            .with_help(format!("await {} made — `{}` — and pass on what came back", them, fix)));
+                        let elem = match &xt { Type::List(e) => (**e).clone(), t => t.clone() };
+                        return Err(self.lent_task_error(&root, many, &elem, false, x.line, x.col));
                     }
                 }
                 let saved_awaiting = self.awaiting.replace((x.line, x.col));
@@ -14409,6 +14577,14 @@ impl Gen {
                         // its last use; the right one gives its items away
                         // on the same terms
                         let fresh = |x: &Expr| matches!(x.kind, ExprKind::Call { .. } | ExprKind::Binary { .. }) || is_built(x);
+                        // a list of tasks still needed after cannot be copied in
+                        if let Type::List(el) = &lt {
+                            for side in [lhs, rhs] {
+                                if !(fresh(side) || self.can_consume(side)) {
+                                    self.no_task_copy(true, el, side)?;
+                                }
+                            }
+                        }
                         let copy = if fresh(lhs) || self.can_consume(lhs) { "" } else { ".clone()" };
                         let add = if fresh(rhs) || self.can_consume(rhs) { format!("({})", r) } else { format!("({}).iter().cloned()", r) };
                         format!("{{ let mut lume_v = ({}){}; lume_v.extend({}); lume_v }}", l, copy, add)
@@ -14842,7 +15018,10 @@ impl Gen {
                             return Ok(format!("{}.zip({}).map(|(a, b)| ({}, {}))", r, o, a, b));
                         }
                         "len" if args.is_empty() => return Ok(format!("({}.count() as i64)", r)),
-                        "to_list" if args.is_empty() => return Ok(self.collect_iter_t(&r, *by_ref, elem)),
+                        "to_list" if args.is_empty() => {
+                            self.no_task_copy(*by_ref, elem, e)?;
+                            return Ok(self.collect_iter_t(&r, *by_ref, elem));
+                        }
                         "sum" if args.is_empty() => {
                             let t = if **elem == Type::Float { "f64" } else { "i64" };
                             let r = if *by_ref { format!("{}.cloned()", r) } else { r };
@@ -14880,6 +15059,7 @@ impl Gen {
                                 return Err(LumeError::new(e.line, e.col, format!("`{}` values have no method `{}`", type_name(&rt), name))
                                     .with_help(format!("`{}` has: {}", type_name(&rt), builtins_for(&rt).join(", "))));
                             }
+                            self.no_task_copy(*by_ref, elem, e)?;
                             let collected = self.collect_iter_t(&r, *by_ref, elem);
                             let mut parts = Vec::new();
                             for a in args {
@@ -15283,7 +15463,10 @@ impl Gen {
                             return Ok(format!("{}.enumerate().map(|(i, x)| (i as i64, {}))", base, x));
                         }
                         "to_list" if parts.is_empty() && consumed => return Ok(r),
-                        "to_list" if parts.is_empty() => return Ok(format!("({}).clone()", r)),
+                        "to_list" if parts.is_empty() => {
+                            self.no_task_copy(true, elem, e)?;
+                            return Ok(format!("({}).clone()", r));
+                        }
                         _ => {}
                     }
                 }
@@ -15381,6 +15564,31 @@ impl Gen {
 
     /// Maps built-in method names onto Rust. `rt` is the receiver's type.
     fn method(&mut self, recv: &str, name: &str, args: &[String], rt: &Type, e: &Expr) -> Result<String> {
+        // a list of tasks: a method that would copy a task out, compare
+        // tasks or print them reached rustc (milestone 184)
+        if matches!(name, "to_s" | "to_str") && self.holds_task(rt) {
+            return Err(self.task_list_error(&format!("`.{}`", name), "prints", rt, e));
+        }
+        if let Type::List(el) = rt {
+            if self.holds_task(el) {
+                let how = match name {
+                    // a list made here and not kept gives its first or last up
+                    "first" | "last" if self.fresh_recv(e) => None,
+                    "first" | "last" | "at" | "zip" | "group_by" => Some("copies"),
+                    "contains?" | "index_of" | "sort" | "max" | "min" | "uniq" => Some("compares"),
+                    "to_s" | "to_str" | "join" => Some("prints"),
+                    _ => None,
+                };
+                if let Some(how) = how {
+                    return Err(self.task_list_error(&format!("`.{}`", name), how, rt, e));
+                }
+                // these copy the whole list unless this is its last use
+                if matches!(name, "reverse" | "to_list") && !self.consumes_recv(e) {
+                    let el = (**el).clone();
+                    self.no_task_copy(true, &el, e)?;
+                }
+            }
+        }
         let need = |n: usize| -> Result<()> {
             if args.len() != n {
                 Err(LumeError::new(e.line, e.col, format!(

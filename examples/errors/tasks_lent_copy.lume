@@ -1,0 +1,8 @@
+# Tasks a function was lent can be looked at, not kept.
+def double(n: Int) -> Int = n * 2
+
+def firsts(jobs: [Task[Int]]) -> [Task[Int]] = jobs.take(1)
+
+async def main:
+  jobs = [spawn: double(1), spawn: double(2)]
+  puts firsts(jobs).len

@@ -1,0 +1,6 @@
+error: `.first` copies a task out of a `[Task[Int]]`, and a task cannot be copied
+  --> examples/errors/tasks_first_copied.lume:6:15
+  |
+6 |   first = jobs.first
+  |               ^
+  help: take the tasks themselves: walk them with `for t in tasks`, or await them all, `results = await tasks`, and work with what they gave back

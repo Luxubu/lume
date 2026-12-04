@@ -1,0 +1,8 @@
+# Tasks in a pair still needed after can only be looked at, there too.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  pair = ("a", [spawn: double(1), spawn: double(2)])
+  some = pair.1.take(1)
+  (name, jobs) = pair
+  puts await jobs

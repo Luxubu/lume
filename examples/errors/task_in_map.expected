@@ -1,0 +1,6 @@
+error: a map cannot hold a task, and its values would be `Task[Int]`
+  --> examples/errors/task_in_map.lume:6:10
+  |
+6 |   jobs = {"a": spawn: double(1), "b": spawn: double(2)}
+  |          ^
+  help: keep the tasks in a list, `[Task[T]]`, and their keys in a list beside it: `results = await tasks` gives back what each made, in order
