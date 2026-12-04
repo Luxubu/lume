@@ -512,9 +512,18 @@ fn lume_clamp<T: PartialOrd + LumeShow + Copy>(x: T, lo: T, hi: T) -> T {
     if lo > hi { panic!("clamp: the low bound {} is above the high bound {}", lo.lume_str(), hi.lume_str()); }
     if x < lo { lo } else if x > hi { hi } else { x }
 }
+/// What `lume_at_ref` lends an item of. The item's type comes from the list
+/// it is given, never from where the item goes: as `&[T] -> &T`, a `&str`
+/// wanted made rustc 1.95 look for a `&[str]`, and refuse a `Vec<String>`.
+pub trait LumeItems { type Item; fn lume_items(&self) -> &[Self::Item]; }
+impl<T> LumeItems for [T] { type Item = T; fn lume_items(&self) -> &[T] { self } }
+impl<T> LumeItems for Vec<T> { type Item = T; fn lume_items(&self) -> &[T] { self } }
+impl<X: LumeItems + ?std::marker::Sized> LumeItems for &X { type Item = X::Item; fn lume_items(&self) -> &[X::Item] { (**self).lume_items() } }
+impl<X: LumeItems + ?std::marker::Sized> LumeItems for &mut X { type Item = X::Item; fn lume_items(&self) -> &[X::Item] { (**self).lume_items() } }
 /// `xs.at(i)`: the item, when the caller has already checked the bound.
 #[track_caller]
-fn lume_at_ref<T>(xs: &[T], i: i64) -> &T {
+fn lume_at_ref<C: LumeItems + ?std::marker::Sized>(xs: &C, i: i64) -> &C::Item {
+    let xs = xs.lume_items();
     match usize::try_from(i).ok().and_then(|u| xs.get(u)) {
         Some(x) => x,
         None => panic!("no item at {} — the list has {}", i, xs.len()),

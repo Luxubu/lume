@@ -70,7 +70,7 @@ Then:
 - **[The examples](docs/examples.md)**: 7,000 lines of working programs, in a
   reading order.
 - **[Installing](docs/install.md)**, and what each command does.
-- **[Changes](CHANGELOG.md)**: what each release holds; 1.11.0 is the latest.
+- **[Changes](CHANGELOG.md)**: what each release holds; 1.11.1 is the latest.
 - **[What is settled](docs/stability.md)**: the parts you can build on,
   what the promise does not cover, and how a settled part is allowed to
   change.
@@ -156,8 +156,7 @@ or by git, through `lume.toml`; there is no package registry. Rust crates
 are most of what a young standard library would otherwise be for.
 
 [HISTORY.md](HISTORY.md) is the record of how it got here, milestone by
-milestone, and the [design document](https://claude.ai/code/artifact/1872fe63-1816-4b1e-9983-dec2774382fb)
-is the reasoning behind the decisions.
+milestone, with what each step found.
 
 ## Speed
 

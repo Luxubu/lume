@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "the tag to build, e.g. v1.11.0"
+        description: "the tag to build, e.g. v1.11.1"
         required: true
 
 permissions:
@@ -31,7 +31,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          # the oldest Ubuntu GitHub keeps: a binary asks for the glibc it was
+          # built against or later, and 22.04's 2.35 runs on Debian 12,
+          # Ubuntu 22.04 and what came after; 24.04's asked for 2.39
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
           - { os: macos-latest, target: aarch64-apple-darwin }
           # Intel Macs, built on Apple silicon; checked there through Rosetta
           - { os: macos-latest, target: x86_64-apple-darwin }
@@ -65,6 +68,15 @@ jobs:
           [ "$said" = "lume ${TAG#v}" ] || { echo "the binary says '$said', the tag is $TAG"; exit 1; }
           "$exe" run examples/fib.lume
 
+      # it starts on the oldest systems the install page names, not only on
+      # the one it was built on
+      - name: Check it starts on Debian 12 and Ubuntu 22.04
+        if: runner.os == 'Linux'
+        run: |
+          for image in debian:12-slim ubuntu:22.04; do
+            docker run --rm -v "$PWD/compiler/target/${{ matrix.target }}/release:/b" "$image" /b/lume --version
+          done
+
       - name: Pack it
         id: pack
         run: echo "archive=$(tools/package.sh ${{ matrix.target }})" >> "$GITHUB_OUTPUT"
@@ -88,6 +100,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      # every archive is there, and a zip has `/` between folders, as the
+      # format says, so any unzip reads it
+      - name: Check the archives
+        run: |
+          ls -l dist
+          [ "$(ls dist/*.tar.gz dist/*.zip | wc -l)" -eq 4 ] || { echo "want 4 archives"; exit 1; }
+          for z in dist/*.zip; do
+            if unzip -Z1 "$z" | grep -q '\\'; then echo "$z has a backslash in a path"; exit 1; fi
+          done
 
       # the notes: CHANGELOG.md's section for this version, up to the next
       - name: Notes

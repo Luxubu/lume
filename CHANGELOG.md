@@ -1,10 +1,37 @@
 # Changes
 
-## Unreleased
+## 1.11.1 — ready-built compilers that run where they say
 
-Milestone 182: a task a function was lent is not its to await.
+Two milestones after 1.11.0 (182–183), and the release itself fixed. 1.11.0's
+ready-built compiler for Linux started only on a system with glibc 2.39 or
+later — Ubuntu 24.04 and after, not Debian 12 or Ubuntu 22.04 — and it had
+none for Windows; 1.10.0 had no ready-built compilers at all. Each of the
+four is here, and the release checks the Linux one starts on Debian 12 and
+Ubuntu 22.04. Nothing settled has changed.
 
-- **Fixed:** a function that awaits a task it was given — a parameter
+### Install
+
+From the release's page, take the archive for your machine — Linux
+x86-64 with glibc 2.35 or later (Debian 12, Ubuntu 22.04 and newer), macOS
+on Apple silicon or Intel, Windows x86-64 — check it against its
+`.sha256`, and put `lume` on your `PATH`;
+[installing](docs/install.md#a-ready-built-compiler) says how. Or build
+it:
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.11.1
+./install.sh
+lume run examples/fib.lume
+```
+
+Either way it needs a Rust toolchain (<https://rustup.rs>), as the
+compiler hands its output to `rustc`. On Windows, run it from Git's bash.
+Take the packages with `tag = "v1.11.1"`; `http`, `json`, `postgres`,
+`csv`, `crypto` and `log` are at 1.11.1, unchanged but for their version.
+
+### Fixed
+
+- A function that awaits a task it was given — a parameter
   `job: Task[T]`, a list of tasks (`var` or not), one walked with `for`, a
   task in a field of a parameter or of `self` — was accepted, and then the
   generated Rust did not compile (`&JoinHandle` is not a future). A
@@ -14,8 +41,29 @@ Milestone 182: a task a function was lent is not its to await.
   pass on what came back. A bare `var job: Task[T]` is awaited through the
   caller's `&mut`, as before. `examples/errors/task_param_lent`,
   `tasks_param_lent` and `tasks_walked_lent` show each.
-- **Fixed:** an archive `tools/package.sh` makes on a Mac no longer holds
+- An archive `tools/package.sh` makes on a Mac no longer holds
   a `._` file beside each file, macOS's tar's copy of its attributes.
+- An item of a text list lent where it is (1.11's `xs.at(i)`, when
+  nothing changes the list) and handed to a function taking `Str` —
+  `kind(lines.at(i))` — did not build with rustc 1.95 and before, which
+  took the `&str` wanted there for the type of the list's items. The item's
+  type now comes from the list alone. Lume's own test runner was such a
+  program; `corpus/m183` keeps the shape. (In 1.11.0.)
+- **The ready-built compilers.** The Linux one is built on Ubuntu 22.04,
+  so it asks for glibc 2.35, not 2.39 (in 1.11.0). The Windows one is
+  there, in a zip with `/` between folders, as the format says, so any
+  `unzip` reads it; Windows PowerShell's `Compress-Archive` wrote `\`
+  (in the 1.10.0 build, never published). The release checks there are
+  four archives and that no zip has a `\` in a path.
+- The README and `HISTORY.md` linked to a design document only its author
+  can open; they no longer do.
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, byte for byte, on Linux, macOS and
+  Windows.
+- **The ready-built compilers**, downloaded from the release, checked
+  against their sums; the Linux one run on Debian 12 and Ubuntu 22.04.
 
 ## 1.11.0 — items read where they are, and a copy that keeps the server busy
 

@@ -62,3 +62,11 @@ as the promise asks before a form compiled is refused, and 1.11 refuses
 them: the program no longer builds, and its first error is what it prints.
 `examples/errors/self_replace_*` hold each of the three. In a `var self`
 method of the right type it replaces the value.
+
+## m183: a lent item, on an older rustc
+
+`a01_lent_text_item`: an item of a text list lent where it is (milestone
+178) and handed to a function taking `Str`, a method, a `match`, a
+comparison and an interpolation. rustc 1.95 took the `&str` wanted there for
+the type of the list's items and refused it; the newest rustc did not, so CI
+passed and a Mac with 1.95 could not build the suite's own runner.

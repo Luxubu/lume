@@ -6,7 +6,7 @@
 #   tools/package.sh                       the compiler cargo built for this machine
 #   tools/package.sh x86_64-apple-darwin   one built with --target x86_64-apple-darwin
 #
-# The archive goes in dist/: lume-1.11.0-aarch64-apple-darwin.tar.gz, or a
+# The archive goes in dist/: lume-1.11.1-aarch64-apple-darwin.tar.gz, or a
 # .zip for Windows. .github/workflows/release.yml runs this for each target.
 set -eu
 cd "$(dirname "$0")/.."
@@ -35,9 +35,14 @@ case "$target" in
   *windows*)
     archive="$name.zip"
     rm -f "$archive"
-    # Git's bash on a Windows runner has no `zip`; PowerShell does it
+    # Git's bash on a Windows runner has no `zip`, but Windows has its own
+    # bsdtar, which writes `/` between folders, as the format says (Windows
+    # PowerShell's Compress-Archive writes a backslash, which unzip
+    # elsewhere takes as part of a file's name)
+    wintar="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}" 2>/dev/null || echo /c/Windows)/System32/tar.exe"
     if command -v zip >/dev/null; then zip -qr "$archive" "$name"
-    else powershell -NoProfile -Command "Compress-Archive -Path '$name' -DestinationPath '$archive'"
+    elif [ -x "$wintar" ]; then "$wintar" -a -cf "$archive" "$name"
+    else echo "no zip, and no Windows tar.exe, to pack $name" >&2; exit 1
     fi
     ;;
   *)

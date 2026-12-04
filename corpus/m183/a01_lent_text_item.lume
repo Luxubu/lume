@@ -1,0 +1,35 @@
+# Milestone 183: an item of a list nothing changes is lent where it is
+# (milestone 178), and a text item lent to a function taking `Str` built
+# with one rustc and not another: rustc 1.95 took the `&str` wanted for the
+# type of the list's items, and looked for a `[str]`. The item's type now
+# comes from the list alone. Lent to a function, a method, a `match`, a
+# comparison and an interpolation, from a list bound with `=` and from a
+# parameter.
+
+struct Row:
+  name: Str
+  n: Int
+
+def kind(line: Str) -> Str? = if line.starts_with?("```"): Some(line.slice(3, line.len)) else: None
+
+def width(s: Str) -> Int = s.len
+
+def total(rows: [Row], names: [Str]) -> Int:
+  var t = 0
+  var i = 0
+  while i < names.len:
+    t += width(names.at(i)) + rows.at(i).n
+    i += 1
+  t
+
+def main:
+  lines = ["text", "```lume", "code", "```"]
+  var i = 0
+  while i < lines.len:
+    match kind(lines.at(i)):
+      None -> puts "#{i}: #{lines.at(i)} (#{width(lines.at(i))})"
+      Some(k) -> puts "#{i}: a fence, #{if k.empty?: "closing" else: k}"
+    puts "  the same as the last" if i > 0 and lines.at(i) == lines.at(i - 1)
+    i += 1
+  rows = [Row("a", 1), Row("bb", 2)]
+  puts total(rows, ["xy", "z"])

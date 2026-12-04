@@ -1,6 +1,6 @@
 [package]
 name = "crypto"
-version = "1.11.0"
+version = "1.11.1"
 
 [rust]
 sha2 = "0.10"
