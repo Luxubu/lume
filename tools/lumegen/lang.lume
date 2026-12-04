@@ -1,0 +1,282 @@
+# The programs lumegen writes: their types, places, expressions and
+# statements, and how each is written as Lume. Every program shares the
+# types in `preamble`; what varies is what is done with them.
+
+pub enum Ty:
+  TInt
+  TStr
+  TInts
+  TStrs
+  TCell
+  TCells
+  TLight
+  TBag
+  TMap
+
+# What a list of this type holds.
+pub def elem_of(t: Ty) -> Ty? =
+  match t:
+    TInts -> Some(Ty.TInt)
+    TStrs -> Some(Ty.TStr)
+    TCells -> Some(Ty.TCell)
+    _ -> None
+
+# The fields of a struct type, in the order they are declared.
+pub def fields_of(t: Ty) -> [(Str, Ty)] =
+  match t:
+    TCell -> [("n", Ty.TInt), ("tag", Ty.TStr)]
+    TBag -> [("name", Ty.TStr), ("items", Ty.TStrs), ("nums", Ty.TInts), ("cells", Ty.TCells), ("light", Ty.TLight)]
+    _ -> []
+
+pub def type_name(t: Ty) -> Str =
+  match t:
+    TInt -> "Int"
+    TStr -> "Str"
+    TInts -> "[Int]"
+    TStrs -> "[Str]"
+    TCell -> "Cell"
+    TCells -> "[Cell]"
+    TLight -> "Light"
+    TBag -> "Bag"
+    TMap -> "{Str: [Int]}"
+
+# One step from a value to a part of it.
+pub enum Step:
+  F(name: Str)
+  Ix(i: Int)
+
+# Somewhere a value can be read, or changed: a name, then fields and
+# items. In a method, the root `self` is written as the bare field.
+pub struct Place:
+  root: Str
+  steps: [Step]
+  ty: Ty
+
+pub enum E:
+  IntLit(n: Int)
+  StrLit(s: Str)
+  Read(p: Place)
+  Add(a: E, b: E)
+  Interp(parts: [E])
+  Upcase(a: E)
+  Len(a: E)
+  Sum(a: E)
+  At(a: E, i: Int)
+  CountGt(a: E, k: Int, v: Str)
+  Join(a: E)
+  Label(a: E)
+  Total(a: E)
+  ListOf(items: [E], ty: Ty)
+  MakeCell(n: E, t: E)
+  LightLit(name: Str, level: Int)
+  MakeBag(name: E, items: E, nums: E, cells: E, light: E)
+  Doubled(a: E, v: Str)
+  Above(a: E, k: Int, v: Str)
+  Lens(a: E, v: Str)
+  Ns(a: E, v: Str)
+  Tags(a: E, v: Str)
+  Upcases(a: E, v: Str)
+  NumStrs(a: E, v: Str)
+  MapGet(m: E, key: Str)
+
+pub enum St:
+  Decl(name: Str, ty: Ty, e: E?)
+  Assign(p: Place, e: E)
+  AddTo(p: Place, e: E)
+  Push(p: Place, e: E)
+  Bump(p: Place, e: E)
+  Retag(p: Place, e: E)
+  BagAdd(p: Place, e: E)
+  BagAddAll(p: Place, e: E)
+  Turn(p: Place)
+  Fill(p: Place, e: E)
+  Grow(p: Place, e: E)
+  Call(p: Place, name: Str, args: [E])
+  MapPush(p: Place, key: Str, e: E)
+  MapSet(p: Place, key: Str, e: E)
+  Let(name: Str, e: E)
+  For(v: Str, e: E, body: [St])
+  Each(v: Str, e: E, body: [St])
+  ForVar(v: Str, p: Place, body: [St])
+  ForEnum(i: Str, v: Str, e: E, body: [St])
+  If(a: E, b: E, yes: [St], no: [St])
+  Match(p: Place, red: [St], green: [St], lv: Str, blue: [St])
+  Puts(e: E)
+
+# A `var self` method of `Bag` that a case adds.
+pub struct Method:
+  name: Str
+  params: [(Str, Ty)]
+  body: [St]
+
+# One generated case: the methods it adds to `Bag`, and its statements,
+# which run in a function of its own, `case_<k>`.
+pub struct Case:
+  k: Int
+  methods: [Method]
+  body: [St]
+
+pub def preamble -> Str = r"""# Written by tools/lumegen: a program generated to check that what Lume
+# accepts, it builds, and that it prints what a model of it says.
+
+struct Cell:
+  n: Int
+  tag: Str
+
+  def bump(var self, k: Int):
+    n += k
+
+  def retag(var self, t: Str):
+    tag += t
+
+  def label -> Str = "#{tag}#{n}"
+
+enum Light:
+  Red
+  Green
+  Blue(level: Int)
+
+  def turn(var self):
+    match self:
+      Red -> self = Light.Green
+      Green -> self = Light.Blue(1)
+      Blue(l) -> self = if l > 2: Light.Red else: Light.Blue(l + 1)
+
+def fill(var xs: [Str], ys: [Str]):
+  for y in ys:
+    xs.push(y)
+
+def grow(var ns: [Int], k: Int):
+  ns.push(k)
+"""
+
+# ----- writing it as Lume -----------------------------------------------
+
+def quoted(s: Str) -> Str = "\"" + s + "\""
+
+# `#{`, written into a program, not read here
+def hole(text: Str) -> Str = r"#{" + text + "}"
+
+# A place written to read it: an item as `xs.at(i)`, which gives the item;
+# `xs[i]` gives it as an optional.
+def read_text(p: Place, in_method: Bool) -> Str = place_text_as(p, in_method, true)
+
+# A place written as what a statement changes: `xs[i]`.
+pub def place_text(p: Place, in_method: Bool) -> Str = place_text_as(p, in_method, false)
+
+def place_text_as(p: Place, in_method: Bool, reading: Bool) -> Str:
+  var out = ""
+  var first = true
+  if p.root == "self" and in_method:
+    if p.steps.empty?:
+      return "self"
+  else:
+    out = p.root
+    first = false
+  for st in p.steps:
+    match st:
+      F(name) ->
+        out += if first: name else: ".#{name}"
+      Ix(i) -> out += if reading: ".at(#{i})" else: "[#{i}]"
+    first = false
+  out
+
+# An expression, in brackets whenever it is more than a name or a literal,
+# so it can stand anywhere.
+pub def expr_text(e: E, m: Bool) -> Str =
+  match e:
+    IntLit(n) -> if n < 0: "(#{n})" else: "#{n}"
+    StrLit(s) -> quoted(s)
+    Read(p) -> read_text(p, m)
+    Add(a, b) -> "(#{expr_text(a, m)} + #{expr_text(b, m)})"
+    Interp(parts) -> quoted(parts.map { |x| hole(expr_text(x, m)) }.join("-"))
+    Upcase(a) -> "#{expr_text(a, m)}.upcase"
+    Len(a) -> "#{expr_text(a, m)}.len"
+    Sum(a) -> "#{expr_text(a, m)}.sum"
+    At(a, i) -> "#{expr_text(a, m)}.at(#{i})"
+    CountGt(a, k, v) -> "#{expr_text(a, m)}.count { |#{v}| #{v} > #{k} }"
+    Join(a) -> "#{expr_text(a, m)}.join(\",\")"
+    Label(a) -> "#{expr_text(a, m)}.label"
+    Total(a) -> "#{expr_text(a, m)}.total"
+    ListOf(items, _) -> if items.empty?: "[]" else: "[" + items.map { |x| expr_text(x, m) }.join(", ") + "]"
+    MakeCell(n, t) -> "Cell(#{expr_text(n, m)}, #{expr_text(t, m)})"
+    LightLit(name, level) -> if name == "Blue": "Light.Blue(#{level})" else: "Light.#{name}"
+    MakeBag(name, items, nums, cells, light) -> "Bag(name: #{expr_text(name, m)}, items: #{expr_text(items, m)}, nums: #{expr_text(nums, m)}, cells: #{expr_text(cells, m)}, light: #{expr_text(light, m)})"
+    Doubled(a, v) -> "#{expr_text(a, m)}.map { |#{v}| #{v} * 2 }"
+    Above(a, k, v) -> "#{expr_text(a, m)}.filter { |#{v}| #{v} > #{k} }"
+    Lens(a, v) -> "#{expr_text(a, m)}.map { |#{v}| #{v}.len }"
+    Ns(a, v) -> "#{expr_text(a, m)}.map { |#{v}| #{v}.n }"
+    Tags(a, v) -> "#{expr_text(a, m)}.map { |#{v}| #{v}.tag }"
+    Upcases(a, v) -> "#{expr_text(a, m)}.map { |#{v}| #{v}.upcase }"
+    NumStrs(a, v) -> "#{expr_text(a, m)}.map { |#{v}| \"#{hole(v)}\" }"
+    MapGet(mp, key) -> "#{expr_text(mp, m)}[#{quoted(key)}].or([])"
+
+def recv(p: Place, m: Bool) -> Str = place_text(p, m)
+
+# A call on a place: in a method, one on `self` is written bare.
+def call_on(p: Place, name: Str, args: Str, m: Bool) -> Str =
+  if m and p.root == "self" and p.steps.empty?: "#{name}(#{args})" else: "#{place_text(p, m)}.#{name}(#{args})"
+
+pub def stmts_text(body: [St], indent: Str, m: Bool) -> [Str]:
+  var out: [Str] = []
+  for s in body:
+    for line in stmt_text(s, indent, m):
+      out.push(line)
+  out
+
+def block_text(body: [St], indent: Str, m: Bool) -> [Str] =
+  if body.empty?: ["#{indent}  ()"] else: stmts_text(body, indent + "  ", m)
+
+pub def stmt_text(s: St, ind: Str, m: Bool) -> [Str] =
+  match s:
+    Decl(name, ty, e) ->
+      match e:
+        Some(x) -> ["#{ind}var #{name}: #{type_name(ty)} = #{expr_text(x, m)}"]
+        None -> ["#{ind}var #{name}: #{type_name(ty)} = {}"]
+    Assign(p, e) -> ["#{ind}#{place_text(p, m)} = #{expr_text(e, m)}"]
+    AddTo(p, e) -> ["#{ind}#{place_text(p, m)} += #{expr_text(e, m)}"]
+    Push(p, e) -> ["#{ind}#{place_text(p, m)}.push(#{expr_text(e, m)})"]
+    Bump(p, e) -> ["#{ind}#{place_text(p, m)}.bump(#{expr_text(e, m)})"]
+    Retag(p, e) -> ["#{ind}#{place_text(p, m)}.retag(#{expr_text(e, m)})"]
+    BagAdd(p, e) -> ["#{ind}#{call_on(p, "add", expr_text(e, m), m)}"]
+    BagAddAll(p, e) -> ["#{ind}#{call_on(p, "add_all", expr_text(e, m), m)}"]
+    Turn(p) -> ["#{ind}#{place_text(p, m)}.turn"]
+    Fill(p, e) -> ["#{ind}fill(#{place_text(p, m)}, #{expr_text(e, m)})"]
+    Grow(p, e) -> ["#{ind}grow(#{place_text(p, m)}, #{expr_text(e, m)})"]
+    Call(p, name, args) -> ["#{ind}#{call_on(p, name, args.map { |a| expr_text(a, m) }.join(", "), m)}"]
+    MapPush(p, key, e) -> ["#{ind}#{place_text(p, m)}[#{quoted(key)}].push(#{expr_text(e, m)})"]
+    MapSet(p, key, e) -> ["#{ind}#{place_text(p, m)}[#{quoted(key)}] = #{expr_text(e, m)}"]
+    Let(name, e) -> ["#{ind}#{name} = #{expr_text(e, m)}"]
+    For(v, e, body) -> ["#{ind}for #{v} in #{expr_text(e, m)}:"] + block_text(body, ind, m)
+    Each(v, e, body) -> ["#{ind}#{expr_text(e, m)}.each do |#{v}|"] + block_text(body, ind, m)
+    ForVar(v, p, body) -> ["#{ind}for var #{v} in #{place_text(p, m)}:"] + block_text(body, ind, m)
+    ForEnum(i, v, e, body) -> ["#{ind}for #{i}, #{v} in #{expr_text(e, m)}.enumerate:"] + block_text(body, ind, m)
+    If(a, b, yes, no) -> ["#{ind}if #{expr_text(a, m)} < #{expr_text(b, m)}:"] + block_text(yes, ind, m) + ["#{ind}else:"] + block_text(no, ind, m)
+    Match(p, red, green, lv, blue) -> ["#{ind}match #{place_text(p, m)}:", "#{ind}  Red ->"] + block_text(red, ind + "  ", m) + ["#{ind}  Green ->"] + block_text(green, ind + "  ", m) + ["#{ind}  Blue(#{lv}) ->"] + block_text(blue, ind + "  ", m)
+    Puts(e) -> ["#{ind}puts(#{expr_text(e, m)})"]
+
+def method_text(md: Method) -> [Str]:
+  params = md.params.map { |p| "#{p.0}: #{type_name(p.1)}" }
+  head = "  def #{md.name}(" + (["var self"] + params).join(", ") + "):"
+  [head] + block_text(md.body, "  ", true)
+
+# The whole program: the shared types, `Bag` with every case's methods, a
+# function for each case, and `main` calling each in turn.
+pub def program(cases: [Case]) -> Str:
+  var lines: [Str] = [preamble(), "struct Bag:", "  name: Str", "  items: [Str]", "  nums: [Int]", "  cells: [Cell]", "  light: Light", "", "  def add(var self, x: Str):", "    items.push(x)", "", "  def add_all(var self, xs: [Str]):", "    for x in xs:", "      items.push(x)", "", "  def total -> Int = nums.sum + cells.map { |c| c.n }.sum"]
+  for c in cases:
+    for md in c.methods:
+      lines.push("")
+      for l in method_text(md):
+        lines.push(l)
+  for c in cases:
+    lines.push("")
+    lines.push("def case_#{c.k}:")
+    lines.push("  puts \"== case #{c.k}\"")
+    for l in stmts_text(c.body, "  ", false):
+      lines.push(l)
+  lines.push("")
+  lines.push("def main:")
+  for c in cases:
+    lines.push("  case_#{c.k}()")
+  lines.join("\n") + "\n"

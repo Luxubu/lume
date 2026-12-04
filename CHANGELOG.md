@@ -24,6 +24,42 @@ Milestone 184: a task is kept only where it can be.
   `match` or the `for`, and how to take the task out.
   "Where a task can be kept", in the concurrency page, says all of this.
 
+Milestone 185: a program generator, and the oldest rustc named.
+
+- **Added:** `tools/lumegen` writes Lume programs at random from a seed:
+  structs and enums with `var self` methods, `for var`, `match` arms that
+  change what they matched, blocks over a list they change, maps of lists,
+  lent items, `var` parameters. It also works out what each must print.
+  Every program `lume check` accepts must build, run to its end, and print
+  that. A failure is cut down to the few lines that still fail. The suite
+  runs 240 programs of one seed, and a nightly job runs 2,000 of a new
+  seed on two versions of rustc.
+- **Added:** the oldest rustc Lume supports is named: 1.95 (April 2026).
+  The suite runs on it in CI as well as on the newest, and the compiler's
+  `Cargo.toml` says so, so an older cargo says what it needs.
+- **Fixed:** the generator's first runs found these. Each was accepted by
+  `lume check`, and then the generated Rust did not compile;
+  `corpus/m185` holds each one:
+  - A lazy step added to a list, `xs.map { .. } + ys`. Whatever used the
+    sum treated it as a lazy step still (`.sum`, `.to_list`, `puts`).
+  - `+=` of lazy steps (`ns += xs.map { .. }.filter { .. }`), onto a name,
+    a field or a list's item.
+  - `+=` on a list's item of text or lists, `ws[i] += t`, `xss[i] += ys`.
+  - `+=` on a `var` parameter of text, `def shout(var s: Str): s += "!"`,
+    and on the item of `for var` over text. This was never built in any
+    release. Such a loop also no longer warns that its item is never used.
+  - A `for` or an `each` over lazy steps of a list the body changes:
+    `for i, x in xs.enumerate: xs.push(..)`, `xs.map { .. }.each do ..`, a
+    block that reads the list, a list given to a `var` parameter in the
+    body, a `for var` over it, or an item set inside a block in the body.
+    The steps' items are gathered first, as a plain `for x in xs` already
+    walked a copy.
+  - In a method, a field walked by a block that changes `self` and reads
+    all of it (`items.each do |x| cells[0].bump(total)`), or by a `for`
+    whose body calls a `var self` method.
+  - `m[k] = m[k].or(d) + x` where `x` reads the map.
+  - `l = l` inside a block.
+
 ## 1.11.1 — ready-built compilers that run where they say
 
 Two milestones after 1.11.0 (182–183), and the release itself fixed. 1.11.0's

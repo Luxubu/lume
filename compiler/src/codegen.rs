@@ -5942,6 +5942,9 @@ impl Gen {
                         let lt = self.ty_of(lhs).materialized();
                         self.boxed_left(op, &lt, rhs).is_some()
                     } => self.ty_of(rhs).materialized(),
+                    // a lazy step and a list added are a list: `+` gathers
+                    // them into one (found by tools/lumegen)
+                    "+" if matches!(self.ty_of(lhs), Type::Iter(..)) => self.ty_of(lhs).materialized(),
                     _ => {
                         let l = self.ty_of(lhs);
                         if l == Type::Unknown { self.ty_of(rhs) } else { l }
@@ -9349,7 +9352,10 @@ impl Gen {
             _ => {
                 let v = self.expr(value)?;
                 let fresh = matches!(value.kind, ExprKind::Call { .. } | ExprKind::Binary { .. }) || is_built(value);
-                if fresh || self.can_consume(value) {
+                if let Type::Iter(_, by_ref) = self.ty_of(value) {
+                    // a lazy step: its items gathered, then added
+                    self.line(&format!("{{ let lume_v: Vec<_> = ({}){}.collect(); {}.extend(lume_v); }}", v, if by_ref { ".cloned()" } else { "" }, place));
+                } else if fresh || self.can_consume(value) {
                     self.line(&format!("{{ let lume_v = {}; {}.extend(lume_v); }}", v, place));
                 } else {
                     self.line(&format!("{{ let lume_v: Vec<_> = ({}).iter().cloned().collect(); {}.extend(lume_v); }}", v, place));
@@ -9573,6 +9579,12 @@ impl Gen {
         if let Stmt::Bind { name, ty: None, value, line, col } = s {
             if name == "self" {
                 return self.replace_self(value, *line, *col, is_tail);
+            }
+            // `x = x` changes nothing; written as Rust it moves `x` out and
+            // back, which a block, run more than once, may not do with a
+            // name it captured (found by tools/lumegen)
+            if matches!(&value.kind, ExprKind::Ident(n) if n == name) && !is_tail && self.lookup(name).map(|b| b.mutable).unwrap_or(false) {
+                return Ok(());
             }
         }
         // A `shared var` place on the left: do the change inside one lock.
@@ -9937,7 +9949,12 @@ impl Gen {
                             return if is_tail { self.tail_unit(*line, *col) } else { Ok(()) };
                         }
                         Some(Type::List(_)) => {
-                            self.line(&format!("{{ let lume_v: Vec<_> = ({}).iter().cloned().collect(); {}.extend(lume_v); }}", v, rust_name(name)));
+                            let gather = match self.ty_of(value) {
+                                Type::Iter(_, true) => ".cloned()",
+                                Type::Iter(_, false) => "",
+                                _ => ".iter().cloned()",
+                            };
+                            self.line(&format!("{{ let lume_v: Vec<_> = ({}){}.collect(); {}.extend(lume_v); }}", v, gather, rust_name(name)));
                             return if is_tail { self.tail_unit(*line, *col) } else { Ok(()) };
                         }
                         _ => {}
@@ -9957,7 +9974,13 @@ impl Gen {
                     };
                 let (op, v): (&str, String) = if on_list {
                     let fresh = matches!(value.kind, ExprKind::Call { .. } | ExprKind::Binary { .. }) || is_built(value);
-                    let add = if fresh || self.can_consume(value) { format!("({})", v) } else { format!("({}).iter().cloned()", v) };
+                    // a lazy step is added as it is, its items copied if lent
+                    let add = match self.ty_of(value) {
+                        Type::Iter(_, true) => format!("({}).cloned()", v),
+                        Type::Iter(_, false) => format!("({})", v),
+                        _ if fresh || self.can_consume(value) => format!("({})", v),
+                        _ => format!("({}).iter().cloned()", v),
+                    };
                     (".extend", format!("({})", add))
                 } else {
                     (*op, v)
@@ -9978,6 +10001,11 @@ impl Gen {
                     }
                     Some(b) if b.mutable && on_list => {
                         self.line(&format!("{}{}{};", rust_name(name), op, v));
+                    }
+                    // an item of `for var`, or a `var` parameter, is lent:
+                    // `w += t` changes what it points at (found by tools/lumegen)
+                    Some(b) if b.mutable && b.borrowed => {
+                        self.line(&format!("*{} {} {};", rust_name(name), op, v));
                     }
                     Some(b) if b.mutable => {
                         self.line(&format!("{} {} {};", rust_name(name), op, v));
@@ -10045,7 +10073,10 @@ impl Gen {
                             if let ExprKind::Method { recv: orecv, name: oname, args: oargs } = &lhs.kind {
                                 if oname == "or" && oargs.len() == 1 {
                                     if let ExprKind::Index { recv: irecv, index: iidx } = &orecv.kind {
-                                        if same_expr(irecv, recv) && same_expr(iidx, index) {
+                                        // what is added must not read the map: its entry is held
+                                        // while it is worked out (found by tools/lumegen)
+                                        let reads_map = expr_root(recv).map(|r| expr_mentions(rhs, &r)).unwrap_or(true);
+                                        if same_expr(irecv, recv) && same_expr(iidx, index) && !reads_map {
                                             let place = self.mutable_place(recv, "this map", *line, *col)?;
                                             // The map only keeps a key when it actually stores one,
                                             // so the key is lent and copied on a miss. Over repeating
@@ -10086,8 +10117,29 @@ impl Gen {
                     let tmp = self.fresh("v");
                     self.line(&format!("{{ let {} = {}; {}.insert({}, {}); }}", tmp, v, place, k, tmp));
                 } else {
-                    let place = self.mutable_place(&target, "this position", *line, *col)?;
                     let et = match self.ty_of(recv).materialized() { Type::List(e) => *e, _ => Type::Unknown };
+                    // `ws[i] += t`, `xss[i] += ys`: Rust's `String` takes `+=`
+                    // of a `&str` only and its `Vec` none, so text is pushed
+                    // and items extended, as for a field (found by tools/lumegen)
+                    if *op == Some("+=") && matches!(et, Type::Str | Type::List(_)) {
+                        let root = expr_root(recv);
+                        let hoist = root.as_ref().map(|n| expr_mentions(index, n)).unwrap_or(true);
+                        let place = if hoist {
+                            let it = self.expr(index)?;
+                            let at = self.fresh("i");
+                            self.line(&format!("{{ let {} = {};", at, it));
+                            let row = self.mutable_place(recv, "this list", *line, *col)?;
+                            format!("{}[({}) as usize]", row, at)
+                        } else {
+                            self.mutable_place(&target, "this position", *line, *col)?
+                        };
+                        self.append_in_place(&place, &et, value, root.as_deref())?;
+                        if hoist {
+                            self.line("}");
+                        }
+                        return if is_tail { self.tail_unit(*line, *col) } else { Ok(()) };
+                    }
+                    let place = self.mutable_place(&target, "this position", *line, *col)?;
                     let v = if op.is_some() { self.expr(value)? } else { self.expr_owned_as(value, &et)? };
                     // the value first: it may read the list the place writes
                     // (`xs[i] = xs.at(i) + 1`), which Rust lends once at a time
@@ -10503,6 +10555,11 @@ impl Gen {
                     Some(ExprKind::Ident(n)) => body.stmts.iter().any(|st| stmt_uses(st, &n)),
                     _ => false,
                 };
+                // a lazy step on what the body changes, `for i, x in
+                // xs.enumerate: xs.push(..)` or a block that reads it, borrows
+                // it as the list itself would; in a method, a field is
+                // changed by a body that changes `self` (found by tools/lumegen)
+                let steps_changed = matches!(it_ty, Type::Iter(_, false)) && self.reads_what_changes(iter, body);
                 let self_rooted = body_touches
                     || self.current_self == SelfKind::Mutate
                     && matches!(self.place_root(iter).map(|r| &r.kind), Some(ExprKind::SelfRef))
@@ -10517,7 +10574,7 @@ impl Gen {
                     return Err(LumeError::new(iter.line, iter.col, format!("`{}` hands out items that arrive later, so a `for` over it waits for each: it goes in async code", describe_value(iter)))
                         .with_help("walk it in an `async def` or a `spawn:` body"));
                 }
-                let lent = if vars.len() == 2 && !self_rooted && chars_of.is_none() && !walks_stream { self.lent_enumerate(iter)? } else { None };
+                let lent = if vars.len() == 2 && !self_rooted && !steps_changed && chars_of.is_none() && !walks_stream { self.lent_enumerate(iter)? } else { None };
                 let (it, elem_ty, borrowed) = match &it_ty {
                     _ if lent.is_some() => {
                         let (it, elem) = lent.unwrap();
@@ -10525,6 +10582,9 @@ impl Gen {
                     }
                     Type::AsyncGen(elem) => (self.give_away(iter)?, (**elem).clone(), false),
                     _ if chars_of.is_some() => (format!("({}).chars()", self.expr_val(chars_of.as_ref().unwrap())?), Type::Char, false),
+                    // a lazy step on a list the body changes, `xs.enumerate`:
+                    // its items gathered first, so the list is free again
+                    Type::Iter(elem, false) if steps_changed => (format!("({}).collect::<Vec<_>>().into_iter()", self.expr(iter)?), (**elem).clone(), false),
                     Type::Iter(elem, by_ref) => (self.expr(iter)?, (**elem).clone(), *by_ref && !elem.is_copy()),
                     Type::Set(elem) if self_rooted => (format!("({}).iter().cloned().collect::<Vec<_>>().into_iter()", self.expr(iter)?), (**elem).clone(), false),
                     Type::List(elem) | Type::Map(_, elem) if self_rooted => {
@@ -10946,7 +11006,16 @@ impl Gen {
             }
         }
         let recv_copy = match &e.kind {
-            ExprKind::Method { recv, .. } if !blocks.is_empty() => expr_root(recv).map(|r| blocks.iter().any(|b| self.block_changes(b, &r))).unwrap_or(false),
+            ExprKind::Method { recv, .. } if !blocks.is_empty() => {
+                expr_root(recv).map(|r| blocks.iter().any(|b| self.block_changes(b, &r))).unwrap_or(false)
+                    // a lazy step over what a block changes (found by tools/lumegen)
+                    || (matches!(self.ty_of(recv), Type::Iter(..)) && blocks.iter().any(|b| self.reads_what_changes(recv, b)))
+                    // a field walked by a block that changes `self` and reads
+                    // all of it, `items.each do |x| cells[0].bump(total)`
+                    || (self.current_self == SelfKind::Mutate
+                        && expr_root(recv).map(|r| r == "self" || (self.lookup(&r).is_none() && self.field_type(&r).is_some())).unwrap_or(false)
+                        && blocks.iter().any(|b| self.block_changes(b, "self") && self.reads_all_self(b)))
+            }
             _ => false,
         };
         if hoist.is_empty() && !recv_copy {
@@ -10971,7 +11040,11 @@ impl Gen {
                 }
             };
             let tmp = self.fresh("walked");
-            lets.push(format!("let {} = ({}).clone();", tmp, v));
+            match self.ty_of(recv) {
+                // its items gathered, so nothing is lent while the block runs
+                Type::Iter(_, by_ref) => lets.push(format!("let {}: Vec<_> = ({}){}.collect();", tmp, v, if by_ref { ".cloned()" } else { "" })),
+                _ => lets.push(format!("let {} = ({}).clone();", tmp, v)),
+            }
             self.declare(&tmp, false, false, ty, recv.line);
             new_recv = Some(Expr::new(ExprKind::Ident(tmp), recv.line, recv.col));
         }
@@ -11009,6 +11082,38 @@ impl Gen {
     /// it that changes it, or calling one of the type's own `var self`
     /// methods, which may change any field. Another field of `self` changed
     /// beside it is no matter: Rust lends a closure the fields it uses.
+    /// Whether `body` changes something `e` reads: a name, or in a method
+    /// a field or `self`, which a body that changes `self` changes. A lazy
+    /// step over it, or a block that reads it, would be lent while it
+    /// changes.
+    fn reads_what_changes(&self, e: &Expr, body: &Block) -> bool {
+        let mut names: Vec<String> = self.scopes.iter().flat_map(|sc| sc.keys().cloned()).collect();
+        if let Some(info) = self.current_type.as_ref().and_then(|t| self.structs.get(t)) {
+            names.extend(info.fields.iter().map(|(n, _)| n.clone()));
+        }
+        names.push("self".to_string());
+        names.sort();
+        names.dedup();
+        names.iter().any(|n| {
+            if !expr_mentions(e, n) {
+                return false;
+            }
+            let of_self = n == "self" || (self.lookup(n).is_none() && self.field_type(n).is_some());
+            (n != "self" && self.block_changes(body, n)) || (of_self && self.current_self == SelfKind::Mutate && self.block_changes(body, "self"))
+        })
+    }
+
+    /// Whether `b` reads `self` whole: names it, or calls one of the type's
+    /// own methods.
+    fn reads_all_self(&self, b: &Block) -> bool {
+        let own = self.current_type.as_ref().and_then(|t| self.methods_of(t));
+        block_mentions_self(b)
+            || block_any_expr(b, &|e: &Expr| match &e.kind {
+                ExprKind::Call { name, .. } | ExprKind::Ident(name) => self.lookup(name).is_none() && own.as_ref().map(|m| m.contains_key(name)).unwrap_or(false),
+                _ => false,
+            })
+    }
+
     fn block_changes(&self, b: &Block, root: &str) -> bool {
         if self.changes_root(b, root) {
             return true;
@@ -11039,16 +11144,43 @@ impl Gen {
         let user_changer = |_recv: &Expr, name: &str| {
             self.structs.keys().chain(self.enums.keys()).any(|t| self.methods_of(t).and_then(|m| m.get(name).map(|sg| sg.self_kind == SelfKind::Mutate)).unwrap_or(false))
         };
+        // an argument given to a `var` parameter, `grow(ns, 1)`, is changed
+        // by the call (found by tools/lumegen)
+        let var_arg = |sg: Option<&Sig>, args: &[Arg]| {
+            sg.map(|sg| args.iter().enumerate().any(|(i, a)| {
+                let at = match &a.name {
+                    Some(n) => sg.params.iter().position(|(p, _)| p == n),
+                    None => Some(i),
+                };
+                at.and_then(|i| sg.var_params.get(i)).copied().unwrap_or(false) && expr_root(&a.value).map(|r| is_root(&r)).unwrap_or(false)
+            }))
+            .unwrap_or(false)
+        };
         let in_expr = |e: &Expr| match &e.kind {
-            ExprKind::Method { recv, name, .. } => expr_root(recv).map(|r| is_root(&r)).unwrap_or(false) && (is_mutating_builtin(name) || user_changer(recv, name)),
-            ExprKind::Call { name, .. } => root == "self" && self.lookup(name).is_none() && self_changer(name),
+            ExprKind::Method { recv, name, args } => {
+                (expr_root(recv).map(|r| is_root(&r)).unwrap_or(false) && (is_mutating_builtin(name) || user_changer(recv, name)))
+                    || self.structs.keys().chain(self.enums.keys()).any(|t| var_arg(self.methods_of(t).and_then(|m| m.get(name).cloned()).as_ref(), args))
+            }
+            ExprKind::Call { name, args } => {
+                (root == "self" && self.lookup(name).is_none() && self_changer(name))
+                    || (self.lookup(name).is_none()
+                        && (var_arg(self.fns.get(&self.canon(name)), args)
+                            || var_arg(self.current_type.as_ref().and_then(|t| self.methods_of(t)).and_then(|m| m.get(name).cloned()).as_ref(), args)))
+            }
             _ => false,
         };
         fn stmt_targets(s: &Stmt, is_root: &dyn Fn(&str) -> bool) -> bool {
             let blk = |b: &Block| b.stmts.iter().any(|st| stmt_targets(st, is_root));
+            // a block handed to a method, `xs.each do |x| cs[0] = x`, changes
+            // what it assigns as the statement would (found by tools/lumegen)
+            if stmt_any_expr(s, &|x: &Expr| matches!(&x.kind, ExprKind::Lambda { body, .. } | ExprKind::Spawn(body) if blk(body))) {
+                return true;
+            }
             match s {
                 Stmt::Bind { name, .. } | Stmt::OpAssign { name, .. } => is_root(name),
                 Stmt::FieldAssign { recv, .. } | Stmt::IndexAssign { recv, .. } => expr_root(recv).map(|r| is_root(&r)).unwrap_or(false),
+                // `for var w in xs` changes the items of `xs`
+                Stmt::For { mutable: true, iter, .. } if expr_root(iter).map(|r| is_root(&r)).unwrap_or(false) => true,
                 Stmt::While { body, .. } | Stmt::For { body, .. } => blk(body),
                 Stmt::Expr(e) => match &e.kind {
                     ExprKind::If { branches, else_block } => branches.iter().any(|(_, b)| blk(b)) || else_block.as_ref().map(blk).unwrap_or(false),
@@ -17290,6 +17422,21 @@ fn expr_assigns(e: &Expr, name: &str) -> bool {
 
 fn block_mentions_self(b: &Block) -> bool {
     b.stmts.iter().any(|st| stmt_mentions(st, "self"))
+}
+
+/// Whether `b`, or a block in it, gives `name` a value (`name = v`,
+/// `name += v`): for the item of a `for var`, a change to the list.
+pub fn block_assigns(b: &Block, name: &str) -> bool {
+    b.stmts.iter().any(|s| match s {
+        Stmt::Bind { name: n, .. } | Stmt::OpAssign { name: n, .. } if n == name => true,
+        Stmt::While { body, .. } | Stmt::For { body, .. } => block_assigns(body, name),
+        _ => false,
+    }) || block_any_expr(b, &|e: &Expr| match &e.kind {
+        ExprKind::Lambda { body, .. } | ExprKind::Spawn(body) => block_assigns(body, name),
+        ExprKind::If { branches, else_block } => branches.iter().any(|(_, b)| block_assigns(b, name)) || else_block.as_ref().map(|b| block_assigns(b, name)).unwrap_or(false),
+        ExprKind::Match { arms, .. } => arms.iter().any(|a| block_assigns(&a.body, name)),
+        _ => false,
+    })
 }
 
 /// Whether any expression in the block, at any depth, is one `f` says yes to.

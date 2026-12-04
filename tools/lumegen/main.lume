@@ -1,0 +1,301 @@
+# lumegen: writes Lume programs at random, from a seed, with what each must
+# print, and checks the promise "what Lume accepts, it builds": each case
+# Lume accepts must build, run to its end, and print what a model of it
+# says it prints.
+#
+#   lumegen run [--seed S] [--count N] [--batch B] [-j J] [--lume PATH] [--out DIR]
+#       cases 0 to N-1 of seed S, B to a program, J programs at a time;
+#       each case that fails is cut down and written to DIR (lumegen-out)
+#   lumegen show SEED K        case K of SEED: the program, and its output
+#
+# Run from anywhere; `--lume` is the compiler to check (`lume` on the PATH).
+
+import gen
+import lang
+import lang.Case
+
+# What became of a case.
+enum Verdict:
+  Ran
+  Refused(why: Str)
+  NoBuild(why: Str)
+  Stopped(why: Str)
+  Differs(want: [Str], got: [Str])
+
+def kind(v: Verdict) -> Str =
+  match v:
+    Ran -> "ran"
+    Refused(_) -> "refused"
+    NoBuild(_) -> "did not build"
+    Stopped(_) -> "stopped"
+    Differs(_, _) -> "printed something else"
+
+def bad?(v: Verdict) -> Bool =
+  match v:
+    Ran -> false
+    Refused(_) -> false
+    _ -> true
+
+def flag(args: [Str], name: Str, fallback: Int) -> Int:
+  match args.index_of(name):
+    Some(i) -> args[i + 1].map { |v| v.to_int.or(fallback) }.or(fallback)
+    None -> fallback
+
+def text_flag(args: [Str], name: Str, fallback: Str) -> Str:
+  match args.index_of(name):
+    Some(i) -> args[i + 1].or(fallback)
+    None -> fallback
+
+# The line `--> file:LINE:COL` under the first error of a message names,
+# if any: the warnings before it name lines of their own.
+def line_named(said: Str) -> Int?:
+  var in_error = false
+  for l in said.lines:
+    in_error = true if l.starts_with?("error")
+    t = l.trim
+    if in_error and t.starts_with?("--> "):
+      parts = t.split(":").to_list
+      return parts[parts.len - 2].map { |x| x.to_int.or(0) } if parts.len >= 3
+  None
+
+def number(s: Str) -> Int? =
+  match s.to_int:
+    Ok(n) -> Some(n)
+    Error(_) -> None
+
+# The case a line of the program belongs to: the `case_K` function or the
+# `stepK_J` method the line is in.
+def owner(src: [Str], line: Int) -> Int?:
+  var i = line - 1
+  while i >= 0:
+    l = src.at(i.min(src.len - 1))
+    if l.starts_with?("def case_"):
+      return number(l.slice(9, l.len).split(":").to_list.at(0))
+    if l.starts_with?("  def step"):
+      return number(l.slice(10, l.len).split("_").to_list.at(0))
+    i -= 1
+  None
+
+# What Lume said, in a line: for Rust that did not compile, what rustc
+# said; else the first error.
+def headline(said: Str) -> Str:
+  for l in said.lines:
+    t = l.trim
+    if t.starts_with?("rustc said: ") or t.starts_with?("cargo said: "):
+      return t
+  for l in said.lines:
+    if l.starts_with?("error"):
+      return l
+  said.lines.to_list[0].or("")
+
+# Each case's lines of the output, by the `== case K` that starts them.
+def sections(out: Str) -> {Int: [Str]}:
+  var got: {Int: [Str]} = {}
+  var at = -1
+  for l in out.lines:
+    if l.starts_with?("== case "):
+      at = l.slice(8, l.len).to_int.or(-1)
+      got[at] = [l]
+    elif at >= 0:
+      got[at].push(l)
+  got
+
+# Checks, builds and runs `cases` as one program in `dir`: what became of
+# each, by its number.
+def try_batch(lume: Str, dir: Str, cases: [(Case, [Str])]) -> {Int: Verdict} or Error:
+  var verdicts: {Int: Verdict} = {}
+  var left = cases
+  while not left.empty?:
+    Dir.make(dir)?
+    src = lang.program(left.map { |c| c.0 }.to_list)
+    File.write(Path.join(dir, "main.lume"), src)?
+    src_lines = src.lines.to_list
+    (code, out, err) = Process.run_in(dir, lume, ["run", "main.lume"])?
+    said = out + err
+    if code == 0:
+      got = sections(out)
+      for c in left:
+        k = c.0.k
+        lines = got[k].or([])
+        verdicts[k] = if lines == c.1: Verdict.Ran else: Verdict.Differs(c.1, lines)
+      return Ok(verdicts)
+    # a program that did not build, or stopped: whose case was it?
+    refused = not err.contains?("Lume accepted this program") and not out.contains?("== case ")
+    culprit = if refused or err.contains?("Lume accepted this program"):
+      line_named(err).and_then { |n| owner(src_lines, n) }
+    else:
+      # it ran until a case stopped it: the last case that began
+      out.lines.filter { |l| l.starts_with?("== case ") }.to_list.last.and_then { |l| number(l.slice(8, l.len)) }
+    match culprit:
+      Some(k) ->
+        why = headline(err)
+        verdicts[k] = if refused: Verdict.Refused(why) elif err.contains?("Lume accepted this program"): Verdict.NoBuild(why) else: Verdict.Stopped(err.trim.lines.to_list.last.or(""))
+        # the cases before one that stopped ran to their end
+        if not refused and not err.contains?("Lume accepted this program"):
+          got = sections(out)
+          for c in left:
+            if c.0.k < k:
+              lines = got[c.0.k].or([])
+              verdicts[c.0.k] = if lines == c.1: Verdict.Ran else: Verdict.Differs(c.1, lines)
+          left = left.filter { |c| c.0.k > k }.to_list
+        else:
+          left = left.reject { |c| c.0.k == k }.to_list
+      None ->
+        # nothing names a case: one alone is to blame; of more, each half
+        # is tried on its own
+        if left.len == 1:
+          verdicts[left.at(0).0.k] = if refused: Verdict.Refused(headline(err)) else: Verdict.NoBuild(headline(said))
+          return Ok(verdicts)
+        half = left.len / 2
+        for part in [left.enumerate.filter { |i, _| i < half }.map { |_, c| c }.to_list, left.enumerate.filter { |i, _| i >= half }.map { |_, c| c }.to_list]:
+          for k2, v in try_batch(lume, dir, part)?:
+            verdicts[k2] = v
+        return Ok(verdicts)
+  Ok(verdicts)
+
+# What becomes of `c` on its own.
+def try_one(lume: Str, dir: Str, c: Case) -> Verdict:
+  want = match gen.expected(c):
+    Some(w) -> w
+    None -> return Verdict.Refused("the model cannot run it")
+  match try_batch(lume, dir, [(c, want)]):
+    Ok(vs) -> vs[c.k].or(Verdict.Refused("lost"))
+    Error(e) -> Verdict.Refused(e.message)
+
+# Whether two verdicts are the same failure: the same kind, and for one
+# that did not build, the same words from rustc.
+def same_failure(a: Verdict, b: Verdict) -> Bool = kind(a) == kind(b) and why(a) == why(b)
+
+def why(v: Verdict) -> Str =
+  match v:
+    NoBuild(w) -> w
+    Stopped(_) -> "stopped"
+    _ -> ""
+
+# `c` cut down while it still fails as it did: the second half of its body
+# taken out, then the first, then a statement at a time, at most `tries`
+# builds in all.
+def shrink(lume: Str, dir: Str, c: Case, v: Verdict, tries: Int) -> (Case, Verdict):
+  var best = c
+  var best_v = v
+  var left = tries
+  var changed = true
+  while changed and left > 0:
+    changed = false
+    for smaller in halves(best) + gen.smaller_cases(best):
+      break if left <= 0
+      left -= 1
+      tried = try_one(lume, dir, smaller)
+      if same_failure(tried, best_v):
+        best = smaller
+        best_v = tried
+        changed = true
+        break
+  (best, best_v)
+
+# `c` with a run of its body's statements taken out: big steps first.
+def halves(c: Case) -> [Case]:
+  decls = c.body.filter { |s| is_decl?(s) }.to_list
+  rest = c.body.reject { |s| is_decl?(s) }.to_list
+  return [] if rest.len < 4
+  half = rest.len / 2
+  first = rest.enumerate.filter { |i, _| i < half }.map { |_, s| s }.to_list
+  second = rest.enumerate.filter { |i, _| i >= half }.map { |_, s| s }.to_list
+  [Case(k: c.k, methods: c.methods, body: decls + first), Case(k: c.k, methods: c.methods, body: decls + second)]
+
+def is_decl?(s: lang.St) -> Bool =
+  match s:
+    Decl(_, _, _) -> true
+    MapSet(p, _, _) -> p.root == "m" and p.steps.empty?
+    _ -> false
+
+def report(v: Verdict) -> Str:
+  why = match v:
+    Refused(w) -> w
+    NoBuild(w) -> w
+    Stopped(w) -> w
+    Differs(want, got) -> "the model says:\n  #{want.join("\n  ")}\nit printed:\n  #{got.join("\n  ")}"
+    Ran -> ""
+  "# #{kind(v)}\n#{why.lines.map { |l| "# " + l }.join("\n")}\n"
+
+def run_batch(lume: Str, dir: Str, seed: Int, ks: [Int]) -> {Int: Verdict} or Error:
+  var cases: [(Case, [Str])] = []
+  for k in ks:
+    cases.push(gen.case(seed, k)?)
+  verdicts = try_batch(lume, dir, cases)?
+  Dir.remove(dir)? if Dir.exists?(dir)
+  Ok(verdicts)
+
+async def run(args: [Str]) -> Int or Error:
+  seed = flag(args, "--seed", 1)
+  count = flag(args, "--count", 200)
+  batch = flag(args, "--batch", 40).max(1)
+  workers = flag(args, "-j", 4).max(1)
+  lume = text_flag(args, "--lume", "lume")
+  out_dir = text_flag(args, "--out", "lumegen-out")
+  scratch = Path.join(Env.get("TMPDIR").or("/tmp"), "lumegen-#{Time.now_ms}")
+  var groups: [[Int]] = []
+  var k = 0
+  while k < count:
+    groups.push((k...(k + batch).min(count)).to_list)
+    k += batch
+  var running: [Task[{Int: Verdict} or Error]] = []
+  var all: {Int: Verdict} = {}
+  var started = 0
+  while started < groups.len or not running.empty?:
+    while started < groups.len and running.len < workers:
+      dir = Path.join(scratch, "b#{started}")
+      ks = groups.at(started)
+      running.push(spawn: run_batch(lume, dir, seed, ks))
+      started += 1
+    match await running.next_done:
+      Some(done) ->
+        for k2, v in done?:
+          all[k2] = v
+      None -> ()
+  var ran = 0
+  var refused: {Str: [Int]} = {}
+  var failed: [Int] = []
+  for k2, v in all:
+    match v:
+      Ran -> ran += 1
+      Refused(why) -> refused[why].push(k2)
+      _ -> failed.push(k2)
+  puts "seed #{seed}: #{count} cases, #{ran} ran as the model says, #{refused.values.map { |ks| ks.len }.sum} refused, #{failed.len} failed"
+  # a refusal is the generator's mistake, or Lume refusing what it should
+  # take: either way one case of each is named
+  for why, ks in refused:
+    puts "  refused #{ks.len} (case #{ks.sort.at(0)}...): #{why}"
+  if not failed.empty?:
+    Dir.make(out_dir)?
+  # one case of each distinct failure is cut down; the others are named
+  var seen: [Str] = []
+  for k2 in failed.sort:
+    v = all[k2].or(Verdict.Ran)
+    label = "#{kind(v)}: #{why(v)}"
+    if seen.contains?(label):
+      puts "FAIL case #{k2}: #{label} (as above)"
+      next
+    seen.push(label)
+    puts "FAIL case #{k2}: #{label}"
+    (c, _) = gen.case(seed, k2)?
+    (small, sv) = shrink(lume, Path.join(scratch, "shrink"), c, v, flag(args, "--shrink", 60))
+    file = Path.join(out_dir, "seed#{seed}_case#{k2}.lume")
+    File.write(file, report(sv) + lang.program([small]))?
+    puts "  cut down to #{file}"
+  Dir.remove(scratch)? if Dir.exists?(scratch)
+  Ok(if failed.empty?: 0 else: 1)
+
+async def main -> () or Error:
+  args = Env.args
+  match args[0].or(""):
+    "run" -> Env.exit(await run(args)?)
+    "show" ->
+      seed = args[1].or("1").to_int.or(1)
+      k = args[2].or("0").to_int.or(0)
+      (c, want) = gen.case(seed, k)?
+      puts lang.program([c])
+      puts "---"
+      puts want.join("\n")
+    _ -> puts "usage: lumegen run [--seed S] [--count N] [--batch B] [-j J] [--lume PATH] [--out DIR] | lumegen show SEED K"
+  Ok(())

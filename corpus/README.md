@@ -70,3 +70,20 @@ method of the right type it replaces the value.
 comparison and an interpolation. rustc 1.95 took the `&str` wanted there for
 the type of the list's items and refused it; the newest rustc did not, so CI
 passed and a Mac with 1.95 could not build the suite's own runner.
+
+## m185: what the program generator found
+
+`g01_generated_shapes`: the shapes `tools/lumegen` wrote in its first
+runs that Lume accepted and rustc refused. Each was cut down from a
+generated program and is written here as one line or loop, with its output
+worked out by hand:
+- a lazy step added to a list;
+- `+=` of lazy steps;
+- `+=` on a list's item, a `var` parameter, and the item of `for var`;
+- `for` and `each` over lazy steps of a list the body changes;
+- a field walked by a block that changes `self`;
+- a map entry set from the map;
+- `l = l` in a block.
+
+The generator runs in the suite with a fixed seed, and nightly with a new
+one.

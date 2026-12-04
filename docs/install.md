@@ -1,8 +1,11 @@
 # Installing Lume
 
 Lume compiles to Rust and `rustc` compiles that to a native binary, so you
-need a Rust toolchain — [rustup.rs](https://rustup.rs) is the usual way. On
-macOS, rustc links with Apple's command line tools: `xcode-select --install`
+need a Rust toolchain — [rustup.rs](https://rustup.rs) is the usual way.
+Lume supports rustc 1.95 (April 2026) and newer: the test suite runs on that
+version as well as on the newest, so a program Lume accepts builds with
+either. `rustc --version` says which you have, and `rustup update` moves it
+on. On macOS, rustc links with Apple's command line tools: `xcode-select --install`
 puts them there. [Lume on macOS](macos.md) goes from that to a service run
 by `launchd`.
 

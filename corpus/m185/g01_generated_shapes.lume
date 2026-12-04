@@ -1,0 +1,124 @@
+# Milestone 185: shapes tools/lumegen wrote that Lume accepted and rustc
+# refused. Each was cut down from a generated program; here each is one
+# line or loop, with what it prints worked out by hand.
+
+struct Cell:
+  n: Int
+  tag: Str
+
+  def bump(var self, k: Int):
+    n += k
+
+struct Bag:
+  items: [Str]
+  nums: [Int]
+  cells: [Cell]
+
+  def add_all(var self, xs: [Str]):
+    for x in xs:
+      items.push(x)
+
+  def total -> Int = nums.sum + cells.map { |c| c.n }.sum
+
+  # a field's lazy steps, walked while the body changes `self`
+  def grow_items(var self):
+    for i, n in items.map { |v| v.len }.enumerate:
+      add_all(["#{i}:#{n}"])
+
+  # a field walked by a block that changes `self` and reads all of it
+  def bump_all(var self):
+    items.each do |x|
+      cells[0].bump(total + x.len)
+
+  # `+=` of lazy steps onto a field
+  def more(var self):
+    nums += [4].map { |v| v * 2 }.filter { |v| v > 1 }
+
+def grow(var ns: [Int], k: Int):
+  ns.push(k)
+
+def shout(var s: Str):
+  s += "!"
+
+def main:
+  # a lazy step and a list added are a list
+  xs = ["a"].map { |v| v.upcase } + ["zz"]
+  puts xs.len
+  puts(([2].map { |v| v * 2 } + [1, 1]).sum)
+
+  # enumerate over a list the body changes, directly and through a `var` parameter
+  var ns = [1, 2]
+  for i, x in ns.enumerate:
+    ns.push(x + i)
+  for i, x in ns.map { |v| v * 10 }.enumerate:
+    grow(ns, x + i) if i < 1
+  puts ns
+
+  # a block that reads the list a loop changes
+  var ms = [1]
+  for x in [5].map { |v| v + ms.len }:
+    ms.push(x)
+  puts ms
+
+  # `each` over lazy steps of what its block changes
+  var ks = [1, 2]
+  ks.map { |v| v * 2 }.each do |x|
+    ks.push(x)
+  ks.each do |x|
+    grow(ks, x) if x > 3
+  puts ks
+
+  # `+=` of lazy steps onto a name, and onto a list's item
+  var fs = [1, 2]
+  fs += fs.map { |v| v * 2 }.filter { |v| v > 3 }
+  var ws = ["a", "b"]
+  ws[0] += "x".upcase
+  ws[ws.len - 1] += ws.at(0)
+  var xss = [[1], [2]]
+  xss[1] += xss.at(0).map { |v| v + 10 }
+  xss[0] += [5]
+  puts fs
+  puts ws
+  puts xss
+
+  # `+=` on an item of `for var`, also inside a block, and on a `var` parameter
+  var vs = ["p", "q"]
+  for var w in vs:
+    w += "1"
+    [2].each do |k|
+      w += "#{k}"
+  var t = "hey"
+  shout(t)
+  puts vs
+  puts t
+
+  # a `for var` inside a loop over the same list's items
+  var cs = [Cell(n: 1, tag: "a"), Cell(n: 2, tag: "b")]
+  for i, c in cs.enumerate:
+    for var d in cs:
+      d.bump(i + c.n)
+  puts cs.map { |c| c.n }.to_list
+  # ... and a list's item set inside a block in the loop
+  for i, c in cs.enumerate:
+    [1].each do |k|
+      cs[0] = Cell(n: c.n + k + i, tag: "z")
+  puts cs.map { |c| c.n }.to_list
+
+  # a map entry set from what the map holds
+  var m: {Str: [Int]} = {}
+  m["k"] = [1]
+  m["k"] = m["k"].or([]) + m["k"].or([])
+  puts m
+
+  # a name given itself inside a block
+  var l = ["a"]
+  [1].each do |x|
+    l = l
+    l.push("#{x}")
+  puts l
+
+  var b = Bag(items: ["ab"], nums: [1], cells: [Cell(n: 0, tag: "c")])
+  b.grow_items()
+  b.bump_all()
+  b.more()
+  puts b

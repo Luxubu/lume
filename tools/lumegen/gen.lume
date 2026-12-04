@@ -1,0 +1,408 @@
+# Making a case: statements over the shared types, chosen at random from a
+# seed, each kept only if the model can run it — no item past the end, no
+# value past its bound — so every case runs to the end and its output is
+# known. The choices lean on what has broken before: an argument that
+# reads what the call changes, `+=` on a field, a loop or a block that
+# changes what it walks, a match arm that changes what it matched.
+
+import lang
+import lang.Ty
+import lang.E
+import lang.St
+import lang.Step
+import lang.Place
+import lang.Method
+import lang.Case
+import model
+import model.V
+import model.State
+
+# A name a statement can use, and whether it may change it.
+pub struct Local:
+  name: Str
+  ty: Ty
+  writable: Bool
+
+pub struct Gen:
+  seed: Int
+  fresh: Int
+  k: Int
+
+  # Park and Miller's generator: a product below 2^47, so never past an Int
+  def roll(var self) -> Int:
+    seed = seed * 48271 % 2147483647
+    seed
+
+  def pick(var self, n: Int) -> Int = roll() % n.max(1)
+
+  def chance(var self, percent: Int) -> Bool = pick(100) < percent
+
+  def name(var self, stem: Str) -> Str:
+    fresh += 1
+    "#{stem}#{k}_#{fresh}"
+
+# A generator for case `k` of a run with `seed`: the same pair always
+# gives the same case.
+pub def start(seed: Int, k: Int) -> Gen:
+  var g = Gen(seed: (seed * 7919 + k * 104729 + 12345) % 2147483646 + 1, fresh: 0, k: k)
+  g.roll()
+  g.roll()
+  g
+
+TEXTS = ["a", "b", "zz", "q", "", "ab"]
+
+def one_of(var g: Gen, xs: [Str]) -> Str = xs.at(g.pick(xs.len))
+
+# ----- places --------------------------------------------------------------
+
+def under(p: Place, s: Step, ty: Ty) -> Place = Place(root: p.root, steps: p.steps + [s], ty: ty)
+
+# Every place within `p`, `p` itself first: its fields and its first items,
+# three steps deep at most.
+def within(p: Place, depth: Int) -> [Place]:
+  var out = [p]
+  return out if depth >= 3
+  for f in lang.fields_of(p.ty):
+    for q in within(under(p, Step.F(f.0), f.1), depth + 1):
+      out.push(q)
+  match lang.elem_of(p.ty):
+    Some(t) ->
+      for i in [0, 1]:
+        for q in within(under(p, Step.Ix(i), t), depth + 1):
+          out.push(q)
+    None -> ()
+  out
+
+def places(env: [Local], ty: Ty, writable: Bool) -> [Place]:
+  var out: [Place] = []
+  for l in env:
+    next if writable and not l.writable
+    for p in within(Place(root: l.name, steps: [], ty: l.ty), 0):
+      out.push(p) if p.ty == ty
+  out
+
+def any_place(var g: Gen, env: [Local], ty: Ty, writable: Bool) -> Place?:
+  ps = places(env, ty, writable)
+  return None if ps.empty?
+  Some(ps.at(g.pick(ps.len)))
+
+# ----- expressions ---------------------------------------------------------
+
+def read_or(var g: Gen, env: [Local], ty: Ty, fallback: E) -> E =
+  match any_place(g, env, ty, false):
+    Some(p) -> E.Read(p)
+    None -> fallback
+
+pub def expr(var g: Gen, ty: Ty, env: [Local], depth: Int) -> E:
+  deep = depth >= 2
+  match ty:
+    TInt ->
+      match if deep: g.pick(2) else: g.pick(9):
+        0 -> E.IntLit(g.pick(7) - 1)
+        1 -> read_or(g, env, ty, E.IntLit(g.pick(5)))
+        2 -> E.Add(expr(g, ty, env, depth + 1), expr(g, ty, env, depth + 1))
+        3 -> E.Len(expr(g, if g.chance(50): Ty.TStr else: Ty.TStrs, env, depth + 1))
+        4 -> E.Sum(expr(g, Ty.TInts, env, depth + 1))
+        5 -> E.At(expr(g, Ty.TInts, env, depth + 1), g.pick(2))
+        6 -> E.CountGt(expr(g, Ty.TInts, env, depth + 1), g.pick(4), g.name("v"))
+        # with no bag in reach (in a method), a number instead
+        7 ->
+          match any_place(g, env, Ty.TBag, false):
+            Some(p) -> E.Total(E.Read(p))
+            None -> E.IntLit(g.pick(5))
+        _ -> E.Len(expr(g, Ty.TCells, env, depth + 1))
+    TStr ->
+      match if deep: g.pick(2) else: g.pick(8):
+        0 -> E.StrLit(one_of(g, TEXTS))
+        1 -> read_or(g, env, ty, E.StrLit(one_of(g, TEXTS)))
+        2 -> E.Add(expr(g, ty, env, depth + 1), expr(g, ty, env, depth + 1))
+        3 -> E.Interp([expr(g, any_type(g), env, depth + 1), expr(g, ty, env, depth + 1)])
+        4 -> E.Upcase(expr(g, ty, env, depth + 1))
+        5 -> E.Join(expr(g, Ty.TStrs, env, depth + 1))
+        6 -> E.At(expr(g, Ty.TStrs, env, depth + 1), g.pick(2))
+        _ -> E.Label(expr(g, Ty.TCell, env, depth + 1))
+    TInts ->
+      match if deep: g.pick(2) else: g.pick(9):
+        0 -> E.ListOf([E.IntLit(g.pick(9))], ty)
+        1 -> read_or(g, env, ty, E.ListOf([E.IntLit(g.pick(9)), E.IntLit(g.pick(9))], ty))
+        2 -> E.Add(expr(g, ty, env, depth + 1), expr(g, ty, env, depth + 1))
+        3 -> E.Doubled(expr(g, ty, env, depth + 1), g.name("v"))
+        4 -> E.Above(expr(g, ty, env, depth + 1), g.pick(4), g.name("v"))
+        5 -> E.Lens(expr(g, Ty.TStrs, env, depth + 1), g.name("v"))
+        6 -> E.Ns(expr(g, Ty.TCells, env, depth + 1), g.name("v"))
+        7 -> E.ListOf([expr(g, Ty.TInt, env, depth + 1), expr(g, Ty.TInt, env, depth + 1)], ty)
+        _ ->
+          match any_place(g, env, Ty.TMap, false):
+            Some(p) -> E.MapGet(E.Read(p), one_of(g, ["k", "j"]))
+            None -> E.ListOf([E.IntLit(g.pick(9))], ty)
+    TStrs ->
+      match if deep: g.pick(2) else: g.pick(7):
+        0 -> E.ListOf([E.StrLit(one_of(g, TEXTS))], ty)
+        1 -> read_or(g, env, ty, E.ListOf([E.StrLit(one_of(g, TEXTS))], ty))
+        2 -> E.Add(expr(g, ty, env, depth + 1), expr(g, ty, env, depth + 1))
+        3 -> E.Upcases(expr(g, ty, env, depth + 1), g.name("v"))
+        4 -> E.Tags(expr(g, Ty.TCells, env, depth + 1), g.name("v"))
+        5 -> E.NumStrs(expr(g, Ty.TInts, env, depth + 1), g.name("v"))
+        _ -> E.ListOf([expr(g, Ty.TStr, env, depth + 1)], ty)
+    TCell ->
+      match if deep: g.pick(2) else: g.pick(3):
+        0 -> E.MakeCell(E.IntLit(g.pick(9)), E.StrLit(one_of(g, TEXTS)))
+        1 -> read_or(g, env, ty, E.MakeCell(E.IntLit(1), E.StrLit("t")))
+        _ -> E.MakeCell(expr(g, Ty.TInt, env, depth + 1), expr(g, Ty.TStr, env, depth + 1))
+    TCells ->
+      match if deep: g.pick(2) else: g.pick(3):
+        0 -> E.ListOf([expr(g, Ty.TCell, env, 2)], ty)
+        1 -> read_or(g, env, ty, E.ListOf([E.MakeCell(E.IntLit(2), E.StrLit("u"))], ty))
+        _ -> E.Add(expr(g, ty, env, depth + 1), expr(g, ty, env, depth + 1))
+    TLight ->
+      if g.chance(50): read_or(g, env, ty, light(g)) else: light(g)
+    _ -> read_or(g, env, ty, E.IntLit(0))
+
+def light(var g: Gen) -> E =
+  match g.pick(3):
+    0 -> E.LightLit("Red", 0)
+    1 -> E.LightLit("Green", 0)
+    _ -> E.LightLit("Blue", g.pick(4))
+
+def any_type(var g: Gen) -> Ty = [Ty.TInt, Ty.TStr, Ty.TInts, Ty.TStrs, Ty.TCell, Ty.TLight].at(g.pick(6))
+
+# ----- statements ----------------------------------------------------------
+
+def target(var g: Gen, env: [Local], ty: Ty) -> Place? = any_place(g, env, ty, true)
+
+# The locals with `root` hidden: a `for var` loop's body may not read the
+# list it changes, as Lume refuses that, and in a method that is `self`.
+def without(env: [Local], root: Str) -> [Local] = env.reject { |l| l.name == root }.to_list
+
+# One statement that changes something, of a kind chosen at random; `None`
+# when the locals give it nothing to work on.
+pub def statement(var g: Gen, env: [Local], depth: Int, methods: [Method], in_method: Bool) -> St?:
+  kind = if depth >= 2: g.pick(13) else: g.pick(21)
+  match kind:
+    0 ->
+      ty = any_type(g)
+      target(g, env, ty).map { |p| St.Assign(p, expr(g, ty, env, 0)) }
+    1 ->
+      ty = [Ty.TInt, Ty.TStr, Ty.TInts, Ty.TStrs, Ty.TCells].at(g.pick(5))
+      target(g, env, ty).map { |p| St.AddTo(p, expr(g, ty, env, 0)) }
+    2 ->
+      ty = [Ty.TInts, Ty.TStrs, Ty.TCells].at(g.pick(3))
+      target(g, env, ty).map { |p| St.Push(p, expr(g, lang.elem_of(ty).or(Ty.TInt), env, 0)) }
+    3 -> target(g, env, Ty.TCell).map { |p| St.Bump(p, expr(g, Ty.TInt, env, 1)) }
+    4 -> target(g, env, Ty.TCell).map { |p| St.Retag(p, expr(g, Ty.TStr, env, 1)) }
+    5 -> target(g, env, Ty.TBag).map { |p| St.BagAdd(p, expr(g, Ty.TStr, env, 0)) }
+    6 -> target(g, env, Ty.TBag).map { |p| St.BagAddAll(p, expr(g, Ty.TStrs, env, 0)) }
+    7 -> target(g, env, Ty.TLight).map { |p| St.Turn(p) }
+    8 -> target(g, env, Ty.TStrs).map { |p| St.Fill(p, expr(g, Ty.TStrs, env, 0)) }
+    9 -> target(g, env, Ty.TInts).map { |p| St.Grow(p, expr(g, Ty.TInt, env, 0)) }
+    10 ->
+      return None if methods.empty?
+      md = methods.at(g.pick(methods.len))
+      p = target(g, env, Ty.TBag)?
+      Some(St.Call(p, md.name, md.params.map { |q| expr(g, q.1, env, 0) }.to_list))
+    11 -> target(g, env, Ty.TMap).map { |p| St.MapPush(p, one_of(g, ["k", "j"]), expr(g, Ty.TInt, env, 0)) }
+    12 -> Some(St.Puts(expr(g, any_type(g), env, 0)))
+    13 -> target(g, env, Ty.TMap).map { |p| St.MapSet(p, one_of(g, ["k", "j"]), expr(g, Ty.TInts, env, 0)) }
+    14 ->
+      ty = [Ty.TInts, Ty.TStrs, Ty.TCells].at(g.pick(3))
+      v = g.name("x")
+      list = expr(g, ty, env, 1)
+      inner = env + [Local(name: v, ty: lang.elem_of(ty).or(Ty.TInt), writable: false)]
+      body = block(g, inner, depth + 1, methods, in_method)
+      Some(if g.chance(50): St.For(v, list, body) else: St.Each(v, list, body))
+    15 ->
+      ty = [Ty.TStrs, Ty.TCells].at(g.pick(2))
+      p = target(g, env, ty)?
+      v = g.name("w")
+      inner = without(env, p.root) + [Local(name: v, ty: lang.elem_of(ty).or(Ty.TInt), writable: true)]
+      # a method of `self` may read the list, so none is called from here
+      Some(St.ForVar(v, p, block(g, inner, depth + 1, if in_method: [] else: methods, in_method)))
+    16 ->
+      ty = [Ty.TInts, Ty.TStrs, Ty.TCells].at(g.pick(3))
+      i = g.name("i")
+      v = g.name("x")
+      list = expr(g, ty, env, 1)
+      inner = env + [Local(name: i, ty: Ty.TInt, writable: false), Local(name: v, ty: lang.elem_of(ty).or(Ty.TInt), writable: false)]
+      Some(St.ForEnum(i, v, list, block(g, inner, depth + 1, methods, in_method)))
+    17 -> Some(St.If(expr(g, Ty.TInt, env, 1), expr(g, Ty.TInt, env, 1), block(g, env, depth + 1, methods, in_method), block(g, env, depth + 1, methods, in_method)))
+    18 ->
+      p = any_place(g, env, Ty.TLight, false)?
+      lv = g.name("lv")
+      arms = env
+      blue = env + [Local(name: lv, ty: Ty.TInt, writable: false)]
+      Some(St.Match(p, block(g, arms, depth + 1, methods, in_method), block(g, arms, depth + 1, methods, in_method), lv, block(g, blue, depth + 1, methods, in_method)))
+    _ ->
+      # one place given another, or itself, of its type
+      ty = any_type(g)
+      target(g, env, ty).map { |p| St.Assign(p, read_or(g, env, ty, expr(g, ty, env, 0))) }
+
+# A few statements, for the body of a loop, a branch or an arm.
+def block(var g: Gen, env: [Local], depth: Int, methods: [Method], in_method: Bool) -> [St]:
+  var out: [St] = []
+  n = 1 + g.pick(2)
+  var tries = 0
+  while out.len < n and tries < 8:
+    tries += 1
+    match statement(g, env, depth, methods, in_method):
+      Some(s) -> out.push(s)
+      None -> ()
+  out
+
+# ----- a case --------------------------------------------------------------
+
+# The case's locals, each a `var` the statements may change.
+def locals -> [Local] = [
+  Local(name: "x", ty: Ty.TInt, writable: true),
+  Local(name: "s", ty: Ty.TStr, writable: true),
+  Local(name: "ns", ty: Ty.TInts, writable: true),
+  Local(name: "ws", ty: Ty.TStrs, writable: true),
+  Local(name: "c", ty: Ty.TCell, writable: true),
+  Local(name: "cs", ty: Ty.TCells, writable: true),
+  Local(name: "b", ty: Ty.TBag, writable: true),
+  Local(name: "l", ty: Ty.TLight, writable: true),
+  Local(name: "m", ty: Ty.TMap, writable: true),
+]
+
+def decls(var g: Gen) -> [St] =
+  [
+    St.Decl("x", Ty.TInt, Some(E.IntLit(g.pick(5)))),
+    St.Decl("s", Ty.TStr, Some(E.StrLit(one_of(g, TEXTS)))),
+    St.Decl("ns", Ty.TInts, Some(E.ListOf([E.IntLit(g.pick(5)), E.IntLit(g.pick(5))], Ty.TInts))),
+    St.Decl("ws", Ty.TStrs, Some(E.ListOf([E.StrLit("a"), E.StrLit(one_of(g, TEXTS))], Ty.TStrs))),
+    St.Decl("c", Ty.TCell, Some(E.MakeCell(E.IntLit(g.pick(5)), E.StrLit("c")))),
+    St.Decl("cs", Ty.TCells, Some(E.ListOf([E.MakeCell(E.IntLit(1), E.StrLit("p")), E.MakeCell(E.IntLit(2), E.StrLit("q"))], Ty.TCells))),
+    St.Decl("b", Ty.TBag, Some(E.MakeBag(E.StrLit("bag"), E.ListOf([E.StrLit("i")], Ty.TStrs), E.ListOf([E.IntLit(3)], Ty.TInts), E.ListOf([E.MakeCell(E.IntLit(4), E.StrLit("r"))], Ty.TCells), light(g)))),
+    St.Decl("l", Ty.TLight, Some(light(g))),
+    St.Decl("m", Ty.TMap, None),
+    St.MapSet(Place(root: "m", steps: [], ty: Ty.TMap), "k", E.ListOf([E.IntLit(1)], Ty.TInts)),
+  ]
+
+# Keeps adding statements, each kept only if the model runs it; `st` is
+# the model's state after the last one kept.
+def grow_body(var g: Gen, var st: State, env: [Local], methods: [Method], in_method: Bool, want: Int) -> [St]:
+  var out: [St] = []
+  var tries = 0
+  while out.len < want and tries < want * 6:
+    tries += 1
+    match statement(g, env, 0, methods, in_method):
+      Some(s) ->
+        var trial = st
+        match model.run(trial, [s]):
+          Ok(_) ->
+            st = trial
+            out.push(s)
+          Error(_) -> ()
+      None -> ()
+  out
+
+def param_type(var g: Gen) -> Ty = [Ty.TInt, Ty.TStr, Ty.TInts, Ty.TStrs].at(g.pick(4))
+
+# A method for `Bag`: statements on `self` and its parameters. Kept if it
+# runs on the case's starting bag.
+def method(var g: Gen, j: Int, earlier: [Method], bag: V) -> Method:
+  var params: [(Str, Ty)] = []
+  for _ in 0...g.pick(3):
+    params.push((g.name("p"), param_type(g)))
+  env = [Local(name: "self", ty: Ty.TBag, writable: true)] + params.map { |p| Local(name: p.0, ty: p.1, writable: false) }.to_list
+  # a method's own calls, bare, go to the methods before it
+  var trial = State(names: ["self"], vals: [bag], out: [], methods: earlier)
+  for p in params:
+    trial.names.push(p.0)
+    trial.vals.push(example(p.1))
+  body = grow_body(g, trial, env, earlier, true, 2 + g.pick(3))
+  Method(name: "step#{g.k}_#{j}", params: params, body: body)
+
+def example(t: Ty) -> V =
+  match t:
+    TInt -> V.I(2)
+    TStr -> V.S("e")
+    TInts -> V.L([V.I(1)])
+    _ -> V.L([V.S("e")])
+
+# Case `k` of a run with `seed`, and what it prints.
+pub def case(seed: Int, k: Int) -> (Case, [Str]) or Error:
+  var g = start(seed, k)
+  start_decls = decls(g)
+  var st = State(names: [], vals: [], out: [], methods: [])
+  model.run(st, start_decls)?
+  bag = model.read(st, Place(root: "b", steps: [], ty: Ty.TBag))?
+  var methods: [Method] = []
+  for j in 0...g.pick(3):
+    methods.push(method(g, j, methods, bag))
+  st.methods = methods
+  body = grow_body(g, st, locals(), methods, false, 5 + g.pick(8))
+  finals = locals().map { |l| St.Puts(E.Read(Place(root: l.name, steps: [], ty: l.ty))) }.to_list
+  model.run(st, finals)?
+  (Case(k: k, methods: methods, body: start_decls + body + finals), ["== case #{k}"] + st.out)
+
+# What `c` prints, by the model: `None` when the model cannot run it to
+# the end, as after a statement it needed was taken out.
+pub def expected(c: Case) -> [Str]?:
+  var st = State(names: [], vals: [], out: [], methods: c.methods)
+  match model.run(st, c.body):
+    Ok(_) -> Some(["== case #{c.k}"] + st.out)
+    Error(_) -> None
+
+# ----- making a case smaller -----------------------------------------------
+
+# Every body that is `body` with one statement taken out, at any depth.
+pub def smaller(body: [St]) -> [[St]]:
+  var out: [[St]] = []
+  for i, s in body.enumerate:
+    before = body.enumerate.filter { |j, _| j < i }.map { |_, x| x }.to_list
+    after = body.enumerate.filter { |j, _| j > i }.map { |_, x| x }.to_list
+    # declarations stay: everything after reads them
+    match s:
+      Decl(_, _, _) -> next
+      _ -> out.push(before + after)
+    for inner in within_one(s):
+      out.push(before + [inner] + after)
+  out
+
+# `s` with one statement inside it taken out, or with a loop, a branch or
+# an arm in place of the whole.
+def within_one(s: St) -> [St]:
+  var out: [St] = []
+  match s:
+    For(v, e, body) ->
+      for b in smaller(body):
+        out.push(St.For(v, e, b))
+    Each(v, e, body) ->
+      for b in smaller(body):
+        out.push(St.Each(v, e, b))
+    ForVar(v, p, body) ->
+      for b in smaller(body):
+        out.push(St.ForVar(v, p, b))
+    ForEnum(i, v, e, body) ->
+      for b in smaller(body):
+        out.push(St.ForEnum(i, v, e, b))
+    If(a, b, yes, no) ->
+      for y in smaller(yes):
+        out.push(St.If(a, b, y, no))
+      for n in smaller(no):
+        out.push(St.If(a, b, yes, n))
+    Match(p, red, green, lv, blue) ->
+      for r in smaller(red):
+        out.push(St.Match(p, r, green, lv, blue))
+      for g in smaller(green):
+        out.push(St.Match(p, red, g, lv, blue))
+      for b in smaller(blue):
+        out.push(St.Match(p, red, green, lv, b))
+    _ -> ()
+  out
+
+# Every case that is `c` made a little smaller: a statement out of its
+# body or of a method's, or a method no statement calls taken away.
+pub def smaller_cases(c: Case) -> [Case]:
+  var out: [Case] = []
+  for b in smaller(c.body):
+    out.push(Case(k: c.k, methods: c.methods, body: b))
+  for j, md in c.methods.enumerate:
+    for b in smaller(md.body):
+      var ms = c.methods
+      ms[j] = Method(name: md.name, params: md.params, body: b)
+      out.push(Case(k: c.k, methods: ms, body: c.body))
+    others = c.methods.enumerate.reject { |i, _| i == j }.map { |_, m| m }.to_list
+    used = lang.stmts_text(c.body, "", false).any? { |l| l.contains?(md.name) } or others.any? { |m| lang.stmts_text(m.body, "", true).any? { |l| l.contains?(md.name) } }
+    out.push(Case(k: c.k, methods: others, body: c.body)) if not used
+  out

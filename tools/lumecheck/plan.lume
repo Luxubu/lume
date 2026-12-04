@@ -127,6 +127,13 @@ rm -rf tests/stops/.lume tests/stops/shop/.lume"""
 
   # a gap in Lume, as the person whose program fell into it sees it (milestone 176)
   all.push(script("a program whose Rust does not compile", "tests/rustc_failure.sh \"$LUME\"", "tests/rustc_failure.expected"))
+  # programs written at random from a fixed seed (tools/lumegen): each Lume
+  # accepts builds, runs, and prints what a model of it says (milestone 185)
+  gen = """D=$(mktemp -d)
+"$LUME" build tools/lumegen/main.lume -o "$D/lumegen" >/dev/null 2>&1 || echo "lumegen did not build"
+"$D/lumegen" run --seed 1 --count 240 --batch 30 -j 2 --lume "$LUME" --out "$D/out"; echo "exit: $?"
+rm -rf "$D" tools/lumegen/.lume"""
+  all.push(script("generated programs, seed 1", gen, "tests/lumegen.expected"))
   # the README's programs, which tests/docs.sh does not see, compile
   all.push(script("README's programs", "tests/readme.sh \"$LUME\"", "tests/readme.expected"))
   # `lume build -o` into a folder not there yet: it is made

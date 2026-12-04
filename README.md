@@ -222,6 +222,9 @@ the generated Rust unchanged, and runs the review corpora (programs written by
 independent reviewers who did not know the compiler).
 Every review program is checked against the output it gives today, and
 none may leak a rustc error. Each round has a `REPORT.md` beside its programs.
+And `tools/lumegen` writes programs at random, from a seed, with what each
+must print: the suite runs one seed, and a nightly job a new one, on the
+newest rustc and the oldest Lume supports (1.95).
 
 Tests in a Lume file:
 

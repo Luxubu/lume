@@ -201,10 +201,11 @@ impl Walker {
                 self.expr(cond, deeper);
                 self.block(&body.stmts, deeper);
             }
-            Stmt::For { vars, iter, filter, body, line, col, .. } => {
+            Stmt::For { vars, mutable, iter, filter, body, line, col, .. } => {
                 self.expr(iter, deeper);
                 for v in vars {
-                    let read = block_mentions(body, v) || filter.as_ref().map(|f| reads_expr(f, v)).unwrap_or(false);
+                    // `for var w in ws: w += "x"` changes the list's items
+                    let read = block_mentions(body, v) || filter.as_ref().map(|f| reads_expr(f, v)).unwrap_or(false) || (*mutable && crate::codegen::block_assigns(body, v));
                     if !quiet(v) && !read {
                         self.out.push(LumeError::new(*line, *col, format!("`{}` is never used in the loop", v)).with_help(format!("name it `_{}`, or write `for _ in ...` when only the count matters", v)));
                     }

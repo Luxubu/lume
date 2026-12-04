@@ -1,0 +1,367 @@
+# What a generated program must print, worked out by running its
+# statements on a model of its values. Lume's values are values: an
+# assignment, an argument or a loop over a list copies what it reads, so
+# the model needs nothing but copies.
+
+import lang
+import lang.E
+import lang.St
+import lang.Step
+import lang.Place
+import lang.Method
+
+pub enum V:
+  I(n: Int)
+  S(s: Str)
+  L(items: [V])
+  C(n: Int, tag: Str)
+  G(name: Str, level: Int)
+  B(name: Str, items: [V], nums: [V], cells: [V], light: V)
+  M(keys: [Str], vals: [V])
+
+# A value as `puts` shows it inside a list or a struct: text quoted.
+pub def repr(v: V) -> Str =
+  match v:
+    I(n) -> "#{n}"
+    S(s) -> quote(s)
+    L(items) -> "[" + items.map { |x| repr(x) }.join(", ") + "]"
+    C(n, tag) -> "Cell(n: #{n}, tag: #{quote(tag)})"
+    G(name, level) -> if name == "Blue": "Blue(level: #{level})" else: name
+    B(name, items, nums, cells, light) -> "Bag(name: #{quote(name)}, items: #{repr(V.L(items))}, nums: #{repr(V.L(nums))}, cells: #{repr(V.L(cells))}, light: #{repr(light)})"
+    M(keys, vals) -> "{" + keys.enumerate.map { |i, k| "#{quote(k)}: #{repr(vals.at(i))}" }.join(", ") + "}"
+
+# Text as Lume shows it inside a value: in quotes, a quote or a backslash
+# in it after a backslash.
+def quote(s: Str) -> Str = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+# A value as `puts` shows it, and as `#{}` puts it in text: text as it is.
+pub def shown(v: V) -> Str =
+  match v:
+    S(s) -> s
+    _ -> repr(v)
+
+# How large a value may grow: past this a case is not generated, so no
+# program grows without end, or overflows.
+pub def too_big?(v: V) -> Bool =
+  match v:
+    I(n) -> n > 1000000 or n < -1000000
+    S(s) -> s.len > 40
+    L(items) -> items.len > 12 or items.any? { |x| too_big?(x) }
+    C(n, tag) -> too_big?(V.I(n)) or too_big?(V.S(tag))
+    B(name, items, nums, cells, _) -> too_big?(V.S(name)) or too_big?(V.L(items)) or too_big?(V.L(nums)) or too_big?(V.L(cells))
+    M(keys, vals) -> keys.len > 8 or vals.any? { |x| too_big?(x) }
+    _ -> false
+
+def int_of(v: V) -> Int =
+  match v:
+    I(n) -> n
+    _ -> 0
+
+def str_of(v: V) -> Str =
+  match v:
+    S(s) -> s
+    _ -> ""
+
+def items_of(v: V) -> [V] =
+  match v:
+    L(items) -> items
+    _ -> []
+
+def cell_n(v: V) -> Int =
+  match v:
+    C(n, _) -> n
+    _ -> 0
+
+def cell_tag(v: V) -> Str =
+  match v:
+    C(_, tag) -> tag
+    _ -> ""
+
+def bad(why: Str) -> Str = "model: #{why}"
+
+# ----- places ------------------------------------------------------------
+
+def field(v: V, f: Str) -> V or Error =
+  match v:
+    C(n, tag) -> if f == "n": Ok(V.I(n)) else: Ok(V.S(tag))
+    B(name, items, nums, cells, light) ->
+      match f:
+        "name" -> Ok(V.S(name))
+        "items" -> Ok(V.L(items))
+        "nums" -> Ok(V.L(nums))
+        "cells" -> Ok(V.L(cells))
+        _ -> Ok(light)
+    _ -> Error(bad("no field #{f}"))
+
+def with_field(v: V, f: Str, x: V) -> V or Error =
+  match v:
+    C(n, tag) -> if f == "n": Ok(V.C(int_of(x), tag)) else: Ok(V.C(n, str_of(x)))
+    B(name, items, nums, cells, light) ->
+      match f:
+        "name" -> Ok(V.B(str_of(x), items, nums, cells, light))
+        "items" -> Ok(V.B(name, items_of(x), nums, cells, light))
+        "nums" -> Ok(V.B(name, items, items_of(x), cells, light))
+        "cells" -> Ok(V.B(name, items, nums, items_of(x), light))
+        _ -> Ok(V.B(name, items, nums, cells, x))
+    _ -> Error(bad("no field #{f}"))
+
+def item(v: V, i: Int) -> V or Error:
+  xs = items_of(v)
+  return Error(bad("no item #{i} of #{xs.len}")) if i < 0 or i >= xs.len
+  Ok(xs.at(i))
+
+def with_item(v: V, i: Int, x: V) -> V or Error:
+  var xs = items_of(v)
+  return Error(bad("no item #{i} of #{xs.len}")) if i < 0 or i >= xs.len
+  xs[i] = x
+  Ok(V.L(xs))
+
+def get_in(v: V, steps: [Step], at: Int) -> V or Error:
+  return Ok(v) if at >= steps.len
+  part = match steps.at(at):
+    F(f) -> field(v, f)?
+    Ix(i) -> item(v, i)?
+  get_in(part, steps, at + 1)
+
+def set_in(v: V, steps: [Step], at: Int, x: V) -> V or Error:
+  return Ok(x) if at >= steps.len
+  match steps.at(at):
+    F(f) -> with_field(v, f, set_in(field(v, f)?, steps, at + 1, x)?)
+    Ix(i) -> with_item(v, i, set_in(item(v, i)?, steps, at + 1, x)?)
+
+# ----- the state of a running case ----------------------------------------
+
+pub struct State:
+  names: [Str]
+  vals: [V]
+  out: [Str]
+  methods: [Method]
+
+def lookup(st: State, name: Str) -> V or Error =
+  match st.names.index_of(name):
+    Some(i) -> Ok(st.vals.at(i))
+    None -> Error(bad("no name #{name}"))
+
+def bind(var st: State, name: Str, v: V):
+  match st.names.index_of(name):
+    Some(i) -> st.vals[i] = v
+    None ->
+      st.names.push(name)
+      st.vals.push(v)
+
+def unbind(var st: State, name: Str):
+  match st.names.index_of(name):
+    Some(i) ->
+      st.names = st.names.enumerate.reject { |j, _| j == i }.map { |_, n| n }.to_list
+      st.vals = st.vals.enumerate.reject { |j, _| j == i }.map { |_, v| v }.to_list
+    None -> ()
+
+pub def read(st: State, p: Place) -> V or Error = get_in(lookup(st, p.root)?, p.steps, 0)
+
+def write(var st: State, p: Place, x: V) -> () or Error:
+  return Error(bad("too big")) if too_big?(x)
+  whole = set_in(lookup(st, p.root)?, p.steps, 0, x)?
+  bind(st, p.root, whole)
+  Ok(())
+
+# ----- expressions ---------------------------------------------------------
+
+def all_items(st: State, a: E) -> [V] or Error = Ok(items_of(eval(st, a)?))
+
+pub def eval(st: State, e: E) -> V or Error:
+  v = match e:
+    IntLit(n) -> V.I(n)
+    StrLit(s) -> V.S(s)
+    Read(p) -> read(st, p)?
+    Add(a, b) -> plus(eval(st, a)?, eval(st, b)?)
+    Interp(parts) ->
+      var text: [Str] = []
+      for x in parts:
+        text.push(shown(eval(st, x)?))
+      V.S(text.join("-"))
+    Upcase(a) -> V.S(str_of(eval(st, a)?).upcase)
+    Len(a) ->
+      match eval(st, a)?:
+        S(s) -> V.I(s.len)
+        L(items) -> V.I(items.len)
+        _ -> return Error(bad("len"))
+    Sum(a) -> V.I(all_items(st, a)?.map { |x| int_of(x) }.sum)
+    At(a, i) -> item(eval(st, a)?, i)?
+    CountGt(a, k, _) -> V.I(all_items(st, a)?.count { |x| int_of(x) > k })
+    Join(a) -> V.S(all_items(st, a)?.map { |x| str_of(x) }.join(","))
+    Label(a) ->
+      match eval(st, a)?:
+        C(n, tag) -> V.S("#{tag}#{n}")
+        _ -> return Error(bad("label"))
+    Total(a) ->
+      match eval(st, a)?:
+        B(_, _, nums, cells, _) -> V.I(nums.map { |x| int_of(x) }.sum + cells.map { |c| cell_n(c) }.sum)
+        _ -> return Error(bad("total"))
+    ListOf(items, _) ->
+      var xs: [V] = []
+      for x in items:
+        xs.push(eval(st, x)?)
+      V.L(xs)
+    MakeCell(n, t) -> V.C(int_of(eval(st, n)?), str_of(eval(st, t)?))
+    LightLit(name, level) -> V.G(name, level)
+    MakeBag(name, items, nums, cells, light) -> V.B(str_of(eval(st, name)?), items_of(eval(st, items)?), items_of(eval(st, nums)?), items_of(eval(st, cells)?), eval(st, light)?)
+    Doubled(a, _) -> V.L(all_items(st, a)?.map { |x| V.I(int_of(x) * 2) }.to_list)
+    Above(a, k, _) -> V.L(all_items(st, a)?.filter { |x| int_of(x) > k }.to_list)
+    Lens(a, _) -> V.L(all_items(st, a)?.map { |x| V.I(str_of(x).len) }.to_list)
+    Ns(a, _) -> V.L(all_items(st, a)?.map { |c| V.I(cell_n(c)) }.to_list)
+    Tags(a, _) -> V.L(all_items(st, a)?.map { |c| V.S(cell_tag(c)) }.to_list)
+    Upcases(a, _) -> V.L(all_items(st, a)?.map { |x| V.S(str_of(x).upcase) }.to_list)
+    NumStrs(a, _) -> V.L(all_items(st, a)?.map { |x| V.S("#{int_of(x)}") }.to_list)
+    MapGet(mp, key) ->
+      match eval(st, mp)?:
+        M(keys, vals) ->
+          match keys.index_of(key):
+            Some(i) -> vals.at(i)
+            None -> V.L([])
+        _ -> return Error(bad("map"))
+  return Error(bad("too big")) if too_big?(v)
+  Ok(v)
+
+def plus(a: V, b: V) -> V =
+  match a:
+    I(x) -> V.I(x + int_of(b))
+    S(x) -> V.S(x + str_of(b))
+    L(xs) -> V.L(xs + items_of(b))
+    _ -> a
+
+# ----- statements ----------------------------------------------------------
+
+pub def run(var st: State, body: [St]) -> () or Error:
+  for s in body:
+    step(st, s)?
+  Ok(())
+
+def walk(var st: State, name: Str, xs: [V], body: [St]) -> () or Error:
+  for x in xs:
+    bind(st, name, x)
+    run(st, body)?
+  unbind(st, name)
+  Ok(())
+
+def step(var st: State, s: St) -> () or Error:
+  match s:
+    Decl(name, _, e) ->
+      v = match e:
+        Some(x) -> eval(st, x)?
+        None -> V.M([], [])
+      bind(st, name, v)
+    Assign(p, e) -> write(st, p, eval(st, e)?)?
+    AddTo(p, e) ->
+      x = eval(st, e)?
+      write(st, p, plus(read(st, p)?, x))?
+    Push(p, e) ->
+      x = eval(st, e)?
+      write(st, p, V.L(items_of(read(st, p)?) + [x]))?
+    Bump(p, e) ->
+      k = int_of(eval(st, e)?)
+      c = read(st, p)?
+      write(st, p, with_field(c, "n", V.I(int_of(field(c, "n")?) + k))?)?
+    Retag(p, e) ->
+      t = str_of(eval(st, e)?)
+      c = read(st, p)?
+      write(st, p, with_field(c, "tag", V.S(str_of(field(c, "tag")?) + t))?)?
+    BagAdd(p, e) ->
+      x = eval(st, e)?
+      b = read(st, p)?
+      write(st, p, with_field(b, "items", V.L(items_of(field(b, "items")?) + [x]))?)?
+    BagAddAll(p, e) ->
+      xs = items_of(eval(st, e)?)
+      b = read(st, p)?
+      write(st, p, with_field(b, "items", V.L(items_of(field(b, "items")?) + xs))?)?
+    Turn(p) ->
+      next_light = match read(st, p)?:
+        G(name, level) ->
+          match name:
+            "Red" -> V.G("Green", 0)
+            "Green" -> V.G("Blue", 1)
+            _ -> if level > 2: V.G("Red", 0) else: V.G("Blue", level + 1)
+        _ -> return Error(bad("turn"))
+      write(st, p, next_light)?
+    Fill(p, e) ->
+      xs = items_of(eval(st, e)?)
+      write(st, p, V.L(items_of(read(st, p)?) + xs))?
+    Grow(p, e) ->
+      x = eval(st, e)?
+      write(st, p, V.L(items_of(read(st, p)?) + [x]))?
+    Call(p, name, args) ->
+      var given: [V] = []
+      for a in args:
+        given.push(eval(st, a)?)
+      me = read(st, p)?
+      changed = call(st, name, me, given)?
+      write(st, p, changed)?
+    MapPush(p, key, e) ->
+      x = eval(st, e)?
+      write(st, p, map_put(read(st, p)?, key, x, true))?
+    MapSet(p, key, e) ->
+      x = eval(st, e)?
+      write(st, p, map_put(read(st, p)?, key, x, false))?
+    Let(name, e) -> bind(st, name, eval(st, e)?)
+    For(v, e, body) -> walk(st, v, items_of(eval(st, e)?), body)?
+    Each(v, e, body) -> walk(st, v, items_of(eval(st, e)?), body)?
+    ForVar(v, p, body) ->
+      n = items_of(read(st, p)?).len
+      var i = 0
+      while i < n:
+        at = Place(root: p.root, steps: p.steps + [Step.Ix(i)], ty: p.ty)
+        bind(st, v, read(st, at)?)
+        run(st, body)?
+        write(st, at, lookup(st, v)?)?
+        i += 1
+      unbind(st, v)
+    ForEnum(i, v, e, body) ->
+      for j, x in items_of(eval(st, e)?).enumerate:
+        bind(st, i, V.I(j))
+        bind(st, v, x)
+        run(st, body)?
+      unbind(st, i)
+      unbind(st, v)
+    If(a, b, yes, no) ->
+      if int_of(eval(st, a)?) < int_of(eval(st, b)?):
+        run(st, yes)?
+      else:
+        run(st, no)?
+    Match(p, red, green, lv, blue) ->
+      match read(st, p)?:
+        G(name, level) ->
+          match name:
+            "Red" -> run(st, red)?
+            "Green" -> run(st, green)?
+            _ ->
+              bind(st, lv, V.I(level))
+              run(st, blue)?
+              unbind(st, lv)
+        _ -> return Error(bad("match"))
+    Puts(e) -> st.out.push(shown(eval(st, e)?))
+  Ok(())
+
+def map_put(m: V, key: Str, x: V, push: Bool) -> V =
+  match m:
+    M(keys, vals) ->
+      match keys.index_of(key):
+        Some(i) ->
+          var vs = vals
+          vs[i] = if push: V.L(items_of(vals.at(i)) + [x]) else: x
+          V.M(keys, vs)
+        None -> V.M(keys + [key], vals + [if push: V.L([x]) else: x])
+    _ -> m
+
+# A method a case added to `Bag`, run on `me` with its arguments: its body
+# sees `self` and its parameters only, and gives back `self` changed.
+def call(var st: State, name: Str, me: V, given: [V]) -> V or Error:
+  md = match st.methods.find { |x| x.name == name }:
+    Some(x) -> x
+    None -> return Error(bad("no method #{name}"))
+  var inner = State(names: ["self"], vals: [me], out: [], methods: st.methods)
+  for i, p in md.params.enumerate:
+    bind(inner, p.0, given.at(i))
+  run(inner, md.body)?
+  # what the method printed is printed
+  for line in inner.out:
+    st.out.push(line)
+  lookup(inner, "self")

@@ -1,0 +1,67 @@
+# Programs written at random by tools/lumegen, a new seed each night: each
+# one Lume accepts must build, run, and print what a model of it says. The
+# suite runs one fixed seed; this one walks on. A failure is cut down, and
+# what it was cut down to is kept with the run, to become a corpus program
+# when it is fixed.
+name: lumegen
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "seed (empty: the run's number)"
+        required: false
+      count:
+        description: "programs to write"
+        required: false
+        default: "2000"
+
+jobs:
+  generate:
+    strategy:
+      fail-fast: false
+      matrix:
+        # the newest rustc, and the oldest Lume supports (docs/install.md)
+        rust: [stable, "1.95"]
+    name: lumegen (rust ${{ matrix.rust }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      SEED: ${{ github.event.inputs.seed || github.run_number }}
+      COUNT: ${{ github.event.inputs.count || '2000' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: rustup toolchain install ${{ matrix.rust }} --profile minimal && rustup default ${{ matrix.rust }}
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            compiler/target
+          key: ${{ runner.os }}-rust-${{ matrix.rust }}-lumegen-${{ hashFiles('compiler/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-rust-${{ matrix.rust }}-lumegen-
+
+      - name: Build the compiler and the generator
+        run: |
+          cargo build --release --manifest-path compiler/Cargo.toml
+          compiler/target/release/lume build tools/lumegen/main.lume -o "$RUNNER_TEMP/lumegen"
+
+      - name: Generate, build and run
+        run: |
+          echo "seed $SEED, $COUNT programs"
+          "$RUNNER_TEMP/lumegen" run --seed "$SEED" --count "$COUNT" --batch 40 -j 4 \
+            --lume "$PWD/compiler/target/release/lume" --out "$PWD/lumegen-out"
+
+      - name: Keep what failed, cut down
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lumegen-seed${{ env.SEED }}-rust-${{ matrix.rust }}
+          path: lumegen-out/
+          if-no-files-found: ignore
