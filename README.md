@@ -70,7 +70,7 @@ Then:
 - **[The examples](docs/examples.md)**: 7,000 lines of working programs, in a
   reading order.
 - **[Installing](docs/install.md)**, and what each command does.
-- **[Changes](CHANGELOG.md)**: what each release holds; 1.11.1 is the latest.
+- **[Changes](CHANGELOG.md)**: what each release holds; 1.11.2 is the latest.
 - **[What is settled](docs/stability.md)**: the parts you can build on,
   what the promise does not cover, and how a settled part is allowed to
   change.
