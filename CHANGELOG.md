@@ -1,10 +1,54 @@
 # Changes
 
-## Unreleased
+## 1.11.2 — a task kept only where it can be, and programs written at random
 
-Milestone 184: a task is kept only where it can be.
+Two milestones after 1.11.1 (184–185). A task is a handle to running work,
+and cannot be copied, compared or printed; kept where it would be — a
+struct's field, a map's values, a copy of a list of tasks still needed —
+it was accepted, and then the generated Rust did not compile. `lume check`
+now says which, at the line, and what to keep instead. `tools/lumegen`
+writes Lume programs at random, with what each must print; its first runs
+found 14 more shapes Lume accepted and rustc refused, and each is fixed.
+Lume names the oldest rustc it supports, 1.95 (April 2026), and checks
+every change on it. Nothing settled has changed.
 
-- **Fixed:** a task kept where a task cannot be — a struct's or an enum's
+### Install
+
+From the release's page, take the archive for your machine — Linux
+x86-64 with glibc 2.35 or later (Debian 12, Ubuntu 22.04 and newer), macOS
+on Apple silicon or Intel, Windows x86-64 — check it against its
+`.sha256`, and put `lume` on your `PATH`;
+[installing](docs/install.md#a-ready-built-compiler) says how. Or build
+it:
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.11.2
+./install.sh
+lume run examples/fib.lume
+```
+
+Either way it needs a Rust toolchain, rustc 1.95 or newer
+(<https://rustup.rs>), as the compiler hands its output to `rustc`. On Windows, run it from Git's bash.
+Take the packages with `tag = "v1.11.2"`; `http`, `json`, `postgres`,
+`csv`, `crypto` and `log` are at 1.11.2, unchanged but for their version.
+
+### Added
+
+- `tools/lumegen` writes Lume programs at random from a seed:
+  structs and enums with `var self` methods, `for var`, `match` arms that
+  change what they matched, blocks over a list they change, maps of lists,
+  lent items, `var` parameters. It also works out what each must print.
+  Every program `lume check` accepts must build, run to its end, and print
+  that. A failure is cut down to the few lines that still fail. The suite
+  runs 240 programs of one seed, and a nightly job runs 2,000 of a new
+  seed on two versions of rustc.
+- The oldest rustc Lume supports is named: 1.95 (April 2026).
+  The suite runs on it in CI as well as on the newest, and the compiler's
+  `Cargo.toml` says so, so an older cargo says what it needs.
+
+### Fixed
+
+- A task kept where a task cannot be — a struct's or an enum's
   field, a generic type given one, a map's values — was accepted, and then
   the generated Rust did not compile, as a struct is copied and compared
   and a task can be neither. So was printing a task, comparing tasks with
@@ -13,31 +57,17 @@ Milestone 184: a task is kept only where it can be.
   (`.join`). `lume check` now says which, and what to keep instead:
   "struct `Pending` cannot hold a task, and `job` is a `Task[Int]`". A task
   in a tuple or an optional, which worked, still does.
-- **Fixed:** a list of tasks still needed after a line that copied it —
+- A list of tasks still needed after a line that copied it —
   `kept = jobs`, `jobs.take(1)`, `jobs.filter { .. }.to_list` — reached
   rustc too; it moves as a task does, and Lume says it was given away, or
   that keeping its tasks would copy them. At the list's last use each
   works, as before.
-- **Fixed:** a task a `match` or a `for` binds from a pair or an optional
+- A task a `match` or a `for` binds from a pair or an optional
   is lent to the arm or the loop, and awaiting it is refused, as 1.11.1
   made it; its message named the function's caller, and now names the
   `match` or the `for`, and how to take the task out.
   "Where a task can be kept", in the concurrency page, says all of this.
-
-Milestone 185: a program generator, and the oldest rustc named.
-
-- **Added:** `tools/lumegen` writes Lume programs at random from a seed:
-  structs and enums with `var self` methods, `for var`, `match` arms that
-  change what they matched, blocks over a list they change, maps of lists,
-  lent items, `var` parameters. It also works out what each must print.
-  Every program `lume check` accepts must build, run to its end, and print
-  that. A failure is cut down to the few lines that still fail. The suite
-  runs 240 programs of one seed, and a nightly job runs 2,000 of a new
-  seed on two versions of rustc.
-- **Added:** the oldest rustc Lume supports is named: 1.95 (April 2026).
-  The suite runs on it in CI as well as on the newest, and the compiler's
-  `Cargo.toml` says so, so an older cargo says what it needs.
-- **Fixed:** the generator's first runs found these. Each was accepted by
+- The generator's first runs found these. Each was accepted by
   `lume check`, and then the generated Rust did not compile;
   `corpus/m185` holds each one:
   - A lazy step added to a list, `xs.map { .. } + ys`. Whatever used the
@@ -59,6 +89,21 @@ Milestone 185: a program generator, and the oldest rustc named.
     whose body calls a `var self` method.
   - `m[k] = m[k].or(d) + x` where `x` reads the map.
   - `l = l` inside a block.
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, byte for byte, on Linux, macOS and
+  Windows with the newest rustc, and on Linux with rustc 1.95, with
+  PostgreSQL for the `postgres` package's checks; the docs' examples and
+  240 of `tools/lumegen`'s programs among it.
+- **The same Rust**: of the 926 programs among the examples, the corpus,
+  the packages and the benchmarks that 1.11.1 accepts, and `verity-lume`,
+  this release refuses none, and gives the Rust 1.11.1 gave, to the byte,
+  for all but three: `corpus/m185`'s, and two loops over `0...xs.len`
+  whose body changes `xs`, which now gather the indices first and print
+  the same.
+- **`verity-lume`**: its own tests and its check, built with this
+  release.
 
 ## 1.11.1 — ready-built compilers that run where they say
 
