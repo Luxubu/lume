@@ -87,3 +87,10 @@ worked out by hand:
 
 The generator runs in the suite with a fixed seed, and nightly with a new
 one.
+
+## m187: the program generator, in async code
+
+`g01_async_method_lent`: an `async def` method given a field, a part of
+the value it is called on, or a list built for the call. Lume 1.11.2
+accepted `await b.more(b.nums)` and then did not build it. Found by
+`tools/lumegen` once it wrote async methods.

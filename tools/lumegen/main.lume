@@ -69,10 +69,10 @@ def owner(src: [Str], line: Int) -> Int?:
   var i = line - 1
   while i >= 0:
     l = src.at(i.min(src.len - 1))
-    if l.starts_with?("def case_"):
-      return number(l.slice(9, l.len).split(":").to_list.at(0))
-    if l.starts_with?("  def step"):
-      return number(l.slice(10, l.len).split("_").to_list.at(0))
+    if l.starts_with?("def case_") or l.starts_with?("async def case_"):
+      return number(l.split("case_").to_list.at(1).split(":").to_list.at(0))
+    if l.starts_with?("  def step") or l.starts_with?("  async def step"):
+      return number(l.split("def step").to_list.at(1).split("_").to_list.at(0))
     i -= 1
   None
 

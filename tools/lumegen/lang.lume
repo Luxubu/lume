@@ -12,6 +12,11 @@ pub enum Ty:
   TLight
   TBag
   TMap
+  # `Int?`, `Int or Error`, and the interface `Sized` and a list of it
+  TOpt
+  TRes
+  TSized
+  TSizeds
 
 # What a list of this type holds.
 pub def elem_of(t: Ty) -> Ty? =
@@ -19,6 +24,7 @@ pub def elem_of(t: Ty) -> Ty? =
     TInts -> Some(Ty.TInt)
     TStrs -> Some(Ty.TStr)
     TCells -> Some(Ty.TCell)
+    TSizeds -> Some(Ty.TSized)
     _ -> None
 
 # The fields of a struct type, in the order they are declared.
@@ -39,6 +45,10 @@ pub def type_name(t: Ty) -> Str =
     TLight -> "Light"
     TBag -> "Bag"
     TMap -> "{Str: [Int]}"
+    TOpt -> "Int?"
+    TRes -> "Int or Error"
+    TSized -> "Sized"
+    TSizeds -> "[Sized]"
 
 # One step from a value to a part of it.
 pub enum Step:
@@ -78,6 +88,40 @@ pub enum E:
   Upcases(a: E, v: Str)
   NumStrs(a: E, v: Str)
   MapGet(m: E, key: Str)
+  # optionals and results
+  OptAt(a: E, i: Int)
+  Find(a: E, k: Int, v: Str)
+  FirstBig(a: E, k: Int)
+  Or(a: E, d: E)
+  Half(a: E)
+  Halves(a: E)
+  # a plain value where a `T?` (or, with `res`, a `T or Error`) is wanted
+  Implied(a: E, res: Bool)
+  NoneLit
+  ErrLit(msg: Str)
+  # the interface, and a generic function
+  SizeOf(a: E)
+  TotalSize(a: E)
+  Largest(a: E, d: E)
+
+# What becomes of a task's result: added to a place, printed, or printed
+# with a number added.
+pub enum Got:
+  Into(p: Place)
+  Shown
+  Plus(k: Int)
+  # `await` in an argument: to a `var` parameter, a list's `push`, a
+  # bag's `add`
+  Grown(p: Place)
+  Pushed(p: Place)
+  Added(p: Place)
+
+# How a list of tasks is waited for: all at once, one at a time with
+# `for`, or as each finishes with `next_done`.
+pub enum How:
+  All(rs: Str)
+  Walk(t: Str)
+  Next(acc: Str, r: Str)
 
 pub enum St:
   Decl(name: Str, ty: Ty, e: E?)
@@ -91,7 +135,7 @@ pub enum St:
   Turn(p: Place)
   Fill(p: Place, e: E)
   Grow(p: Place, e: E)
-  Call(p: Place, name: Str, args: [E])
+  Call(p: Place, name: Str, args: [E], waits: Bool)
   MapPush(p: Place, key: Str, e: E)
   MapSet(p: Place, key: Str, e: E)
   Let(name: Str, e: E)
@@ -102,12 +146,37 @@ pub enum St:
   If(a: E, b: E, yes: [St], no: [St])
   Match(p: Place, red: [St], green: [St], lv: Str, blue: [St])
   Puts(e: E)
+  MatchOpt(e: E, v: Str, some: [St], none: [St])
+  MatchRes(e: E, v: Str, ev: Str, ok: [St], err: [St])
+  # tasks, in an `async def` case: each starts its tasks, runs `mid`, and
+  # then waits for them, so what `mid` changes a task has not seen
+  Spawn(t: Str, e: E, mid: [St], got: Got)
+  SpawnSum(t: Str, acc: Str, v: Str, e: E, mid: [St], got: Got)
+  # `made`: 0 a loop of `spawn:`, 1 `jobs(e)`, 2 a loop of `add_job`
+  Tasks(ts: Str, v: Str, e: E, cap: E, made: Int, mid: [St], how: How)
+  MapTasks(rs: Str, v: Str, e: E, cap: E)
+  Pair(pair: Str, nm: Str, job: Str, e: E, mid: [St])
+  Started(t: Str, e: E, mid: [St], got: Got)
+  SpawnTry(t: Str, e: E, mid: [St], ok: Str, ev: Str)
+  # `list`: a `shared var` list the tasks push to, not a number they add to
+  Shared(h: Str, ts: Str, v: Str, w: Str, e: E, list: Bool)
+  # a task that changes its own copy of a bag
+  SpawnCopy(t: Str, bb: Str, e: E, mid: [St], got: Got)
+  # a task kept in an optional, taken out with `?` in an `async def`
+  OptJob(e: E)
+  # an async generator whose items are awaited tasks: gathered, or walked
+  Stream(v: Str, e: E, walk: Bool, acc: Str)
+  # an interface's `var self` method, on each item of a `[Sized]` with
+  # `for var` (`each`), or on one item
+  Regrow(p: Place, k: E, each: Bool, v: Str, i: Int)
 
 # A `var self` method of `Bag` that a case adds.
 pub struct Method:
   name: Str
   params: [(Str, Ty)]
   body: [St]
+  # an `async def`, which starts and waits for tasks: called with `await`
+  waits: Bool
 
 # One generated case: the methods it adds to `Bag`, and its statements,
 # which run in a function of its own, `case_<k>`.
@@ -131,6 +200,12 @@ struct Cell:
 
   def label -> Str = "#{tag}#{n}"
 
+  def size -> Int = n
+
+  def grow_by(var self, k: Int) -> Int:
+    n += k
+    n
+
 enum Light:
   Red
   Green
@@ -148,6 +223,53 @@ def fill(var xs: [Str], ys: [Str]):
 
 def grow(var ns: [Int], k: Int):
   ns.push(k)
+
+interface Sized:
+  def size -> Int
+
+  def grow_by(var self, k: Int) -> Int
+
+def size_of(x: Sized) -> Int = x.size
+
+def total_size(xs: [Sized]) -> Int = xs.map { |x| x.size }.sum
+
+def largest[T: Ordered](xs: [T], d: T) -> T:
+  var best = d
+  for x in xs:
+    best = x if x > best
+  best
+
+def half(n: Int) -> Int or Error:
+  if n % 2 != 0:
+    return Error("#{n} is odd")
+  n / 2
+
+def halves(n: Int) -> Int or Error:
+  a = half(n)?
+  b = half(a)?
+  a + b
+
+def first_big(xs: [Int], k: Int) -> Int?:
+  v = xs.find { |x| x > k }?
+  v * 10
+
+def start(n: Int) -> Task[Int] = spawn: n * 3
+
+def jobs(ns: [Int]) -> [Task[Int]] = ns.map { |n| spawn: n * 2 }.to_list
+
+def add_job(var ts: [Task[Int]], n: Int):
+  ts.push(spawn: n + 1)
+
+def maybe_job(n: Int) -> Task[Int]? = if n > 2: Some(spawn: n * 5) else: None
+
+async def job_or(n: Int) -> Int?:
+  j = maybe_job(n)?
+  await j
+
+async def counted(ns: [Int]) -> Iterator[Int]:
+  for n in ns:
+    t = spawn: n + 1
+    yield await t
 """
 
 # ----- writing it as Lume -----------------------------------------------
@@ -210,6 +332,39 @@ pub def expr_text(e: E, m: Bool) -> Str =
     Upcases(a, v) -> "#{expr_text(a, m)}.map { |#{v}| #{v}.upcase }"
     NumStrs(a, v) -> "#{expr_text(a, m)}.map { |#{v}| \"#{hole(v)}\" }"
     MapGet(mp, key) -> "#{expr_text(mp, m)}[#{quoted(key)}].or([])"
+    OptAt(a, i) -> "#{expr_text(a, m)}[#{i}]"
+    Find(a, k, v) -> "#{expr_text(a, m)}.find { |#{v}| #{v} > #{k} }"
+    FirstBig(a, k) -> "first_big(#{expr_text(a, m)}, #{k})"
+    Or(a, d) -> "#{expr_text(a, m)}.or(#{expr_text(d, m)})"
+    Half(a) -> "half(#{expr_text(a, m)})"
+    Halves(a) -> "halves(#{expr_text(a, m)})"
+    Implied(a, _) -> expr_text(a, m)
+    NoneLit -> "None"
+    ErrLit(msg) -> "Error(#{quoted(msg.replace("\\", "\\\\").replace("\"", "\\\""))})"
+    SizeOf(a) -> "size_of(#{expr_text(a, m)})"
+    TotalSize(a) -> "total_size(#{expr_text(a, m)})"
+    Largest(a, d) -> "largest(#{expr_text(a, m)}, #{expr_text(d, m)})"
+
+def got_text(t: Str, got: Got, ind: Str, m: Bool) -> Str =
+  match got:
+    Into(p) -> "#{ind}#{place_text(p, m)} += await #{t}"
+    Shown -> "#{ind}puts(await #{t})"
+    Plus(k) -> "#{ind}puts(await #{t} + #{k})"
+    Grown(p) -> "#{ind}grow(#{place_text(p, m)}, await #{t})"
+    Pushed(p) -> "#{ind}#{place_text(p, m)}.push(await #{t})"
+    Added(p) -> "#{ind}#{call_on(p, "add", quoted(hole("await " + t)), m)}"
+
+def made_text(ts: Str, v: Str, e: Str, cap: Str, made: Int, ind: Str) -> [Str] =
+  match made:
+    0 -> ["#{ind}var #{ts}: [Task[Int]] = []", "#{ind}for #{v} in #{e}:", "#{ind}  #{ts}.push(spawn: #{v} * 2 + #{cap})"]
+    1 -> ["#{ind}var #{ts} = jobs(#{e})"]
+    _ -> ["#{ind}var #{ts}: [Task[Int]] = []", "#{ind}for #{v} in #{e}:", "#{ind}  add_job(#{ts}, #{v})"]
+
+def how_text(ts: Str, how: How, ind: Str) -> [Str] =
+  match how:
+    All(rs) -> ["#{ind}#{rs} = await #{ts}", "#{ind}puts(#{rs})"]
+    Walk(t) -> ["#{ind}for #{t} in #{ts}:", "#{ind}  puts(await #{t})"]
+    Next(acc, r) -> ["#{ind}var #{acc} = 0", "#{ind}while true:", "#{ind}  match await #{ts}.next_done:", "#{ind}    Some(#{r}) -> #{acc} += #{r}", "#{ind}    None -> break", "#{ind}puts(#{acc})"]
 
 def recv(p: Place, m: Bool) -> Str = place_text(p, m)
 
@@ -243,7 +398,7 @@ pub def stmt_text(s: St, ind: Str, m: Bool) -> [Str] =
     Turn(p) -> ["#{ind}#{place_text(p, m)}.turn"]
     Fill(p, e) -> ["#{ind}fill(#{place_text(p, m)}, #{expr_text(e, m)})"]
     Grow(p, e) -> ["#{ind}grow(#{place_text(p, m)}, #{expr_text(e, m)})"]
-    Call(p, name, args) -> ["#{ind}#{call_on(p, name, args.map { |a| expr_text(a, m) }.join(", "), m)}"]
+    Call(p, name, args, waits) -> ["#{ind}#{if waits: "await " else: ""}#{call_on(p, name, args.map { |a| expr_text(a, m) }.join(", "), m)}"]
     MapPush(p, key, e) -> ["#{ind}#{place_text(p, m)}[#{quoted(key)}].push(#{expr_text(e, m)})"]
     MapSet(p, key, e) -> ["#{ind}#{place_text(p, m)}[#{quoted(key)}] = #{expr_text(e, m)}"]
     Let(name, e) -> ["#{ind}#{name} = #{expr_text(e, m)}"]
@@ -254,29 +409,61 @@ pub def stmt_text(s: St, ind: Str, m: Bool) -> [Str] =
     If(a, b, yes, no) -> ["#{ind}if #{expr_text(a, m)} < #{expr_text(b, m)}:"] + block_text(yes, ind, m) + ["#{ind}else:"] + block_text(no, ind, m)
     Match(p, red, green, lv, blue) -> ["#{ind}match #{place_text(p, m)}:", "#{ind}  Red ->"] + block_text(red, ind + "  ", m) + ["#{ind}  Green ->"] + block_text(green, ind + "  ", m) + ["#{ind}  Blue(#{lv}) ->"] + block_text(blue, ind + "  ", m)
     Puts(e) -> ["#{ind}puts(#{expr_text(e, m)})"]
+    MatchOpt(e, v, some, none) -> ["#{ind}match #{expr_text(e, m)}:", "#{ind}  Some(#{v}) ->"] + block_text(some, ind + "  ", m) + ["#{ind}  None ->"] + block_text(none, ind + "  ", m)
+    MatchRes(e, v, ev, ok, err) -> ["#{ind}match #{expr_text(e, m)}:", "#{ind}  Ok(#{v}) ->"] + block_text(ok, ind + "  ", m) + ["#{ind}  Error(#{ev}) ->", "#{ind}    puts(#{ev}.message)"] + stmts_text(err, ind + "    ", m)
+    Spawn(t, e, mid, got) -> ["#{ind}#{t} = spawn: #{expr_text(e, m)}"] + stmts_text(mid, ind, m) + [got_text(t, got, ind, m)]
+    SpawnSum(t, acc, v, e, mid, got) -> ["#{ind}#{t} = spawn:", "#{ind}  var #{acc} = 0", "#{ind}  for #{v} in #{expr_text(e, m)}:", "#{ind}    #{acc} += #{v}", "#{ind}  #{acc}"] + stmts_text(mid, ind, m) + [got_text(t, got, ind, m)]
+    Tasks(ts, v, e, cap, made, mid, how) -> made_text(ts, v, expr_text(e, m), expr_text(cap, m), made, ind) + stmts_text(mid, ind, m) + how_text(ts, how, ind)
+    MapTasks(rs, v, e, cap) -> ["#{ind}#{rs} = await #{expr_text(e, m)}.map { |#{v}| spawn: #{v} + #{expr_text(cap, m)} }.to_list", "#{ind}puts(#{rs})"]
+    Pair(pair, nm, job, e, mid) -> ["#{ind}#{pair} = (\"a\", spawn: #{expr_text(e, m)})"] + stmts_text(mid, ind, m) + ["#{ind}(#{nm}, #{job}) = #{pair}", "#{ind}puts(" + quoted(hole(nm) + ": " + hole("await " + job)) + ")"]
+    Started(t, e, mid, got) -> ["#{ind}#{t} = start(#{expr_text(e, m)})"] + stmts_text(mid, ind, m) + [got_text(t, got, ind, m)]
+    SpawnTry(t, e, mid, ok, ev) -> ["#{ind}#{t} = spawn: half(#{expr_text(e, m)})? + 1"] + stmts_text(mid, ind, m) + ["#{ind}match await #{t}:", "#{ind}  Ok(#{ok}) -> puts(#{ok})", "#{ind}  Error(#{ev}) -> puts(#{ev}.message)"]
+    Shared(h, ts, v, w, e, list) ->
+      start_it = if list: "#{ind}shared var #{h}: [Int] = []" else: "#{ind}shared var #{h} = 0"
+      change = if list: "#{ind}    #{h}.push(#{v} * 2)" else: "#{ind}    #{h} += #{v}"
+      show = if list: "#{ind}puts(#{h}.sort)" else: "#{ind}puts(#{h})"
+      [start_it, "#{ind}var #{ts}: [Task[()]] = []", "#{ind}for #{v} in #{expr_text(e, m)}:", "#{ind}  #{w} = spawn:", change, "#{ind}  #{ts}.push(#{w})", "#{ind}await #{ts}", show]
+    SpawnCopy(t, bb, e, mid, got) -> ["#{ind}#{t} = spawn:", "#{ind}  var #{bb} = #{expr_text(e, m)}", "#{ind}  #{bb}.add(\"x\")", "#{ind}  #{bb}.items.len"] + stmts_text(mid, ind, m) + [got_text(t, got, ind, m)]
+    OptJob(e) -> ["#{ind}puts(await job_or(#{expr_text(e, m)}))"]
+    Regrow(p, k, each, v, i) ->
+      if each:
+        ["#{ind}for var #{v} in #{place_text(p, m)}:", "#{ind}  #{v}.grow_by(#{expr_text(k, m)})"]
+      else:
+        ["#{ind}#{place_text(p, m)}[#{i}].grow_by(#{expr_text(k, m)})"]
+    Stream(v, e, walk, acc) ->
+      if walk:
+        ["#{ind}var #{acc} = 0", "#{ind}for #{v} in counted(#{expr_text(e, m)}):", "#{ind}  #{acc} += #{v}", "#{ind}puts(#{acc})"]
+      else:
+        ["#{ind}puts(counted(#{expr_text(e, m)}).to_list)"]
 
 def method_text(md: Method) -> [Str]:
   params = md.params.map { |p| "#{p.0}: #{type_name(p.1)}" }
-  head = "  def #{md.name}(" + (["var self"] + params).join(", ") + "):"
+  head = "  #{if md.waits: "async " else: ""}def #{md.name}(" + (["var self"] + params).join(", ") + "):"
   [head] + block_text(md.body, "  ", true)
 
 # The whole program: the shared types, `Bag` with every case's methods, a
 # function for each case, and `main` calling each in turn.
 pub def program(cases: [Case]) -> Str:
-  var lines: [Str] = [preamble(), "struct Bag:", "  name: Str", "  items: [Str]", "  nums: [Int]", "  cells: [Cell]", "  light: Light", "", "  def add(var self, x: Str):", "    items.push(x)", "", "  def add_all(var self, xs: [Str]):", "    for x in xs:", "      items.push(x)", "", "  def total -> Int = nums.sum + cells.map { |c| c.n }.sum"]
+  var lines: [Str] = [preamble(), "struct Bag:", "  name: Str", "  items: [Str]", "  nums: [Int]", "  cells: [Cell]", "  light: Light", "", "  def add(var self, x: Str):", "    items.push(x)", "", "  def add_all(var self, xs: [Str]):", "    for x in xs:", "      items.push(x)", "", "  def total -> Int = nums.sum + cells.map { |c| c.n }.sum", "", "  def size -> Int = items.len", "", "  def grow_by(var self, k: Int) -> Int:", "    nums.push(k)", "    nums.len"]
   for c in cases:
     for md in c.methods:
       lines.push("")
       for l in method_text(md):
         lines.push(l)
   for c in cases:
+    body = stmts_text(c.body, "  ", false)
     lines.push("")
-    lines.push("def case_#{c.k}:")
+    lines.push(if waits?(body): "async def case_#{c.k}:" else: "def case_#{c.k}:")
     lines.push("  puts \"== case #{c.k}\"")
-    for l in stmts_text(c.body, "  ", false):
+    for l in body:
       lines.push(l)
+  # `main` is async whether or not a case is, as `start` spawns
   lines.push("")
-  lines.push("def main:")
+  lines.push("async def main:")
   for c in cases:
-    lines.push("  case_#{c.k}()")
+    lines.push(if waits?(stmts_text(c.body, "  ", false)): "  await case_#{c.k}()" else: "  case_#{c.k}()")
   lines.join("\n") + "\n"
+
+# Whether a case's lines start or wait for a task: its function is then an
+# `async def`.
+pub def waits?(lines: [Str]) -> Bool = lines.any? { |l| l.contains?("await ") or l.contains?("spawn:") or l.contains?("counted(") }

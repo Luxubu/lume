@@ -1651,6 +1651,9 @@ pub struct Gen {
     starts_streams: bool,
     /// The expression being compiled is the one an `await` waits for.
     awaiting: Option<(usize, usize)>,
+    /// Set when the awaited call wrote its own `.await`: inside the block
+    /// that holds the arguments it lends, which must outlive the waiting.
+    awaited_inside: bool,
     /// The chain over an async sequence whose block is being made: it runs
     /// as items arrive, so it is kept, though nothing names it.
     chain_block: Option<String>,
@@ -1862,6 +1865,7 @@ pub fn generate_module(program: &[Item], rust_mod: Option<&str>, module_id: &str
         kept_captured: HashSet::new(),
         starts_streams: false,
         awaiting: None,
+        awaited_inside: false,
         chain_block: None,
         annotate_params: false,
         move_next_lambda: false,
@@ -11074,14 +11078,16 @@ impl Gen {
         };
         let text = self.expr(&call);
         self.pop_scope();
-        Ok(Some(format!("{{ {} {} }}", lets.join(" "), text?)))
+        let text = text?;
+        // an awaited `async def` borrows what it was lent until it is done,
+        // so it is awaited where the arguments still are (found by tools/lumegen)
+        if self.awaiting == Some((e.line, e.col)) && matches!(self.ty_of(e), Type::Future(_)) {
+            self.awaited_inside = true;
+            return Ok(Some(format!("{{ {} ({}).await }}", lets.join(" "), text)));
+        }
+        Ok(Some(format!("{{ {} {} }}", lets.join(" "), text)))
     }
 
-    /// Whether a block changes what is reached through `root`, a name or a
-    /// field of `self`: by assigning it or a part of it, calling a method on
-    /// it that changes it, or calling one of the type's own `var self`
-    /// methods, which may change any field. Another field of `self` changed
-    /// beside it is no matter: Rust lends a closure the fields it uses.
     /// Whether `body` changes something `e` reads: a name, or in a method
     /// a field or `self`, which a body that changes `self` changes. A lazy
     /// step over it, or a block that reads it, would be lent while it
@@ -11114,6 +11120,11 @@ impl Gen {
             })
     }
 
+    /// Whether a block changes what is reached through `root`, a name or a
+    /// field of `self`: by assigning it or a part of it, calling a method on
+    /// it that changes it, or calling one of the type's own `var self`
+    /// methods, which may change any field. Another field of `self` changed
+    /// beside it is no matter: Rust lends a closure the fields it uses.
     fn block_changes(&self, b: &Block, root: &str) -> bool {
         if self.changes_root(b, root) {
             return true;
@@ -14476,10 +14487,13 @@ impl Gen {
                     }
                 }
                 let saved_awaiting = self.awaiting.replace((x.line, x.col));
+                let saved_inside = std::mem::replace(&mut self.awaited_inside, false);
                 let v = self.expr(x);
                 self.awaiting = saved_awaiting;
+                let inside = std::mem::replace(&mut self.awaited_inside, saved_inside);
                 let v = v?;
                 match xt {
+                    Type::Future(_) if inside => v,
                     Type::Future(_) => format!("({}).await", v),
                     Type::Task(_) => format!("({}).await.unwrap_or_else(|e| lume_task_panic(e.into_panic()))", v),
                     Type::List(inner) if matches!(*inner, Type::Task(_)) => {

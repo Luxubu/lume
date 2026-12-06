@@ -1,5 +1,34 @@
 # Changes
 
+## Unreleased
+
+Milestone 187: the program generator, in async code.
+
+- **Fixed:** an `async def` method given something it borrows, such as a
+  field, a part of the value it is called on, or a list built for the
+  call, did not build: `await b.more(b.nums)` was accepted, and then the
+  generated Rust did not compile (`__arg1` does not live long enough).
+  1.11.2 has this too. The call is now awaited while what it was lent is
+  still there.
+- **Added:** `tools/lumegen` writes async code too. Half its programs are
+  `async def`, with these shapes:
+  - `spawn:` and `await`, with statements in between that change what the
+    task copied when it started;
+  - a `spawn:` body of several lines, and one that changes its own copy of
+    a struct;
+  - lists of tasks made in a loop, by a function, or through a `var`
+    parameter, and awaited all at once, with `for` or with `next_done`;
+  - a task in a pair, a task in an optional taken with `?`, and a task a
+    function returns;
+  - `?` inside `spawn:`, `shared var` numbers and lists, and an async
+    generator;
+  - `async def` methods with `var self`;
+  - `await` in an argument.
+
+  It also writes optionals and results (`match`, `.or`, `?`, a plain value
+  where one is wanted), the interface `Sized` with a `var self` method
+  called through `for var`, and the generic `largest[T: Ordered]`.
+
 ## 1.11.2 — a task kept only where it can be, and programs written at random
 
 Two milestones after 1.11.1 (184–185). A task is a handle to running work,

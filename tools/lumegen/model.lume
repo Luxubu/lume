@@ -9,6 +9,8 @@ import lang.St
 import lang.Step
 import lang.Place
 import lang.Method
+import lang.Got
+import lang.How
 
 pub enum V:
   I(n: Int)
@@ -18,6 +20,9 @@ pub enum V:
   G(name: Str, level: Int)
   B(name: Str, items: [V], nums: [V], cells: [V], light: V)
   M(keys: [Str], vals: [V])
+  # `Int?`: `has` false is `None`; `Int or Error`: `ok` false is `Error(msg)`
+  O(has: Bool, v: V)
+  R(ok: Bool, v: V, msg: Str)
 
 # A value as `puts` shows it inside a list or a struct: text quoted.
 pub def repr(v: V) -> Str =
@@ -29,6 +34,8 @@ pub def repr(v: V) -> Str =
     G(name, level) -> if name == "Blue": "Blue(level: #{level})" else: name
     B(name, items, nums, cells, light) -> "Bag(name: #{quote(name)}, items: #{repr(V.L(items))}, nums: #{repr(V.L(nums))}, cells: #{repr(V.L(cells))}, light: #{repr(light)})"
     M(keys, vals) -> "{" + keys.enumerate.map { |i, k| "#{quote(k)}: #{repr(vals.at(i))}" }.join(", ") + "}"
+    O(has, x) -> if has: "Some(#{repr(x)})" else: "None"
+    R(ok, x, msg) -> if ok: "Ok(#{repr(x)})" else: "Error(#{quote(msg)})"
 
 # Text as Lume shows it inside a value: in quotes, a quote or a backslash
 # in it after a backslash.
@@ -50,6 +57,8 @@ pub def too_big?(v: V) -> Bool =
     C(n, tag) -> too_big?(V.I(n)) or too_big?(V.S(tag))
     B(name, items, nums, cells, _) -> too_big?(V.S(name)) or too_big?(V.L(items)) or too_big?(V.L(nums)) or too_big?(V.L(cells))
     M(keys, vals) -> keys.len > 8 or vals.any? { |x| too_big?(x) }
+    O(_, x) -> too_big?(x)
+    R(_, x, msg) -> too_big?(x) or msg.len > 40
     _ -> false
 
 def int_of(v: V) -> Int =
@@ -78,6 +87,41 @@ def cell_tag(v: V) -> Str =
     _ -> ""
 
 def bad(why: Str) -> Str = "model: #{why}"
+
+# `half` and `halves`, as the preamble writes them
+def half_v(n: Int) -> V = if n % 2 != 0: V.R(false, V.I(0), "#{n} is odd") else: V.R(true, V.I(n / 2), "")
+
+def halves_v(n: Int) -> V:
+  a = half_v(n)
+  match a:
+    R(ok, x, _) ->
+      return a if not ok
+      b = half_v(int_of(x))
+      match b:
+        R(ok2, y, _) -> if ok2: V.R(true, V.I(int_of(x) + int_of(y)), "") else: b
+        _ -> b
+    _ -> a
+
+# What `size` gives for a value held as a `Sized`
+def size_v(v: V) -> Int =
+  match v:
+    C(n, _) -> n
+    B(_, items, _, _, _) -> items.len
+    _ -> 0
+
+# `grow_by(k)`, as Cell and Bag write it
+def grow_v(v: V, k: Int) -> V =
+  match v:
+    C(n, tag) -> V.C(n + k, tag)
+    B(name, items, nums, cells, light) -> V.B(name, items, nums + [V.I(k)], cells, light)
+    _ -> v
+
+# `x > y`, for the values `largest` compares
+def above?(x: V, y: V) -> Bool =
+  match x:
+    I(a) -> a > int_of(y)
+    S(a) -> a > str_of(y)
+    _ -> false
 
 # ----- places ------------------------------------------------------------
 
@@ -219,6 +263,36 @@ pub def eval(st: State, e: E) -> V or Error:
             Some(i) -> vals.at(i)
             None -> V.L([])
         _ -> return Error(bad("map"))
+    OptAt(a, i) ->
+      xs = all_items(st, a)?
+      if i < xs.len: V.O(true, xs.at(i)) else: V.O(false, V.I(0))
+    Find(a, k, _) ->
+      match all_items(st, a)?.find { |x| int_of(x) > k }:
+        Some(x) -> V.O(true, x)
+        None -> V.O(false, V.I(0))
+    FirstBig(a, k) ->
+      match all_items(st, a)?.find { |x| int_of(x) > k }:
+        Some(x) -> V.O(true, V.I(int_of(x) * 10))
+        None -> V.O(false, V.I(0))
+    Or(a, d) ->
+      match eval(st, a)?:
+        O(has, x) -> if has: x else: eval(st, d)?
+        R(ok, x, _) -> if ok: x else: eval(st, d)?
+        _ -> return Error(bad("or"))
+    Half(a) -> half_v(int_of(eval(st, a)?))
+    Halves(a) -> halves_v(int_of(eval(st, a)?))
+    Implied(a, res) ->
+      x = eval(st, a)?
+      if res: V.R(true, x, "") else: V.O(true, x)
+    NoneLit -> V.O(false, V.I(0))
+    ErrLit(msg) -> V.R(false, V.I(0), msg)
+    SizeOf(a) -> V.I(size_v(eval(st, a)?))
+    TotalSize(a) -> V.I(all_items(st, a)?.map { |x| size_v(x) }.sum)
+    Largest(a, d) ->
+      var best = eval(st, d)?
+      for x in all_items(st, a)?:
+        best = x if above?(x, best)
+      best
   return Error(bad("too big")) if too_big?(v)
   Ok(v)
 
@@ -288,7 +362,7 @@ def step(var st: State, s: St) -> () or Error:
     Grow(p, e) ->
       x = eval(st, e)?
       write(st, p, V.L(items_of(read(st, p)?) + [x]))?
-    Call(p, name, args) ->
+    Call(p, name, args, _) ->
       var given: [V] = []
       for a in args:
         given.push(eval(st, a)?)
@@ -338,6 +412,108 @@ def step(var st: State, s: St) -> () or Error:
               unbind(st, lv)
         _ -> return Error(bad("match"))
     Puts(e) -> st.out.push(shown(eval(st, e)?))
+    MatchOpt(e, v, some, none) ->
+      match eval(st, e)?:
+        O(has, x) ->
+          if has:
+            bind(st, v, x)
+            run(st, some)?
+            unbind(st, v)
+          else:
+            run(st, none)?
+        _ -> return Error(bad("match optional"))
+    MatchRes(e, v, _, ok, err) ->
+      match eval(st, e)?:
+        R(good, x, msg) ->
+          if good:
+            bind(st, v, x)
+            run(st, ok)?
+            unbind(st, v)
+          else:
+            st.out.push(msg)
+            run(st, err)?
+        _ -> return Error(bad("match result"))
+    # a task works on copies taken when it starts, so its result is known
+    # then; `mid` runs before it is waited for
+    Spawn(_, e, mid, got) ->
+      x = int_of(eval(st, e)?)
+      run(st, mid)?
+      take(st, x, got)?
+    SpawnSum(_, _, _, e, mid, got) ->
+      x = all_items(st, e)?.map { |y| int_of(y) }.sum
+      run(st, mid)?
+      take(st, x, got)?
+    Tasks(_, v, e, cap, made, mid, how) ->
+      var got: [Int] = []
+      for y in all_items(st, e)?:
+        bind(st, v, y)
+        n = match made:
+          0 -> int_of(y) * 2 + int_of(eval(st, cap)?)
+          1 -> int_of(y) * 2
+          _ -> int_of(y) + 1
+        got.push(n)
+      unbind(st, v)
+      run(st, mid)?
+      match how:
+        All(_) -> st.out.push(repr(V.L(got.map { |n| V.I(n) }.to_list)))
+        Walk(_) ->
+          for n in got:
+            st.out.push("#{n}")
+        Next(_, _) -> st.out.push("#{got.sum}")
+    MapTasks(_, v, e, cap) ->
+      var got: [V] = []
+      for y in all_items(st, e)?:
+        bind(st, v, y)
+        got.push(V.I(int_of(y) + int_of(eval(st, cap)?)))
+      unbind(st, v)
+      st.out.push(repr(V.L(got)))
+    Pair(_, _, _, e, mid) ->
+      x = int_of(eval(st, e)?)
+      run(st, mid)?
+      st.out.push("a: #{x}")
+    Started(_, e, mid, got) ->
+      x = int_of(eval(st, e)?) * 3
+      return Error(bad("too big")) if too_big?(V.I(x))
+      run(st, mid)?
+      take(st, x, got)?
+    SpawnTry(_, e, mid, _, _) ->
+      x = int_of(eval(st, e)?)
+      run(st, mid)?
+      st.out.push(if x % 2 != 0: "#{x} is odd" else: "#{x / 2 + 1}")
+    Shared(_, _, _, _, e, list) ->
+      ns = all_items(st, e)?.map { |y| int_of(y) }.to_list
+      st.out.push(if list: repr(V.L(ns.map { |n| V.I(n * 2) }.to_list.sort_by { |x| int_of(x) })) else: "#{ns.sum}")
+    SpawnCopy(_, _, e, mid, got) ->
+      x = match eval(st, e)?:
+        B(_, items, _, _, _) -> items.len + 1
+        _ -> return Error(bad("bag"))
+      run(st, mid)?
+      take(st, x, got)?
+    OptJob(e) ->
+      n = int_of(eval(st, e)?)
+      st.out.push(if n > 2: "Some(#{n * 5})" else: "None")
+    Regrow(p, k, each, _, i) ->
+      n = int_of(eval(st, k)?)
+      xs = items_of(read(st, p)?)
+      return Error(bad("no item #{i}")) if not each and i >= xs.len
+      grown = xs.enumerate.map { |j, x| if each or j == i: grow_v(x, n) else: x }.to_list
+      write(st, p, V.L(grown))?
+    Stream(_, e, walk, _) ->
+      ns = all_items(st, e)?.map { |y| int_of(y) + 1 }.to_list
+      st.out.push(if walk: "#{ns.sum}" else: repr(V.L(ns.map { |n| V.I(n) }.to_list)))
+  Ok(())
+
+# What a task's result `x` becomes.
+def take(var st: State, x: Int, got: Got) -> () or Error:
+  match got:
+    Into(p) -> write(st, p, plus(read(st, p)?, V.I(x)))?
+    Shown -> st.out.push("#{x}")
+    Plus(k) -> st.out.push("#{x + k}")
+    Grown(p) -> write(st, p, V.L(items_of(read(st, p)?) + [V.I(x)]))?
+    Pushed(p) -> write(st, p, V.L(items_of(read(st, p)?) + [V.I(x)]))?
+    Added(p) ->
+      bag = read(st, p)?
+      write(st, p, with_field(bag, "items", V.L(items_of(field(bag, "items")?) + [V.S("#{x}")]))?)?
   Ok(())
 
 def map_put(m: V, key: Str, x: V, push: Bool) -> V =

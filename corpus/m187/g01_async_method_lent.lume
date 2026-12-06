@@ -1,0 +1,33 @@
+# Milestone 186: an `async def` method given what it borrows — a field, a
+# part of the value it is called on, a list built for the call — reached
+# rustc: the arguments were made in a block, and the call awaited after
+# the block was gone (`__arg1` does not live long enough). Lume 1.11.1
+# could not build `await b.more(b.nums)`. Found by tools/lumegen, once it
+# wrote `async def` methods.
+
+struct Bag:
+  items: [Str]
+  nums: [Int]
+
+  async def more(var self, xs: [Int]):
+    t = spawn: xs.len
+    nums.push(await t)
+
+  async def tag(var self, xs: [Str], k: Int) -> Int:
+    t = spawn: xs.map { |x| x.len }.sum + k
+    got = await t
+    items.push("#{got}")
+    got
+
+  # a method that hands its own fields to another
+  async def again(var self):
+    await more(nums)
+    _ = await tag(items, nums.len)
+
+async def main:
+  var b = Bag(items: ["ab"], nums: [5])
+  await b.more(b.nums)
+  await b.more([1, 2, 3].map { |n| n * 2 }.to_list)
+  puts await b.tag(b.items, 1)
+  await b.again()
+  puts b
