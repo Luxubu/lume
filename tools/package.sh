@@ -6,7 +6,7 @@
 #   tools/package.sh                       the compiler cargo built for this machine
 #   tools/package.sh x86_64-apple-darwin   one built with --target x86_64-apple-darwin
 #
-# The archive goes in dist/: lume-1.11.2-aarch64-apple-darwin.tar.gz, or a
+# The archive goes in dist/: lume-1.11.3-aarch64-apple-darwin.tar.gz, or a
 # .zip for Windows. .github/workflows/release.yml runs this for each target.
 set -eu
 cd "$(dirname "$0")/.."

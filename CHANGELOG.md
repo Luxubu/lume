@@ -1,16 +1,42 @@
 # Changes
 
-## Unreleased
+## 1.11.3 — the program generator in async code and blocks, and what it found
 
-Milestone 187: the program generator, in async code.
+Three milestones after 1.11.2 (187–189). `tools/lumegen`, which writes
+Lume programs at random with what each must print, now writes async code
+and blocks, and found four kinds of program Lume accepted and rustc then
+refused; milestone 184 had found a fifth. Four build now: an `async def`
+method given what it borrows, `await b.more(b.nums)`; a name read with
+`?` after a line that copied it, `u = t` and then `t?`; and two kinds of
+block. The other, a block handed to a call that changes something and
+using that too, `b.remap { |n| n + b.nums.len }`, means nothing Rust can
+build, and `lume check` now says so at the block, as it does of a
+`for var` body that reads its list. Nothing settled has changed.
 
-- **Fixed:** an `async def` method given something it borrows, such as a
-  field, a part of the value it is called on, or a list built for the
-  call, did not build: `await b.more(b.nums)` was accepted, and then the
-  generated Rust did not compile (`__arg1` does not live long enough).
-  1.11.2 has this too. The call is now awaited while what it was lent is
-  still there.
-- **Added:** `tools/lumegen` writes async code too. Half its programs are
+### Install
+
+From the release's page, take the archive for your machine — Linux
+x86-64 with glibc 2.35 or later (Debian 12, Ubuntu 22.04 and newer), macOS
+on Apple silicon or Intel, Windows x86-64 — check it against its
+`.sha256`, and put `lume` on your `PATH`;
+[installing](docs/install.md#a-ready-built-compiler) says how. Or build
+it:
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.11.3
+./install.sh
+lume run examples/fib.lume
+```
+
+Either way it needs a Rust toolchain, rustc 1.95 or newer
+(<https://rustup.rs>), as the compiler hands its output to `rustc`. On
+Windows, run it from Git's bash. Take the packages with `tag = "v1.11.3"`;
+`http`, `json`, `postgres`, `csv`, `crypto` and `log` are at 1.11.3,
+unchanged but for their version.
+
+### Added
+
+- `tools/lumegen` writes async code too. Half its programs are
   `async def`, with these shapes:
   - `spawn:` and `await`, with statements in between that change what the
     task copied when it started;
@@ -28,39 +54,7 @@ Milestone 187: the program generator, in async code.
   It also writes optionals and results (`match`, `.or`, `?`, a plain value
   where one is wanted), the interface `Sized` with a `var self` method
   called through `for var`, and the generic `largest[T: Ordered]`.
-
-Milestone 188: a name read with `?` after a copy of it.
-
-- **Fixed:** a local read with `?` after a line that copied it, such as
-  `u = t` and then `j = t?`, was accepted, and then the generated Rust did
-  not compile (use of moved value). Lume did not count `t?` as a later use
-  of `t`, so the copy moved `t` instead of copying it. It counts now. The
-  copy can be a binding, a `var`, a struct field, a list or a pair, and the
-  `t?` can be in a binding, `puts`, a method call, a string, a `match` or an
-  `if`, for an optional or a result; `corpus/m188` holds each. 1.11.2 has
-  this too. A task kept this way is now refused with milestone 184's
-  message, that it is given away, rather than reaching rustc.
-
-Milestone 189: the program generator, in blocks.
-
-- **Changed:** a block handed to a call that changes something — the
-  receiver of a `var self` method, what a `var` parameter is given — may
-  not also use it, as a `for var` body may not read its list:
-  `b.remap { |n| n + b.nums.len }` and `grow_with(ns) { |n| n + ns.len }`
-  were accepted, and then the generated Rust did not compile. `lume check`
-  now says so at the block, and to work out what it needs first. Another
-  field beside it is no matter: `grow_with(b.nums) { |n| n + b.items.len }`
-  builds as before.
-- **Fixed:** in a `var self` method, a block handed a field of `self` that
-  changed another field and read all of `self`,
-  `each_of(cells) do |c| nums.push(c.n + weight(self))`, did not build.
-  The field is now a copy made first.
-- **Fixed:** a block handed to a function of the program's own that gave a
-  local it closes over a new value worked out from the old one,
-  `ws = ws.map { ... }`, did not build: the old value was given away,
-  which a block that runs again cannot do. It is copied, as in a block
-  handed to a built-in.
-- **Added:** `tools/lumegen` writes blocks:
+- `tools/lumegen` writes blocks too:
   - functions of the program's own that take them (`each_of`, `times`,
     `twice_do`, `map_all`, `fold_all`), with bodies that change what is
     around them;
@@ -74,6 +68,60 @@ Milestone 189: the program generator, in blocks.
     copied, handed to `apply` and `map_all`, called in a `spawn:` and on
     an awaited task;
   - `fold_all` inside a `spawn:`, and blocks in methods on `self`.
+
+### Fixed
+
+- An `async def` method given something it borrows, such as a
+  field, a part of the value it is called on, or a list built for the
+  call, did not build: `await b.more(b.nums)` was accepted, and then the
+  generated Rust did not compile (`__arg1` does not live long enough).
+  The call is now awaited while what it was lent is still there. (In
+  1.11.2.)
+- A local read with `?` after a line that copied it, such as
+  `u = t` and then `j = t?`, was accepted, and then the generated Rust did
+  not compile (use of moved value). Lume did not count `t?` as a later use
+  of `t`, so the copy moved `t` instead of copying it. It counts now. The
+  copy can be a binding, a `var`, a struct field, a list or a pair, and the
+  `t?` can be in a binding, `puts`, a method call, a string, a `match` or an
+  `if`, for an optional or a result; `corpus/m188` holds each. (In
+  1.11.2.) A task kept this way is now refused with milestone 184's
+  message, that it is given away, rather than reaching rustc.
+- A block handed to a call that changes something — the receiver
+  of a `var self` method, what a `var` parameter is given — and using that
+  too, `b.remap { |n| n + b.nums.len }` or
+  `grow_with(ns) { |n| n + ns.len }`, was accepted, and then the generated
+  Rust did not compile. No copy gives it a meaning, so `lume check` now
+  says so at the block, as it does of a `for var` body that reads its
+  list, and to work out what the block needs before the call.
+  `examples/errors/block_uses_what_call_changes.lume` and
+  `block_uses_var_argument.lume` show the two, and "Blocks of your own",
+  in the reference's page on functions and blocks, says so. Another field
+  beside it is no matter: `grow_with(b.nums) { |n| n + b.items.len }`
+  builds as before. (In 1.11.2.)
+- In a `var self` method, a block handed a field of `self` that
+  changed another field and read all of `self`,
+  `each_of(cells) do |c| nums.push(c.n + weight(self))`, did not build.
+  The field is now a copy made first. (In 1.11.2.)
+- A block handed to a function of the program's own that gave a
+  local it closes over a new value worked out from the old one,
+  `ws = ws.map { ... }`, did not build: the old value was given away,
+  which a block that runs again cannot do. It is copied, as in a block
+  handed to a built-in. (In 1.11.2.) `corpus/m189` holds this and the
+  one before it.
+
+### How it was checked
+
+- **The suite**: `tests/run.sh`, byte for byte, on Linux, macOS and
+  Windows with the newest rustc, and on Linux with rustc 1.95, with
+  PostgreSQL for the `postgres` package's checks; the docs' examples and
+  240 of `tools/lumegen`'s programs among it.
+- **The same Rust**: of the 932 programs among the examples, the corpus,
+  the packages, the benchmarks and the tools that 1.11.2 accepts, and
+  `verity-lume`, this release refuses none, and gives the Rust 1.11.2
+  gave, to the byte, for all but the four that 1.11.2 could not build:
+  `corpus/m187`'s, `corpus/m188`'s and `corpus/m189`'s two.
+- **`verity-lume`**: its own tests and its check, built with this
+  release.
 
 ## 1.11.2 — a task kept only where it can be, and programs written at random
 
