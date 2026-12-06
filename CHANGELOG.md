@@ -29,6 +29,18 @@ Milestone 187: the program generator, in async code.
   where one is wanted), the interface `Sized` with a `var self` method
   called through `for var`, and the generic `largest[T: Ordered]`.
 
+Milestone 188: a name read with `?` after a copy of it.
+
+- **Fixed:** a local read with `?` after a line that copied it, such as
+  `u = t` and then `j = t?`, was accepted, and then the generated Rust did
+  not compile (use of moved value). Lume did not count `t?` as a later use
+  of `t`, so the copy moved `t` instead of copying it. It counts now. The
+  copy can be a binding, a `var`, a struct field, a list or a pair, and the
+  `t?` can be in a binding, `puts`, a method call, a string, a `match` or an
+  `if`, for an optional or a result; `corpus/m188` holds each. 1.11.2 has
+  this too. A task kept this way is now refused with milestone 184's
+  message, that it is given away, rather than reaching rustc.
+
 ## 1.11.2 — a task kept only where it can be, and programs written at random
 
 Two milestones after 1.11.1 (184–185). A task is a handle to running work,

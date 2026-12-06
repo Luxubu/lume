@@ -94,3 +94,10 @@ one.
 the value it is called on, or a list built for the call. Lume 1.11.2
 accepted `await b.more(b.nums)` and then did not build it. Found by
 `tools/lumegen` once it wrote async methods.
+
+## m188: a name read with `?` after a copy of it
+
+`a01_try_after_copy`: `u = t`, and then `t?`, in each place the copy and
+the `?` can be. The lexer keeps `t?` as one word, and the code generator
+did not count it as a use of `t`, so the copy moved `t`. Lume 1.11.2
+accepted each function and rustc refused it. Found in milestone 184.

@@ -1,0 +1,62 @@
+# Milestone 188: a local read with `?` after a copy of it was made. The
+# lexer keeps `t?` as one word, since a name may end in `?` (`empty?`),
+# and the code generator reads it as `t` and a `?` where `t` is known; but
+# its checks of whether `t` is needed again compared whole words, and
+# `t?` is not `t`. So `u = t` moved `t` into `u`, and the `t?` after it
+# read a moved value. Lume 1.11.2 accepted each function here, and rustc
+# refused it (use of moved value).
+
+struct Held:
+  v: [Int]?
+
+def parse(s: Str) -> [Int] or Error = Ok([s.len])
+
+# a copy, then the name read with `?`
+def bound -> Int?:
+  t = Some([1, 2])
+  u = t
+  j = t?
+  Some(j.len + u.or([]).len)
+
+# printed, and a method called on what `?` gives
+def printed -> Int?:
+  t = Some("hi")
+  u = t
+  puts t?
+  n = t?.len
+  Some(n + u.or("").len)
+
+# kept in a field, a list and a pair
+def kept -> Int?:
+  t = Some([4, 5])
+  h = Held(v: t)
+  all = [t, None]
+  pair = (t, 1)
+  n = t?.len
+  Some(n + h.v.or([]).len + all.len + pair.1)
+
+# read in a `match`, an `if` and a string
+def read -> Str?:
+  t = Some([3])
+  u = t
+  r = match t?.len:
+    1 -> "one"
+    _ -> "more"
+  if t?.len > 0:
+    return Some("#{r} #{t?.len} #{u.or([]).len}")
+  None
+
+# a `var` given it, and a result read with `?`
+def results -> Int or Error:
+  t = parse("abc")
+  var u = t
+  u = Ok([])
+  j = t?
+  Ok(j.len + u.or([]).len)
+
+def main:
+  puts bound()
+  puts printed()
+  puts kept()
+  puts read()
+  puts results()
