@@ -10947,7 +10947,7 @@ impl Gen {
         let field_of_self = |n: &str| self.lookup(n).is_none() && self.field_type(n).is_some();
         let own_method = |n: &str| self.lookup(n).is_none() && self.current_type.as_ref().and_then(|t| self.methods_of(t)).map(|m| m.contains_key(n)).unwrap_or(false);
         expr_any(e, &|x: &Expr| match &x.kind {
-            ExprKind::Ident(n) => n == root || (root == "self" && (field_of_self(n) || own_method(n))),
+            ExprKind::Ident(n) => names(n, root) || (root == "self" && (field_of_self(n) || own_method(n))),
             ExprKind::SelfRef => root == "self",
             ExprKind::Call { name, .. } => root == "self" && own_method(name),
             _ => false,
@@ -16633,7 +16633,7 @@ fn stmt_takes(s: &Stmt, name: &str) -> bool {
 fn expr_takes(e: &Expr, name: &str) -> bool {
     let block = |b: &Block| b.stmts.iter().any(|s| stmt_takes(s, name));
     match &e.kind {
-        ExprKind::Ident(n) => n == name,
+        ExprKind::Ident(n) => names(n, name),
         ExprKind::Method { recv, name: m, args } => {
             let steps = matches!(&recv.kind, ExprKind::Ident(n) if n == name) && m == "next";
             (!steps && expr_takes(recv, name)) || args.iter().any(|a| expr_takes(&a.value, name))
@@ -17217,7 +17217,7 @@ fn only_read_items(stmts: &[Stmt], name: &str) -> bool {
                 "at" => args.len() == 1 && !expr_mentions(&args[0].value, name) && ex(&args[0].value, name),
                 _ => false,
             },
-            ExprKind::Ident(n) => n != name,
+            ExprKind::Ident(n) => !names(n, name),
             // a block may be kept, and take the list with it
             ExprKind::Lambda { body, .. } | ExprKind::Spawn(body) => !body.stmts.iter().any(|st| stmt_mentions(st, name)),
             ExprKind::Rust(code) => !code.contains(name),
@@ -17507,10 +17507,19 @@ fn expr_root(e: &Expr) -> Option<String> {
     }
 }
 
+/// Whether the name `n`, as written, is the local `name`: `t`, or `t?`, which
+/// the lexer keeps as one word, since a name may end in `?` (`empty?`), and
+/// which means `t` and a `?` when `t` is known (`split_ident_try`). Reading
+/// `t?` reads `t`; counted as anything else, `u = t` followed by `t?` moved
+/// `t` into `u` and then read it (milestone 188).
+fn names(n: &str, name: &str) -> bool {
+    n == name || n.strip_suffix('?') == Some(name)
+}
+
 fn expr_mentions(e: &Expr, name: &str) -> bool {
     let blk = |b: &Block| b.stmts.iter().any(|st| stmt_mentions(st, name));
     match &e.kind {
-        ExprKind::Ident(n) => n == name,
+        ExprKind::Ident(n) => names(n, name),
         ExprKind::Rust(code) => code.contains(name),
         ExprKind::SelfRef => name == "self",
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Placeholder => false,
@@ -18002,7 +18011,7 @@ fn field_uses(e: &Expr, name: &str, out: &mut Vec<Option<String>>) {
                 go(&a.value, out);
             }
         }
-        ExprKind::Ident(n) if n == name => out.push(None),
+        ExprKind::Ident(n) if names(n, name) => out.push(None),
         ExprKind::Rust(code) if code.contains(name) => out.push(None),
         ExprKind::Lambda { body, .. } | ExprKind::Spawn(body) => {
             let mut inner = Vec::new();
