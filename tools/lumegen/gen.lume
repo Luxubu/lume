@@ -99,7 +99,7 @@ pub def expr(var g: Gen, ty: Ty, env: [Local], depth: Int) -> E:
   deep = depth >= 2
   match ty:
     TInt ->
-      match if deep: g.pick(2) else: g.pick(14):
+      match if deep: g.pick(2) else: g.pick(16):
         0 -> E.IntLit(g.pick(7) - 1)
         1 -> read_or(g, env, ty, E.IntLit(g.pick(5)))
         2 -> E.Add(expr(g, ty, env, depth + 1), expr(g, ty, env, depth + 1))
@@ -117,9 +117,11 @@ pub def expr(var g: Gen, ty: Ty, env: [Local], depth: Int) -> E:
         10 -> E.Or(expr(g, Ty.TRes, env, depth + 1), E.IntLit(g.pick(5)))
         11 -> E.SizeOf(expr(g, Ty.TSized, env, depth + 1))
         12 -> E.TotalSize(expr(g, Ty.TSizeds, env, depth + 1))
+        13 -> E.FoldAll(expr(g, Ty.TInts, env, depth + 1), expr(g, Ty.TInt, env, depth + 1), g.name("acc"), g.name("v"))
+        14 -> E.Apply(expr(g, Ty.TInt, env, depth + 1), expr(g, Ty.TInt, env, depth + 1), g.chance(50))
         _ -> E.Largest(expr(g, Ty.TInts, env, depth + 1), E.IntLit(g.pick(4)))
     TStr ->
-      match if deep: g.pick(2) else: g.pick(9):
+      match if deep: g.pick(2) else: g.pick(10):
         0 -> E.StrLit(one_of(g, TEXTS))
         1 -> read_or(g, env, ty, E.StrLit(one_of(g, TEXTS)))
         2 -> E.Add(expr(g, ty, env, depth + 1), expr(g, ty, env, depth + 1))
@@ -128,9 +130,10 @@ pub def expr(var g: Gen, ty: Ty, env: [Local], depth: Int) -> E:
         5 -> E.Join(expr(g, Ty.TStrs, env, depth + 1))
         6 -> E.At(expr(g, Ty.TStrs, env, depth + 1), g.pick(2))
         7 -> E.Largest(expr(g, Ty.TStrs, env, depth + 1), E.StrLit(""))
+        8 -> E.FoldAll(expr(g, Ty.TStrs, env, depth + 1), expr(g, Ty.TStr, env, depth + 1), g.name("acc"), g.name("v"))
         _ -> E.Label(expr(g, Ty.TCell, env, depth + 1))
     TInts ->
-      match if deep: g.pick(2) else: g.pick(9):
+      match if deep: g.pick(2) else: g.pick(10):
         0 -> E.ListOf([E.IntLit(g.pick(9))], ty)
         1 -> read_or(g, env, ty, E.ListOf([E.IntLit(g.pick(9)), E.IntLit(g.pick(9))], ty))
         2 -> E.Add(expr(g, ty, env, depth + 1), expr(g, ty, env, depth + 1))
@@ -139,6 +142,7 @@ pub def expr(var g: Gen, ty: Ty, env: [Local], depth: Int) -> E:
         5 -> E.Lens(expr(g, Ty.TStrs, env, depth + 1), g.name("v"))
         6 -> E.Ns(expr(g, Ty.TCells, env, depth + 1), g.name("v"))
         7 -> E.ListOf([expr(g, Ty.TInt, env, depth + 1), expr(g, Ty.TInt, env, depth + 1)], ty)
+        8 -> E.MapAll(expr(g, ty, env, depth + 1), g.name("v"), expr(g, Ty.TInt, env, depth + 1))
         _ ->
           match any_place(g, env, Ty.TMap, false):
             Some(p) -> E.MapGet(E.Read(p), one_of(g, ["k", "j"]))
@@ -208,6 +212,84 @@ def light(var g: Gen) -> E =
 
 def any_type(var g: Gen) -> Ty = [Ty.TInt, Ty.TStr, Ty.TInts, Ty.TStrs, Ty.TCell, Ty.TLight, Ty.TOpt, Ty.TRes].at(g.pick(8))
 
+# ----- what a block may touch ----------------------------------------------
+
+# The steps to a place as Lume tells places apart while a call changes
+# one: its name, then its fields up to the first item, as an item is lent
+# as its whole list.
+def chain(p: Place) -> [Str]:
+  var out = [p.root]
+  for st in p.steps:
+    match st:
+      F(name) -> out.push(name)
+      Ix(_) -> return out
+  out
+
+def starts?(xs: [Str], ys: [Str]) -> Bool = ys.len <= xs.len and ys.enumerate.all? { |i, y| xs.at(i) == y }
+
+# Whether `e` reads `p`, a part of it, or what holds it.
+def touches?(e: E, p: Place) -> Bool:
+  c = chain(p)
+  reads(e).any? { |q| starts?(chain(q), c) or starts?(c, chain(q)) }
+
+# Every place `e` reads.
+def reads(e: E) -> [Place] =
+  match e:
+    Read(p) -> [p]
+    IntLit(_) -> []
+    StrLit(_) -> []
+    LightLit(_, _) -> []
+    NoneLit -> []
+    ErrLit(_) -> []
+    Add(a, b) -> reads(a) + reads(b)
+    Interp(parts) -> all_reads(parts)
+    ListOf(items, _) -> all_reads(items)
+    MakeCell(n, t) -> reads(n) + reads(t)
+    MakeBag(n, i, ns, cs, l) -> all_reads([n, i, ns, cs, l])
+    Or(a, d) -> reads(a) + reads(d)
+    Largest(a, d) -> reads(a) + reads(d)
+    MapAll(a, _, k) -> reads(a) + reads(k)
+    FoldAll(a, start, _, _) -> reads(a) + reads(start)
+    Apply(k, x, _) -> reads(k) + reads(x)
+    Upcase(a) -> reads(a)
+    Len(a) -> reads(a)
+    Sum(a) -> reads(a)
+    At(a, _) -> reads(a)
+    CountGt(a, _, _) -> reads(a)
+    Join(a) -> reads(a)
+    Label(a) -> reads(a)
+    Total(a) -> reads(a)
+    Doubled(a, _) -> reads(a)
+    Above(a, _, _) -> reads(a)
+    Lens(a, _) -> reads(a)
+    Ns(a, _) -> reads(a)
+    Tags(a, _) -> reads(a)
+    Upcases(a, _) -> reads(a)
+    NumStrs(a, _) -> reads(a)
+    MapGet(m, _) -> reads(m)
+    OptAt(a, _) -> reads(a)
+    Find(a, _, _) -> reads(a)
+    FirstBig(a, _) -> reads(a)
+    Half(a) -> reads(a)
+    Halves(a) -> reads(a)
+    Implied(a, _) -> reads(a)
+    SizeOf(a) -> reads(a)
+    TotalSize(a) -> reads(a)
+
+def all_reads(es: [E]) -> [Place]:
+  var out: [Place] = []
+  for x in es:
+    for q in reads(x):
+      out.push(q)
+  out
+
+# A number for a block handed to a call that changes `p`: one that may
+# read anything beside `p`, as another field of the same bag, and failing
+# that one that reads nothing reached through `p`'s name.
+def apart(var g: Gen, env: [Local], p: Place) -> E:
+  e = expr(g, Ty.TInt, env, 1)
+  if touches?(e, p): expr(g, Ty.TInt, without(env, p.root), 1) else: e
+
 # ----- statements ----------------------------------------------------------
 
 def target(var g: Gen, env: [Local], ty: Ty) -> Place? = any_place(g, env, ty, true)
@@ -222,7 +304,7 @@ def without(env: [Local], root: Str) -> [Local] = env.reject { |l| l.name == roo
 # of an `async def` case, or in its loops and branches, but not in a block.
 pub def statement(var g: Gen, env: [Local], depth: Int, methods: [Method], in_method: Bool, aw: Bool) -> St?:
   return task(g, env, depth, methods, in_method) if aw and depth < 2 and g.chance(30)
-  kind = if depth >= 2: g.pick(13) else: g.pick(23)
+  kind = if depth >= 2: g.pick(13) else: g.pick(31)
   match kind:
     0 ->
       ty = any_type(g)
@@ -294,6 +376,39 @@ pub def statement(var g: Gen, env: [Local], depth: Int, methods: [Method], in_me
       ev = g.name("e")
       inner = env + [Local(name: v, ty: Ty.TInt, writable: false)]
       Some(St.MatchRes(expr(g, Ty.TRes, env, 0), v, ev, block(g, inner, depth + 1, methods, in_method, aw), block(g, env, depth + 1, methods, in_method, aw)))
+    # blocks handed to calls: their bodies cannot `await`
+    22 ->
+      ty = [Ty.TInts, Ty.TStrs, Ty.TCells].at(g.pick(3))
+      v = g.name("x")
+      list = expr(g, ty, env, 1)
+      inner = env + [Local(name: v, ty: lang.elem_of(ty).or(Ty.TInt), writable: false)]
+      Some(St.EachOf(v, list, block(g, inner, depth + 1, methods, in_method, false)))
+    23 ->
+      v = g.name("i")
+      inner = env + [Local(name: v, ty: Ty.TInt, writable: false)]
+      Some(St.Times(v, expr(g, Ty.TInt, env, 1), block(g, inner, depth + 1, methods, in_method, false)))
+    24 -> Some(St.TwiceDo(block(g, env, depth + 1, methods, in_method, false)))
+    25 ->
+      p = any_place(g, env, Ty.TBag, false)?
+      items = g.chance(50)
+      v = g.name("x")
+      inner = env + [Local(name: v, ty: if items: Ty.TStr else: Ty.TInt, writable: false)]
+      Some(St.EachNum(p, v, items, block(g, inner, depth + 1, methods, in_method, false)))
+    # a block handed to a call that changes something leaves it alone
+    26 ->
+      p = target(g, env, Ty.TBag)?
+      v = g.name("x")
+      mine = Local(name: v, ty: Ty.TInt, writable: false)
+      body = if g.chance(50): block(g, without(env, p.root) + [mine], depth + 1, [], in_method, false) else: []
+      Some(St.Remap(p, v, body, E.Add(E.Read(Place(root: v, steps: [], ty: Ty.TInt)), apart(g, env + [mine], p))))
+    27 -> target(g, env, Ty.TCell).map { |p| St.BumpBy(p, g.name("x"), apart(g, env, p)) }
+    28 -> target(g, env, Ty.TInts).map { |p| St.GrowWith(p, g.name("x"), apart(g, env, p)) }
+    29 ->
+      # a kept block cannot use `self`, nor can a `spawn:`
+      bare = if in_method: without(env, "self") else: env
+      use = if aw: g.pick(5) else: g.pick(3)
+      mid = if g.chance(60): block(g, env, depth + 1, methods, in_method, aw) else: []
+      Some(St.Kept(g.name("f"), g.pick(5), expr(g, Ty.TInt, bare, 1), mid, use, expr(g, Ty.TInt, if use >= 3: bare else: env, 1)))
     _ ->
       # one place given another, or itself, of its type
       ty = any_type(g)
@@ -305,7 +420,7 @@ def task(var g: Gen, whole: [Local], depth: Int, methods: [Method], in_method: B
   mid = if g.chance(60): block(g, whole, depth + 1, methods, in_method, false) else: []
   # a `spawn:` in a method cannot use `self`: what tasks read leaves it out
   env = if in_method: without(whole, "self") else: whole
-  match g.pick(11):
+  match g.pick(12):
     0 -> Some(St.Spawn(g.name("t"), expr(g, Ty.TInt, env, 0), mid, got(g, whole)))
     1 -> Some(St.SpawnSum(g.name("t"), g.name("acc"), g.name("v"), expr(g, Ty.TInts, env, 1), mid, got(g, whole)))
     2 ->
@@ -325,6 +440,7 @@ def task(var g: Gen, whole: [Local], depth: Int, methods: [Method], in_method: B
         None -> E.MakeBag(E.StrLit("n"), expr(g, Ty.TStrs, env, 1), E.ListOf([], Ty.TInts), E.ListOf([], Ty.TCells), light(g))
       Some(St.SpawnCopy(g.name("t"), g.name("bb"), bag, mid, got(g, whole)))
     9 -> Some(St.OptJob(expr(g, Ty.TInt, env, 1)))
+    10 -> Some(St.SpawnFold(g.name("t"), g.name("acc"), g.name("v"), expr(g, Ty.TInts, env, 1), expr(g, Ty.TInt, env, 1), mid, got(g, whole)))
     _ -> Some(St.Stream(g.name("v"), expr(g, Ty.TInts, env, 1), g.chance(50), g.name("acc")))
 
 def got(var g: Gen, env: [Local]) -> Got =
@@ -535,6 +651,27 @@ def within_one(s: St) -> [St]:
     SpawnTry(t, e, mid, ok, ev) ->
       for b in smaller(mid):
         out.push(St.SpawnTry(t, e, b, ok, ev))
+    EachOf(v, e, body) ->
+      for b in smaller(body):
+        out.push(St.EachOf(v, e, b))
+    Times(v, e, body) ->
+      for b in smaller(body):
+        out.push(St.Times(v, e, b))
+    TwiceDo(body) ->
+      for b in smaller(body):
+        out.push(St.TwiceDo(b))
+    EachNum(p, v, items, body) ->
+      for b in smaller(body):
+        out.push(St.EachNum(p, v, items, b))
+    Remap(p, v, body, e) ->
+      for b in smaller(body):
+        out.push(St.Remap(p, v, b, e))
+    Kept(f, made, cap, mid, use, arg) ->
+      for b in smaller(mid):
+        out.push(St.Kept(f, made, cap, b, use, arg))
+    SpawnFold(t, acc, v, e, cap, mid, got) ->
+      for b in smaller(mid):
+        out.push(St.SpawnFold(t, acc, v, e, cap, b, got))
     _ -> ()
   out
 

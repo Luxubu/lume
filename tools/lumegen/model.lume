@@ -293,6 +293,15 @@ pub def eval(st: State, e: E) -> V or Error:
       for x in all_items(st, a)?:
         best = x if above?(x, best)
       best
+    MapAll(a, _, k) ->
+      add = int_of(eval(st, k)?)
+      V.L(all_items(st, a)?.map { |x| V.I(int_of(x) * 2 + add) }.to_list)
+    FoldAll(a, start, _, _) ->
+      var acc = eval(st, start)?
+      for x in all_items(st, a)?:
+        acc = plus(acc, x)
+      acc
+    Apply(k, x, _) -> V.I(int_of(eval(st, k)?) + int_of(eval(st, x)?))
   return Error(bad("too big")) if too_big?(v)
   Ok(v)
 
@@ -498,10 +507,76 @@ def step(var st: State, s: St) -> () or Error:
       return Error(bad("no item #{i}")) if not each and i >= xs.len
       grown = xs.enumerate.map { |j, x| if each or j == i: grow_v(x, n) else: x }.to_list
       write(st, p, V.L(grown))?
+    EachOf(v, e, body) -> walk(st, v, items_of(eval(st, e)?), body)?
+    Times(v, e, body) ->
+      n = int_of(eval(st, e)?)
+      return Error(bad("too many times")) if n > 5
+      walk(st, v, (0...n.max(0)).map { |i| V.I(i) }.to_list, body)?
+    TwiceDo(body) ->
+      run(st, body)?
+      run(st, body)?
+    EachNum(p, v, items, body) ->
+      bag = read(st, p)?
+      walk(st, v, items_of(field(bag, if items: "items" else: "nums")?), body)?
+    Remap(p, v, body, e) ->
+      # the block may not touch the bag, so it is read once, and written
+      # once with its new numbers
+      bag = read(st, p)?
+      var out: [V] = []
+      for n in items_of(field(bag, "nums")?):
+        bind(st, v, n)
+        run(st, body)?
+        out.push(V.I(int_of(eval(st, e)?)))
+      unbind(st, v)
+      write(st, p, with_field(read(st, p)?, "nums", V.L(out))?)?
+    BumpBy(p, v, e) ->
+      c = read(st, p)?
+      n = cell_n(c)
+      bind(st, v, V.I(n))
+      k = int_of(eval(st, e)?)
+      unbind(st, v)
+      write(st, p, with_field(c, "n", V.I(n + k))?)?
+    GrowWith(p, v, e) ->
+      xs = items_of(read(st, p)?)
+      var out = xs
+      for x in xs:
+        bind(st, v, x)
+        out.push(V.I(int_of(x) + int_of(eval(st, e)?)))
+      unbind(st, v)
+      write(st, p, V.L(out))?
+    # a kept block has copies of what it uses when it is made
+    Kept(_, made, cap, mid, use, arg) ->
+      c = int_of(eval(st, cap)?)
+      run(st, mid)?
+      a = int_of(eval(st, arg)?)
+      shown = if use == 2:
+        xs = if made == 4: [a + c, a * c] elif made == 3: [kept_v(made, c, a), kept_v(made, c, 2)] else: [kept_v(made, c, a), kept_v(made, c, 1)]
+        return Error(bad("too big")) if xs.any? { |x| too_big?(V.I(x)) }
+        repr(V.L(xs.map { |x| V.I(x) }.to_list))
+      else:
+        r = kept_v(made, c, a)
+        return Error(bad("too big")) if too_big?(V.I(r))
+        "#{r}"
+      st.out.push(shown)
+    SpawnFold(_, _, _, e, cap, mid, got) ->
+      x = int_of(eval(st, cap)?) + all_items(st, e)?.map { |y| int_of(y) * 2 }.sum
+      run(st, mid)?
+      take(st, x, got)?
     Stream(_, e, walk, _) ->
       ns = all_items(st, e)?.map { |y| int_of(y) + 1 }.to_list
       st.out.push(if walk: "#{ns.sum}" else: repr(V.L(ns.map { |n| V.I(n) }.to_list)))
   Ok(())
+
+# What the kept block `made` gives for `x`, made with `c`: `adder(c)`,
+# `v * 2 + c`, `compose(adder(c), v * 3)`, a rule's `v - c`, and the
+# second of a list, `v * c`.
+def kept_v(made: Int, c: Int, x: Int) -> Int =
+  match made:
+    0 -> x + c
+    1 -> x * 2 + c
+    2 -> (x + c) * 3
+    3 -> x - c
+    _ -> x * c
 
 # What a task's result `x` becomes.
 def take(var st: State, x: Int, got: Got) -> () or Error:

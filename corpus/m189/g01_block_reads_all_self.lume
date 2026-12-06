@@ -1,0 +1,38 @@
+# Found by tools/lumegen: in a `var self` method, a block handed a field
+# of `self` that changes another field and reads all of `self` did not
+# build: the block took `self` whole while the field was lent to the call.
+# The field is now a copy made first, as a block that changes it already
+# made it.
+
+struct Cell:
+  n: Int
+
+struct Bag:
+  items: [Str]
+  nums: [Int]
+  cells: [Cell]
+
+  def spread(var self):
+    each_of(cells) do |c|
+      nums.push(c.n + weight(self))
+
+  def tally(var self):
+    each_of(items) do |s|
+      nums.push(s.len)
+      items_seen(self)
+
+def weight(b: Bag) -> Int = b.items.len + b.nums.len
+
+def items_seen(b: Bag):
+  puts "#{b.items.len} items, #{b.nums.len} numbers"
+
+def each_of[T](xs: [T], f: (T) -> ()):
+  for x in xs:
+    f(x)
+
+def main:
+  var b = Bag(items: ["a", "bc"], nums: [], cells: [Cell(10), Cell(20)])
+  b.spread
+  puts b.nums
+  b.tally
+  puts b

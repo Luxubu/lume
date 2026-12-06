@@ -267,6 +267,34 @@ def main:
   puts total    #=> 60
 ```
 
+**But not what the call it is handed to changes.** The block runs while
+the call changes it: the receiver of a `var self` method, or what a `var`
+parameter is given. It may use another field beside it, or what it needs
+of it worked out first, as a `for var` body may not read its list:
+
+```lume-bad
+def grow_with(var ns: [Int], f: (Int) -> Int):
+  for x in ns.to_list:
+    ns.push(f(x))
+
+def main:
+  var ns = [1, 2]
+  grow_with(ns) { |n| n + ns.len }
+#! and this block runs while it does, so it cannot also use `ns`
+```
+
+```lume
+def grow_with(var ns: [Int], f: (Int) -> Int):
+  for x in ns.to_list:
+    ns.push(f(x))
+
+def main:
+  var ns = [1, 2]
+  k = ns.len
+  grow_with(ns) { |n| n + k }
+  puts ns    #=> [1, 2, 3, 4]
+```
+
 **A block a function calls at most once may give away what it closes
 over** — an iterator, which can be walked only once — as Rust's `FnOnce` may.
 A function that calls its block in a loop, or more than once on one path,

@@ -1,0 +1,28 @@
+# Found by tools/lumegen: a block handed to a function of the program's
+# own that gave a local it closes over a new value worked out from the old
+# one, `ws = ws.map { ... }`, did not build: the old list was given away,
+# which a block that runs again cannot do. It is copied, as in a block
+# handed to a built-in.
+
+def each_of[T](xs: [T], f: (T) -> ()):
+  for x in xs:
+    f(x)
+
+def times(n: Int, f: (Int) -> ()):
+  var i = 0
+  while i < n:
+    f(i)
+    i += 1
+
+def main:
+  var ws = ["a", "b"]
+  each_of([1, 2]) do |n|
+    ws = ws.map { |w| w + "#{n}" }
+  puts ws
+  var names = ["ada"]
+  times(2) do |_|
+    names = names + ["#{names.len}"]
+  puts names
+  var tags = ["x"]
+  times(3) { |_| tags = tags.filter { |t| t.len < 4 }.map { |t| t + "!" } }
+  puts tags

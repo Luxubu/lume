@@ -10960,6 +10960,7 @@ impl Gen {
     /// nothing while it changes (milestone 176). The arguments are worked
     /// out before the call in either case; this only gives them their own place.
     fn untangled_call(&mut self, e: &Expr) -> Result<Option<String>> {
+        self.check_block_lent(e)?;
         let norm = |g: &Self, r: String| if g.lookup(&r).is_none() && g.field_type(&r).is_some() { "self".to_string() } else { r };
         // the roots the call changes, and which arguments are its places
         let (roots, args, places): (Vec<String>, &Vec<Arg>, Vec<bool>) = match &e.kind {
@@ -11003,7 +11004,10 @@ impl Gen {
                     continue;
                 }
                 if let Some(r) = expr_root(&args[i].value) {
-                    if blocks.iter().any(|b| self.block_changes(b, &r)) {
+                    // or a field, in a method, when the block changes `self`
+                    // and reads all of it (found by tools/lumegen)
+                    let of_self = r == "self" || (self.lookup(&r).is_none() && self.field_type(&r).is_some());
+                    if blocks.iter().any(|b| self.block_changes(b, &r) || (of_self && self.current_self == SelfKind::Mutate && self.block_changes(b, "self") && self.reads_all_self(b))) {
                         hoist.push(i);
                     }
                 }
@@ -11086,6 +11090,175 @@ impl Gen {
             return Ok(Some(format!("{{ {} ({}).await }}", lets.join(" "), text)));
         }
         Ok(Some(format!("{{ {} {} }}", lets.join(" "), text)))
+    }
+
+    /// A block handed to a call that changes something — a `var self`
+    /// method's receiver, a `var` parameter's argument — runs while that is
+    /// lent to the call to change, so it may not read or change it too, as
+    /// a `for var` loop's body may not read its list: Rust would refuse it
+    /// (found by tools/lumegen). Another field beside it is no matter, nor a
+    /// block the call keeps, which has copies of what it uses.
+    fn check_block_lent(&mut self, e: &Expr) -> Result<()> {
+        let (args, changed, kept): (&Vec<Arg>, Vec<(Vec<String>, String)>, Vec<bool>) = match &e.kind {
+            ExprKind::Method { recv, name, args } => {
+                let sig = match self.ty_of(recv) {
+                    Type::Named(tn) => self.methods_of(&tn).and_then(|m| m.get(name).cloned()),
+                    _ => None,
+                };
+                match (sig, self.place_chain(recv, &[])) {
+                    (Some(sg), Some(p)) if sg.self_kind == SelfKind::Mutate => (args, vec![(p, snippet(recv))], sg.kept_params.clone()),
+                    _ => return Ok(()),
+                }
+            }
+            ExprKind::Call { name, args } if self.lookup(name).is_none() => {
+                let own = self.current_type.as_ref().and_then(|t| self.methods_of(t)).and_then(|m| m.get(name).cloned());
+                if let Some(sg) = own {
+                    if sg.self_kind != SelfKind::Mutate {
+                        return Ok(());
+                    }
+                    (args, vec![(vec!["self".to_string()], "self".to_string())], sg.kept_params.clone())
+                } else if let Some(sg) = self.fns.get(name) {
+                    if args.iter().any(|a| a.name.is_some()) || sg.var_params.len() != args.len() {
+                        return Ok(());
+                    }
+                    let lent = args.iter().zip(&sg.var_params).filter(|(_, v)| **v).filter_map(|(a, _)| self.place_chain(&a.value, &[]).map(|p| (p, snippet(&a.value)))).collect();
+                    (args, lent, sg.kept_params.clone())
+                } else {
+                    return Ok(());
+                }
+            }
+            _ => return Ok(()),
+        };
+        if changed.is_empty() {
+            return Ok(());
+        }
+        for (i, a) in args.iter().enumerate() {
+            if kept.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            if let ExprKind::Lambda { params, body } = &a.value.kind {
+                let mut bound = params.clone();
+                block_own_names(body, &mut bound);
+                for (path, what) in &changed {
+                    if self.block_touches(body, path, &bound) {
+                        let callee = match &e.kind {
+                            ExprKind::Method { name, .. } | ExprKind::Call { name, .. } => name.clone(),
+                            _ => String::new(),
+                        };
+                        return Err(LumeError::new(a.value.line, a.value.col, format!("`{}` changes `{}`, and this block runs while it does, so it cannot also use `{}`", callee, what, what))
+                            .with_help(format!("work out what the block needs from `{}` before the call, and give the block that", what)));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The place `e` names, as the steps to it: `b.cells[0].n` is `b`,
+    /// `cells`, as an item is lent as its whole list; in a method a bare
+    /// field is reached through `self`. `None` for anything but a place,
+    /// and for a name in `bound`, a block's own.
+    fn place_chain(&self, e: &Expr, bound: &[String]) -> Option<Vec<String>> {
+        self.place_steps(e, bound).map(|(p, _)| p)
+    }
+
+    /// The steps, and whether they reached an item, after which no step
+    /// is told apart.
+    fn place_steps(&self, e: &Expr, bound: &[String]) -> Option<(Vec<String>, bool)> {
+        let further = |r: Option<(Vec<String>, bool)>, step: String| {
+            r.map(|(mut p, item)| {
+                if !item {
+                    p.push(step);
+                }
+                (p, item)
+            })
+        };
+        match &e.kind {
+            ExprKind::Ident(n) if bound.contains(n) => None,
+            ExprKind::Ident(n) if self.lookup(n).is_none() && self.field_type(n).is_some() => Some((vec!["self".to_string(), n.clone()], false)),
+            ExprKind::Ident(n) => Some((vec![n.clone()], false)),
+            ExprKind::SelfRef => Some((vec!["self".to_string()], false)),
+            ExprKind::Method { recv, name, args } if args.is_empty() => further(self.place_steps(recv, bound), name.clone()),
+            ExprKind::Index { recv, .. } => self.place_steps(recv, bound).map(|(p, _)| (p, true)),
+            ExprKind::TupleIndex { recv, index } => further(self.place_steps(recv, bound), index.to_string()),
+            _ => None,
+        }
+    }
+
+    /// Whether `b` reads or changes anything at or within `path`, or what
+    /// holds it: `b.items` for `b`, `b` for `b.items`, but not `b.nums`. In
+    /// a method, a call of the type's own methods uses all of `self`.
+    fn block_touches(&self, b: &Block, path: &[String], bound: &[String]) -> bool {
+        b.stmts.iter().any(|s| self.stmt_touches(s, path, bound))
+    }
+
+    fn stmt_touches(&self, s: &Stmt, path: &[String], bound: &[String]) -> bool {
+        let hit = |p: Option<Vec<String>>| p.map(|p| p.starts_with(path) || path.starts_with(&p)).unwrap_or(false);
+        let ex = |x: &Expr| self.expr_touches(x, path, bound);
+        match s {
+            Stmt::Bind { name, value, .. } | Stmt::OpAssign { name, value, .. } => hit(self.place_chain(&Expr::new(ExprKind::Ident(name.clone()), 0, 0), bound)) || ex(value),
+            Stmt::Var { value, .. } | Stmt::Destructure { value, .. } | Stmt::Shared { value, .. } | Stmt::Yield { value, .. } => ex(value),
+            Stmt::FieldAssign { recv, field, value, .. } => {
+                hit(self.place_chain(recv, bound).map(|mut p| {
+                    p.push(field.clone());
+                    p
+                })) || self.indices_touch(recv, path, bound)
+                    || ex(value)
+            }
+            Stmt::IndexAssign { recv, index, value, .. } => ex(recv) || ex(index) || ex(value),
+            Stmt::Expr(x) => ex(x),
+            Stmt::Return { value, .. } => value.as_ref().map(ex).unwrap_or(false),
+            Stmt::While { cond, body } => ex(cond) || self.block_touches(body, path, bound),
+            Stmt::For { iter, filter, body, .. } => ex(iter) || filter.as_ref().map(ex).unwrap_or(false) || self.block_touches(body, path, bound),
+            Stmt::Assert { cond, .. } => ex(cond),
+            _ => false,
+        }
+    }
+
+    /// The positions inside a place, `xs[i]`'s `i`, which are read.
+    fn indices_touch(&self, e: &Expr, path: &[String], bound: &[String]) -> bool {
+        match &e.kind {
+            ExprKind::Index { recv, index } => self.expr_touches(index, path, bound) || self.indices_touch(recv, path, bound),
+            ExprKind::Method { recv, args, .. } if args.is_empty() => self.indices_touch(recv, path, bound),
+            ExprKind::TupleIndex { recv, .. } => self.indices_touch(recv, path, bound),
+            _ => false,
+        }
+    }
+
+    fn expr_touches(&self, e: &Expr, path: &[String], bound: &[String]) -> bool {
+        let own_method = |n: &str| path[0] == "self" && !bound.iter().any(|b| b == n) && self.lookup(n).is_none() && self.field_type(n).is_none() && self.current_type.as_ref().and_then(|t| self.methods_of(t)).map(|m| m.contains_key(n)).unwrap_or(false);
+        if let ExprKind::Ident(n) = &e.kind {
+            if own_method(n) {
+                return true;
+            }
+        }
+        if let Some(p) = self.place_chain(e, bound) {
+            return p.starts_with(path) || path.starts_with(&p) || self.indices_touch(e, path, bound);
+        }
+        let blk = |b: &Block| self.block_touches(b, path, bound);
+        let ex = |x: &Expr| self.expr_touches(x, path, bound);
+        match &e.kind {
+            ExprKind::Str(pieces) => pieces.iter().any(|p| matches!(p, StrPiece::Expr(x) if ex(x))),
+            ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::SetLit(items) => items.iter().any(ex),
+            ExprKind::MapLit(pairs) => pairs.iter().any(|(k, v)| ex(k) || ex(v)),
+            ExprKind::Await(x) | ExprKind::Unary { expr: x, .. } | ExprKind::Some(x) | ExprKind::Ok(x) | ExprKind::Try(x) | ExprKind::Unwrap(x) | ExprKind::Puts(x) | ExprKind::Warn(x) => ex(x),
+            ExprKind::TupleIndex { recv, .. } => ex(recv),
+            ExprKind::Spawn(b) => blk(b),
+            ExprKind::Lambda { params, body } => {
+                let mut inner = bound.to_vec();
+                inner.extend(params.iter().cloned());
+                block_own_names(body, &mut inner);
+                self.block_touches(body, path, &inner)
+            }
+            ExprKind::Range { lo, hi, .. } => ex(lo) || ex(hi),
+            ExprKind::Index { recv, index } => ex(recv) || ex(index),
+            ExprKind::Binary { lhs, rhs, .. } => ex(lhs) || ex(rhs),
+            ExprKind::Call { name, args } => own_method(name) || args.iter().any(|a| ex(&a.value)),
+            ExprKind::Method { recv, args, .. } => ex(recv) || args.iter().any(|a| ex(&a.value)),
+            ExprKind::If { branches, else_block } => branches.iter().any(|(c, b)| ex(c) || blk(b)) || else_block.as_ref().map(blk).unwrap_or(false),
+            ExprKind::Match { scrutinee, arms } => ex(scrutinee) || arms.iter().any(|a| a.guard.as_ref().map(ex).unwrap_or(false) || blk(&a.body)),
+            _ => false,
+        }
     }
 
     /// Whether `body` changes something `e` reads: a name, or in a method
@@ -12397,10 +12570,15 @@ impl Gen {
         self.tail_of_fn = matches!(out, Type::Result(..) | Type::Option(_));
         self.current_ret = out.clone();
         self.barriers.push(self.scopes.len() - 1);
+        // it may run again: what it closes over is not its to give away
+        // (found by tools/lumegen)
+        self.closure_barriers.push(self.scopes.len() - 1);
         let want_value = *out != Type::Unit;
         if want_value {
             let have = self.tail_type(body).materialized();
             if have != Type::Unknown && !self.assignable(&have, out) && !matches!(out, Type::Result(..) | Type::Option(_)) {
+                self.closure_barriers.pop();
+                self.barriers.pop();
                 self.pop_scope();
                 let asks = if annotate { format!("it is kept as a `{}`, which gives back {}", type_name(&Type::Fn(ins.to_vec(), Box::new(out.clone()))), a_type(out)) } else { format!("the parameter asks for a `{}`", type_name(out)) };
                 return Err(LumeError::new(at.line, at.col, format!("this block gives back {}, but {}", a_type(&have), asks))
@@ -12438,6 +12616,7 @@ impl Gen {
         };
         self.out = saved_out;
         self.barriers.pop();
+        self.closure_barriers.pop();
         self.loop_depth = saved_loop;
         self.in_block = saved_in_block;
         self.tail_of_fn = saved_tail;
@@ -17451,6 +17630,22 @@ pub fn block_assigns(b: &Block, name: &str) -> bool {
         ExprKind::Match { arms, .. } => arms.iter().any(|a| block_assigns(&a.body, name)),
         _ => false,
     })
+}
+
+/// The names a block makes its own: `var` locals, a loop's names, and
+/// those a match arm binds — gathered into `out`, at any depth.
+fn block_own_names(b: &Block, out: &mut Vec<String>) {
+    for s in &b.stmts {
+        match s {
+            Stmt::Var { name, .. } => out.push(name.clone()),
+            Stmt::For { vars, body, .. } => {
+                out.extend(vars.iter().cloned());
+                block_own_names(body, out);
+            }
+            Stmt::While { body, .. } => block_own_names(body, out),
+            _ => {}
+        }
+    }
 }
 
 /// Whether any expression in the block, at any depth, is one `f` says yes to.

@@ -1,0 +1,5 @@
+[12, 23]
+2 items, 3 numbers
+2 items, 4 numbers
+Bag(items: ["a", "bc"], nums: [12, 23, 1, 2], cells: [Cell(n: 10), Cell(n: 20)])
+exit: 0

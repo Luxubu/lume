@@ -103,6 +103,12 @@ pub enum E:
   SizeOf(a: E)
   TotalSize(a: E)
   Largest(a: E, d: E)
+  # blocks handed to a function of the program's own: `map_all(a) { |v|
+  # v * 2 + k }`, `fold_all(a, start) { |acc, v| acc + v }`, and a block
+  # made by a function and called, `apply(adder(k), x)` or `adder(k)(x)`
+  MapAll(a: E, v: Str, k: E)
+  FoldAll(a: E, start: E, acc: Str, v: Str)
+  Apply(k: E, x: E, direct: Bool)
 
 # What becomes of a task's result: added to a place, printed, or printed
 # with a number added.
@@ -169,6 +175,26 @@ pub enum St:
   # an interface's `var self` method, on each item of a `[Sized]` with
   # `for var` (`each`), or on one item
   Regrow(p: Place, k: E, each: Bool, v: Str, i: Int)
+  # blocks handed to a call, which run while it does and may change what
+  # is around them: `each_of(e) do |v|`, `times(e) do |v|`, `twice_do do`,
+  # and a bag's `each_num do |v|` (or `each_item`), which only reads it
+  EachOf(v: Str, e: E, body: [St])
+  Times(v: Str, e: E, body: [St])
+  TwiceDo(body: [St])
+  EachNum(p: Place, v: Str, items: Bool, body: [St])
+  # blocks handed to a call that changes something, which the block may
+  # not touch: a bag's `remap do |v|` (`body`, then `e`), a cell's
+  # `bump_by { |v| e }`, `grow_with(p) { |v| e }` with a `var` parameter
+  Remap(p: Place, v: Str, body: [St], e: E)
+  BumpBy(p: Place, v: Str, e: E)
+  GrowWith(p: Place, v: Str, e: E)
+  # a block kept, with copies of what it uses when it is made: `made`
+  # 0 `adder(cap)`, 1 a block literal, 2 `compose`, 3 a `Rule`'s field, 4 a
+  # list of blocks; then `mid`, then it is called (`use`: 0 called, 1
+  # `apply`, 2 `map_all` over `arg`, 3 in a `spawn:`, 4 on an awaited task)
+  Kept(f: Str, made: Int, cap: E, mid: [St], use: Int, arg: E)
+  # a task whose work hands a block to a call: `fold_all` over its copy
+  SpawnFold(t: Str, acc: Str, v: Str, e: E, cap: E, mid: [St], got: Got)
 
 # A `var self` method of `Bag` that a case adds.
 pub struct Method:
@@ -205,6 +231,9 @@ struct Cell:
   def grow_by(var self, k: Int) -> Int:
     n += k
     n
+
+  def bump_by(var self, f: (Int) -> Int):
+    n = f(n)
 
 enum Light:
   Red
@@ -270,6 +299,48 @@ async def counted(ns: [Int]) -> Iterator[Int]:
   for n in ns:
     t = spawn: n + 1
     yield await t
+
+def each_of[T](xs: [T], f: (T) -> ()):
+  for x in xs:
+    f(x)
+
+def times(n: Int, f: (Int) -> ()):
+  var i = 0
+  while i < n:
+    f(i)
+    i += 1
+
+def twice_do(f: () -> ()):
+  f()
+  f()
+
+def map_all[T, U](xs: [T], f: (T) -> U) -> [U]:
+  var out: [U] = []
+  for x in xs:
+    out.push(f(x))
+  out
+
+def fold_all[T, A](xs: [T], start: A, f: (A, T) -> A) -> A:
+  var acc = start
+  for x in xs:
+    acc = f(acc, x)
+  acc
+
+def grow_with(var ns: [Int], f: (Int) -> Int):
+  for x in ns.to_list:
+    ns.push(f(x))
+
+def adder(n: Int) -> (Int) -> Int = { |x| x + n }
+
+def compose(f: (Int) -> Int, g: (Int) -> Int) -> (Int) -> Int = { |x| g(f(x)) }
+
+def apply(f: (Int) -> Int, x: Int) -> Int = f(x)
+
+struct Rule:
+  name: Str
+  check: (Int) -> Int
+
+  def run(x: Int) -> Int = check(x)
 """
 
 # ----- writing it as Lume -----------------------------------------------
@@ -344,6 +415,9 @@ pub def expr_text(e: E, m: Bool) -> Str =
     SizeOf(a) -> "size_of(#{expr_text(a, m)})"
     TotalSize(a) -> "total_size(#{expr_text(a, m)})"
     Largest(a, d) -> "largest(#{expr_text(a, m)}, #{expr_text(d, m)})"
+    MapAll(a, v, k) -> "map_all(#{expr_text(a, m)}) { |#{v}| #{v} * 2 + #{expr_text(k, m)} }"
+    FoldAll(a, start, acc, v) -> "fold_all(#{expr_text(a, m)}, #{expr_text(start, m)}) { |#{acc}, #{v}| #{acc} + #{v} }"
+    Apply(k, x, direct) -> if direct: "adder(#{expr_text(k, m)})(#{expr_text(x, m)})" else: "apply(adder(#{expr_text(k, m)}), #{expr_text(x, m)})"
 
 def got_text(t: Str, got: Got, ind: Str, m: Bool) -> Str =
   match got:
@@ -367,6 +441,10 @@ def how_text(ts: Str, how: How, ind: Str) -> [Str] =
     Next(acc, r) -> ["#{ind}var #{acc} = 0", "#{ind}while true:", "#{ind}  match await #{ts}.next_done:", "#{ind}    Some(#{r}) -> #{acc} += #{r}", "#{ind}    None -> break", "#{ind}puts(#{acc})"]
 
 def recv(p: Place, m: Bool) -> Str = place_text(p, m)
+
+# A call with a block after it, on a place: bare on `self` in a method.
+def call_head(p: Place, name: Str, m: Bool) -> Str =
+  if m and p.root == "self" and p.steps.empty?: name else: "#{place_text(p, m)}.#{name}"
 
 # A call on a place: in a method, one on `self` is written bare.
 def call_on(p: Place, name: Str, args: Str, m: Bool) -> Str =
@@ -430,6 +508,31 @@ pub def stmt_text(s: St, ind: Str, m: Bool) -> [Str] =
         ["#{ind}for var #{v} in #{place_text(p, m)}:", "#{ind}  #{v}.grow_by(#{expr_text(k, m)})"]
       else:
         ["#{ind}#{place_text(p, m)}[#{i}].grow_by(#{expr_text(k, m)})"]
+    EachOf(v, e, body) -> ["#{ind}each_of(#{expr_text(e, m)}) do |#{v}|"] + block_text(body, ind, m)
+    Times(v, e, body) -> ["#{ind}times(#{expr_text(e, m)}) do |#{v}|"] + block_text(body, ind, m)
+    TwiceDo(body) -> ["#{ind}twice_do do"] + block_text(body, ind, m)
+    EachNum(p, v, items, body) -> ["#{ind}#{call_head(p, if items: "each_item" else: "each_num", m)} do |#{v}|"] + block_text(body, ind, m)
+    Remap(p, v, body, e) -> ["#{ind}#{call_head(p, "remap", m)} do |#{v}|"] + stmts_text(body, ind + "  ", m) + ["#{ind}  #{expr_text(e, m)}"]
+    BumpBy(p, v, e) -> ["#{ind}#{place_text(p, m)}.bump_by { |#{v}| #{v} + #{expr_text(e, m)} }"]
+    GrowWith(p, v, e) -> ["#{ind}grow_with(#{place_text(p, m)}) { |#{v}| #{v} + #{expr_text(e, m)} }"]
+    Kept(f, made, cap, mid, use, arg) ->
+      c = expr_text(cap, m)
+      make = match made:
+        0 -> ["#{ind}#{f} = adder(#{c})"]
+        1 -> ["#{ind}#{f}: (Int) -> Int = { |v| v * 2 + #{c} }"]
+        2 -> ["#{ind}#{f} = compose(adder(#{c}), { |v| v * 3 })"]
+        3 -> ["#{ind}#{f} = Rule(name: \"r\", check: { |v| v - #{c} })"]
+        _ -> ["#{ind}#{f}: [(Int) -> Int] = [adder(#{c}), { |v| v * #{c} }]"]
+      a = expr_text(arg, m)
+      call = if made == 3: "#{f}.run" elif made == 4: "#{f}.at(1)" else: f
+      called = match use:
+        0 -> ["#{ind}puts(#{call}(#{a}))"]
+        1 -> if made >= 3: ["#{ind}puts(#{call}(#{a}))"] else: ["#{ind}puts(apply(#{f}, #{a}))"]
+        2 -> if made == 3: ["#{ind}puts(map_all([#{a}, 2]) { |v| #{f}.run(v) })"] elif made == 4: ["#{ind}puts(#{f}.map { |h| h(#{a}) }.to_list)"] else: ["#{ind}puts(map_all([#{a}, 1], #{f}))"]
+        3 -> ["#{ind}#{f}_t = spawn: #{call}(#{a})", "#{ind}puts(await #{f}_t)"]
+        _ -> ["#{ind}#{f}_t = spawn: #{a}", "#{ind}puts(#{call}(await #{f}_t))"]
+      make + stmts_text(mid, ind, m) + called
+    SpawnFold(t, acc, v, e, cap, mid, got) -> ["#{ind}#{t} = spawn: fold_all(#{expr_text(e, m)}, #{expr_text(cap, m)}) { |#{acc}, #{v}| #{acc} + #{v} * 2 }"] + stmts_text(mid, ind, m) + [got_text(t, got, ind, m)]
     Stream(v, e, walk, acc) ->
       if walk:
         ["#{ind}var #{acc} = 0", "#{ind}for #{v} in counted(#{expr_text(e, m)}):", "#{ind}  #{acc} += #{v}", "#{ind}puts(#{acc})"]
@@ -444,7 +547,7 @@ def method_text(md: Method) -> [Str]:
 # The whole program: the shared types, `Bag` with every case's methods, a
 # function for each case, and `main` calling each in turn.
 pub def program(cases: [Case]) -> Str:
-  var lines: [Str] = [preamble(), "struct Bag:", "  name: Str", "  items: [Str]", "  nums: [Int]", "  cells: [Cell]", "  light: Light", "", "  def add(var self, x: Str):", "    items.push(x)", "", "  def add_all(var self, xs: [Str]):", "    for x in xs:", "      items.push(x)", "", "  def total -> Int = nums.sum + cells.map { |c| c.n }.sum", "", "  def size -> Int = items.len", "", "  def grow_by(var self, k: Int) -> Int:", "    nums.push(k)", "    nums.len"]
+  var lines: [Str] = [preamble(), "struct Bag:", "  name: Str", "  items: [Str]", "  nums: [Int]", "  cells: [Cell]", "  light: Light", "", "  def add(var self, x: Str):", "    items.push(x)", "", "  def add_all(var self, xs: [Str]):", "    for x in xs:", "      items.push(x)", "", "  def total -> Int = nums.sum + cells.map { |c| c.n }.sum", "", "  def size -> Int = items.len", "", "  def grow_by(var self, k: Int) -> Int:", "    nums.push(k)", "    nums.len", "", "  def each_num(f: (Int) -> ()):", "    for n in nums:", "      f(n)", "", "  def each_item(f: (Str) -> ()):", "    for s in items:", "      f(s)", "", "  def remap(var self, f: (Int) -> Int):", "    var out: [Int] = []", "    for n in nums:", "      out.push(f(n))", "    nums = out"]
   for c in cases:
     for md in c.methods:
       lines.push("")

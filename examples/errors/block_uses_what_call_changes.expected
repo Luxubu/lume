@@ -1,0 +1,6 @@
+error: `remap` changes `b`, and this block runs while it does, so it cannot also use `b`
+  --> examples/errors/block_uses_what_call_changes.lume:15:11
+   |
+15 |   b.remap { |n| n + b.nums.len }
+   |           ^
+  help: work out what the block needs from `b` before the call, and give the block that

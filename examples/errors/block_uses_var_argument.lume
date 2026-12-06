@@ -1,0 +1,10 @@
+# A `var` parameter is lent to the function to change, and a block handed
+# to the same call runs while it does: the block cannot read `ns` too.
+def grow_with(var ns: [Int], f: (Int) -> Int):
+  for x in ns.to_list:
+    ns.push(f(x))
+
+def main:
+  var ns = [1, 2]
+  grow_with(ns) { |n| n + ns.len }
+  puts ns

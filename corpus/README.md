@@ -101,3 +101,18 @@ accepted `await b.more(b.nums)` and then did not build it. Found by
 the `?` can be. The lexer keeps `t?` as one word, and the code generator
 did not count it as a use of `t`, so the copy moved `t`. Lume 1.11.2
 accepted each function and rustc refused it. Found in milestone 184.
+
+## m189: the program generator, in blocks
+
+Found by `tools/lumegen` once it wrote blocks; each did not build with
+Lume 1.11.2.
+
+`g01_block_reads_all_self`: in a `var self` method, a block handed a
+field that changes another field and reads all of `self`.
+
+`g02_block_replaces_what_it_closes_over`: `ws = ws.map { ... }` in a block
+handed to a function of the program's own.
+
+A block handed to a call that changes what it reads, the third, is now
+refused at the line: `examples/errors/block_uses_what_call_changes.lume`
+and `block_uses_var_argument.lume`.

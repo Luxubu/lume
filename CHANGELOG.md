@@ -41,6 +41,40 @@ Milestone 188: a name read with `?` after a copy of it.
   this too. A task kept this way is now refused with milestone 184's
   message, that it is given away, rather than reaching rustc.
 
+Milestone 189: the program generator, in blocks.
+
+- **Changed:** a block handed to a call that changes something — the
+  receiver of a `var self` method, what a `var` parameter is given — may
+  not also use it, as a `for var` body may not read its list:
+  `b.remap { |n| n + b.nums.len }` and `grow_with(ns) { |n| n + ns.len }`
+  were accepted, and then the generated Rust did not compile. `lume check`
+  now says so at the block, and to work out what it needs first. Another
+  field beside it is no matter: `grow_with(b.nums) { |n| n + b.items.len }`
+  builds as before.
+- **Fixed:** in a `var self` method, a block handed a field of `self` that
+  changed another field and read all of `self`,
+  `each_of(cells) do |c| nums.push(c.n + weight(self))`, did not build.
+  The field is now a copy made first.
+- **Fixed:** a block handed to a function of the program's own that gave a
+  local it closes over a new value worked out from the old one,
+  `ws = ws.map { ... }`, did not build: the old value was given away,
+  which a block that runs again cannot do. It is copied, as in a block
+  handed to a built-in.
+- **Added:** `tools/lumegen` writes blocks:
+  - functions of the program's own that take them (`each_of`, `times`,
+    `twice_do`, `map_all`, `fold_all`), with bodies that change what is
+    around them;
+  - a bag's own `each_num` and `each_item`, which only read it, with blocks
+    that change it;
+  - blocks handed to calls that change something: a `var self` method
+    (`remap`, a cell's `bump_by`) and a `var` parameter (`grow_with`),
+    reading the fields beside what they change;
+  - kept blocks: made by `adder` and `compose`, written out, in a struct's
+    field and in a list, used after statements that change what they
+    copied, handed to `apply` and `map_all`, called in a `spawn:` and on
+    an awaited task;
+  - `fold_all` inside a `spawn:`, and blocks in methods on `self`.
+
 ## 1.11.2 — a task kept only where it can be, and programs written at random
 
 Two milestones after 1.11.1 (184–185). A task is a handle to running work,

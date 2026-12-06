@@ -1,0 +1,6 @@
+error: `grow_with` changes `ns`, and this block runs while it does, so it cannot also use `ns`
+  --> examples/errors/block_uses_var_argument.lume:9:17
+  |
+9 |   grow_with(ns) { |n| n + ns.len }
+  |                 ^
+  help: work out what the block needs from `ns` before the call, and give the block that

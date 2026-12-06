@@ -1,0 +1,16 @@
+# A block handed to a call that changes something runs while the call
+# changes it, so it cannot use that too: `remap` changes `b`, and the block
+# reads `b.nums`. Its length, worked out first, it can use.
+struct Bag:
+  nums: [Int]
+
+  def remap(var self, f: (Int) -> Int):
+    var out: [Int] = []
+    for n in nums:
+      out.push(f(n))
+    nums = out
+
+def main:
+  var b = Bag(nums: [1, 2])
+  b.remap { |n| n + b.nums.len }
+  puts b
