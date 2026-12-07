@@ -2,7 +2,9 @@
 # for Linux, macOS (Apple silicon and Intel) and Windows, checks that each
 # says the tag's version and compiles a program, and puts the archives,
 # with their SHA-256 sums, on the GitHub release for that tag. That
-# release's notes are its section of CHANGELOG.md.
+# release's notes are its section of CHANGELOG.md. It is marked Latest
+# only if no release already out has a higher version, so a 1.11.3
+# tagged after 1.11.4 leaves 1.11.4 Latest.
 #
 # Run by hand (Actions -> release -> Run workflow) with a tag that is
 # already pushed, it builds that tag and adds or replaces the archives on
@@ -122,6 +124,8 @@ jobs:
           [ -s notes.md ] || echo "Lume $v." > notes.md
           cat notes.md
 
+      # Latest only for the highest version: left to itself, GitHub makes
+      # the release published last Latest, whatever its version
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -129,5 +133,10 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "Lume ${TAG#v}" --notes-file notes.md --verify-tag
+            top=$( { gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                       --jq '.[] | select((.draft or .prerelease) | not) | .tag_name'
+                     echo "$TAG"; } | sort -V | tail -n 1 )
+            if [ "$top" = "$TAG" ]; then latest=true; else latest=false; fi
+            echo "highest version: $top; $TAG Latest: $latest"
+            gh release create "$TAG" dist/* --title "Lume ${TAG#v}" --notes-file notes.md --verify-tag --latest="$latest"
           fi

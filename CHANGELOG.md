@@ -1,5 +1,15 @@
 # Changes
 
+## Unreleased
+
+Milestone 193: a release tagged out of order leaves Latest where it is.
+
+- **Fixed:** the release workflow let GitHub mark the release it
+  published last as Latest, whatever its version: 1.11.3, tagged after
+  1.11.4, took the badge from it until it was given back by hand. A
+  release is now marked Latest only if no release already out has a
+  higher version. Nothing in the compiler or the packages changes.
+
 ## 1.11.4 — the program generator writes wrong programs, and what it found
 
 One milestone after 1.11.3 (191). `tools/lumegen` now also writes wrong
