@@ -1013,7 +1013,6 @@ impl Parser {
             self.expect_sym("]", "to close the list type")?;
             return Ok(self.type_suffix(Type::List(Box::new(inner))));
         }
-        let (tl, tc) = self.here();
         if self.eat_sym("(") {
             if self.eat_sym(")") {
                 // `() -> T` is behaviour that takes nothing
@@ -1037,9 +1036,6 @@ impl Parser {
                 return Err(self
                     .err("a tuple type needs at least two parts, like `(Int, Str)`")
                     .with_help("one type in brackets is a function type only with a result: `(Int) -> Bool`"));
-            }
-            if parts.len() > MAX_TUPLE {
-                return Err(too_long_tuple(tl, tc, parts.len()));
             }
             return Ok(self.type_suffix(Type::Tuple(parts)));
         }
@@ -2145,9 +2141,6 @@ impl Parser {
                         }
                     }
                     self.expect_sym(")", "to close the tuple")?;
-                    if items.len() > MAX_TUPLE {
-                        return Err(too_long_tuple(line, col, items.len()));
-                    }
                     return Ok(Expr::new(ExprKind::Tuple(items), line, col));
                 }
                 self.expect_sym(")", "to close the parenthesis")?;
@@ -2502,13 +2495,4 @@ fn replace_placeholders(e: &mut Expr) {
         ExprKind::Spawn(b) => walk_block(b),
         _ => {}
     }
-}
-
-// The most items a tuple holds: Rust's tuples compare, hash and print only
-// up to twelve, so a longer one Lume took could not be built.
-const MAX_TUPLE: usize = 12;
-
-fn too_long_tuple(line: usize, col: usize, n: usize) -> LumeError {
-    LumeError::new(line, col, format!("a tuple holds at most {} items, and this one has {}", MAX_TUPLE, n))
-        .with_help("give the items names: a `struct` holds as many fields as it needs")
 }

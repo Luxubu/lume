@@ -14339,6 +14339,16 @@ impl Gen {
             }
             return self.expr(&renamed);
         }
+        // a tuple longer than Rust compares, hashes and prints: it builds
+        // where only its items are read, as it did, and goes in Lume 1.12
+        if let ExprKind::Tuple(items) = &e.kind {
+            if items.len() > MAX_TUPLE && self.going_warned.insert((e.line, e.col)) {
+                self.warnings.push(
+                    LumeError::new(e.line, e.col, format!("a tuple of more than {} items is going away in Lume 1.12, and this one has {}", MAX_TUPLE, items.len()))
+                        .with_help("give the items names: a `struct` holds as many fields as it needs, and can be printed and compared, as this tuple cannot; `CHANGELOG.md` says why, under **Changing:**"),
+                );
+            }
+        }
         if let Some(text) = self.untangled_call(e)? {
             return Ok(text);
         }
@@ -18546,3 +18556,7 @@ fn block_any_stmt(b: &Block, f: &dyn Fn(&Stmt) -> bool) -> bool {
 fn block_sets(b: &Block, name: &str) -> bool {
     block_any_stmt(b, &|st| matches!(st, Stmt::Bind { name: n, .. } | Stmt::OpAssign { name: n, .. } if n == name))
 }
+
+/// The most items a tuple holds for good: Rust's tuples compare, hash and
+/// print only up to twelve.
+const MAX_TUPLE: usize = 12;

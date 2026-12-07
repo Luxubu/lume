@@ -2,7 +2,7 @@
   "name": "lume",
   "displayName": "Lume",
   "description": "Lume: syntax highlighting, errors as you type, hover, go to definition, completion, references, rename, formatting, the outline, signature help, quick fixes, inlay hints, go to type definition and workspace symbols, from `lume lsp`; run a file or its tests",
-  "version": "1.11.3",
+  "version": "1.11.4",
   "publisher": "luxubu",
   "license": "MIT OR Apache-2.0",
   "repository": {

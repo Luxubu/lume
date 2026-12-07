@@ -510,12 +510,9 @@ puts [(2, "b"), (2, "a")].max              #=> Some((2, "b"))
 ```
 
 **A tuple holds at most twelve items**, as many as one compares, hashes and
-prints by. Past that, give the items names in a `struct`:
-
-```lume-bad
-row = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
-#! a tuple holds at most 12 items, and this one has 13
-```
+prints by. Past that, give the items names in a `struct`. A longer tuple
+still builds where only its items are read, `row.12`, with a warning, until
+Lume 1.12 refuses it; printed, compared or used as a key, it never built.
 
 `<`, `<=`, `>` and `>=` compare two tuples in the same order, part by part
 ([operators](operators.md#comparison)), and a tuple holding a `Float` sorts

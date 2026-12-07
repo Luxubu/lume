@@ -117,6 +117,7 @@ rm -rf tests/stops/.lume tests/stops/shop/.lume"""
   # a form on its way out warns and still works; the suite turns on the
   # test forms, as the table of real ones is empty
   all.push(script("deprecation warnings", "LUME_DEPRECATION_TEST=1 \"$LUME\" run tests/deprecated/shout.lume; echo \"exit: $?\"; rm -rf tests/deprecated/.lume", "tests/deprecated/shout.expected"))
+  all.push(script("long tuples warned", "\"$LUME\" run tests/deprecated/tuple/long_tuple.lume; echo \"exit: $?\"; rm -rf tests/deprecated/tuple/.lume", "tests/deprecated/tuple/long_tuple.expected"))
 
   # editors: diagnostics as JSON, and the language server driven as an editor would
   all.push(script("check --json", "\"$LUME\" check examples/errors/arity.lume --json; echo \"exit: $?\"; \"$LUME\" check examples/fib.lume --json; echo \"exit: $?\"", "examples/check_json.expected"))

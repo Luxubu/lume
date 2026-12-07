@@ -1,0 +1,10 @@
+# A tuple of more than twelve items is going away in Lume 1.12: Rust's
+# tuples compare, hash and print only up to twelve, so such a tuple builds
+# only where its items are read. Until then it still works, with a warning;
+# past twelve, give the items names in a struct. (In a folder of its own:
+# the suite runs it beside shout.lume, whose check clears its .lume folder.)
+def main:
+  row = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+  puts row.0 + row.12
+  t: (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Str) = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, "x")
+  puts t.12

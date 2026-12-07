@@ -1,6 +1,0 @@
-error: a tuple holds at most 12 items, and this one has 13
-  --> examples/errors/tuple_too_long.lume:5:9
-  |
-5 |   row = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
-  |         ^
-  help: give the items names: a `struct` holds as many fields as it needs
