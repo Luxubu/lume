@@ -1,0 +1,612 @@
+# Wrong programs, on purpose: each good case lumegen writes, with one
+# change that breaks one of Lume's rules, or may (some changes turn out to
+# be harmless). The promise checked is the other half of lumegen's: what
+# Lume does not take it refuses itself, at a line and in its own words, and
+# what it takes it builds. Rust's compiler refusing what Lume took, Lume
+# crashing, or a message naming what only the compiler made is a failure.
+#
+# The changes are made to the case's lines, not its statements, so they
+# can be what no statement of lumegen's is: a `var` missing, a task
+# awaited twice, a statement moved into a task or a block, a line taken
+# out or two swapped.
+
+import lang
+import lang.Text
+
+pub struct Dice:
+  seed: Int
+
+  def roll(var self) -> Int:
+    seed = seed * 48271 % 2147483647
+    seed
+
+  def pick(var self, n: Int) -> Int = roll() % n.max(1)
+
+# The dice for case `k`'s change: the same seed and case, the same change.
+pub def dice(seed: Int, k: Int) -> Dice:
+  var d = Dice(seed: (seed * 104723 + k * 7919 + 777) % 2147483646 + 1)
+  d.roll()
+  d.roll()
+  d
+
+def one_of[T](var d: Dice, xs: [T]) -> T = xs.at(d.pick(xs.len))
+
+# A case with one change, and what kind of change it was.
+pub struct Wrong:
+  kind: Str
+  text: Text
+
+# ----- lines ----------------------------------------------------------------
+
+def indent(l: Str) -> Int = l.len - l.trim_left.len
+
+def pad(n: Int) -> Str = " ".repeat(n)
+
+def rest(s: Str, n: Int) -> Str = s.slice(n, s.len - n)
+
+def put_in(xs: [Str], i: Int, ys: [Str]) -> [Str] = xs.take(i).to_list + ys + xs.skip(i).to_list
+
+def swap(xs: [Str], i: Int, ys: [Str]) -> [Str] = xs.take(i).to_list + ys + xs.skip(i + 1).to_list
+
+def at_indent(ys: [Str], n: Int) -> [Str] = ys.map { |y| pad(n) + y }.to_list
+
+# Where the statement on line `i` ends: the first line after it not under it.
+def span_end(xs: [Str], i: Int) -> Int:
+  ind = indent(xs.at(i))
+  var j = i + 1
+  while j < xs.len and not xs.at(j).trim.empty? and indent(xs.at(j)) > ind:
+    j += 1
+  j
+
+def cut(xs: [Str], i: Int) -> [Str] = xs.take(i).to_list + xs.skip(span_end(xs, i)).to_list
+
+def single?(xs: [Str], i: Int) -> Bool = span_end(xs, i) == i + 1 and not xs.at(i).ends_with?(":")
+
+# An arm of a `match`: `Red ->`, `Some(v) -> ...`, `_ -> ...`.
+def arm?(t: Str) -> Bool =
+  t.starts_with?("_ ->") or (t[0].map { |c| c.upper? }.or(false) and t.contains?(" ->"))
+
+# A line a statement can be put before.
+def spot?(l: Str, least: Int) -> Bool:
+  t = l.trim
+  not t.empty? and indent(l) >= least and not arm?(t) and not t.starts_with?("else") and not t.starts_with?("elif")
+
+# The case's own declarations are its first lines; what is put in goes after.
+DECLS = 13
+
+def lines_where(xs: [Str], from: Int, ok: (Int) -> Bool) -> [Int] = (from...xs.len).filter { |i| ok(i) }.to_list
+
+def word?(c: Char) -> Bool = c.alnum? or c == "_" or c == "?"
+
+# Where `w` starts in `l` as a whole word, not after a `.`.
+def words_at(l: Str, w: Str) -> [Int]:
+  var out: [Int] = []
+  var from = 0
+  while from < l.len:
+    match rest(l, from).index_of(w):
+      Some(j) ->
+        at = from + j
+        before = if at == 0: " " else: l.slice(at - 1, 1)
+        after = l.slice(at + w.len, 1)
+        ok_before = not word?(before[0].or(" ")) and before != "."
+        ok_after = after.empty? or not word?(after[0].or(" "))
+        out.push(at) if ok_before and ok_after
+        from = at + 1
+      None -> from = l.len
+  out
+
+def last_at(l: Str, s: Str) -> Int?:
+  var found: Int? = None
+  var from = 0
+  while from < l.len:
+    match rest(l, from).index_of(s):
+      Some(j) ->
+        found = Some(from + j)
+        from = from + j + 1
+      None -> from = l.len
+  found
+
+def splice(l: Str, at: Int, len: Int, put: Str) -> Str = l.slice(0, at) + put + rest(l, at + len)
+
+# Where the `)` that closes the `(` at `open` is.
+def closing(l: Str, open: Int) -> Int?:
+  var depth = 0
+  var i = open
+  for ch in rest(l, open).chars:
+    depth += 1 if ch == "(" or ch == "[" or ch == "{"
+    depth -= 1 if ch == ")" or ch == "]" or ch == "}"
+    return Some(i) if depth == 0
+    i += 1
+  None
+
+# Where the commas between a call's arguments are, in `inner`.
+def top_commas(inner: Str) -> [Int]:
+  var depth = 0
+  var out: [Int] = []
+  var i = 0
+  for ch in inner.chars:
+    depth += 1 if ch == "(" or ch == "[" or ch == "{"
+    depth -= 1 if ch == ")" or ch == "]" or ch == "}"
+    out.push(i) if ch == "," and depth == 0
+    i += 1
+  out
+
+# Where calls open: a `(` right after a name.
+def call_opens(l: Str) -> [Int]:
+  var out: [Int] = []
+  var i = 0
+  var prev = " "
+  for ch in l.chars:
+    out.push(i) if ch == "(" and word?(prev[0].or(" ")) and i > indent(l)
+    prev = ch.to_s
+    i += 1
+  out
+
+# ----- where a change goes ---------------------------------------------------
+
+# The lines changed, the case's body or its methods, and the first line of
+# them a change may go on.
+struct Region:
+  lines: [Str]
+  in_m: Bool
+  from: Int
+  least: Int
+
+def region(t: Text, var d: Dice) -> Region =
+  if not t.methods.empty? and d.pick(3) == 0:
+    Region(lines: t.methods, in_m: true, from: 0, least: 4)
+  else:
+    Region(lines: t.body, in_m: false, from: DECLS, least: 2)
+
+def with_lines(t: Text, r: Region, xs: [Str]) -> Text =
+  if r.in_m: Text(k: t.k, top: t.top, methods: xs, body: t.body) else: Text(k: t.k, top: t.top, methods: t.methods, body: xs)
+
+def changed(kind: Str, t: Text, r: Region, xs: [Str]) -> Wrong? = Some(Wrong(kind: kind, text: with_lines(t, r, xs)))
+
+def spots(r: Region) -> [Int] = lines_where(r.lines, r.from, { |i| spot?(r.lines.at(i), r.least) })
+
+def singles(r: Region) -> [Int] = spots(r).filter { |i| single?(r.lines, i) }.to_list
+
+# The method line `i` of the methods is in: its first line.
+def head_of(ms: [Str], i: Int) -> Int:
+  var j = i
+  while j > 0 and not (indent(ms.at(j)) == 2 and ms.at(j).contains?("def ")):
+    j -= 1
+  j
+
+# Whether a statement on line `i` may wait: in a case, always (its function
+# is made `async` when it does); in a method, when the method is `async`.
+def may_wait?(r: Region, i: Int) -> Bool = not r.in_m or r.lines.at(head_of(r.lines, i)).trim.starts_with?("async")
+
+# ----- the changes ------------------------------------------------------------
+
+# the statements put in are many, so they get more than one turn
+KINDS = 26
+
+pub def wrong(t: Text, var d: Dice) -> Wrong?:
+  first = d.pick(KINDS)
+  for j in 0...KINDS:
+    match attempt((first + j) % KINDS, t, d):
+      Some(w) -> return Some(w)
+      None -> ()
+  None
+
+def attempt(i: Int, t: Text, var d: Dice) -> Wrong? =
+  match i:
+    0 -> drop_var(t, d)
+    1 -> drop_var_self(t, d)
+    2 -> param_changed(t, d)
+    3 -> waits_twice(t, d)
+    4 -> await_dropped(t, d)
+    5 -> wrong_literal(t, d)
+    6 -> wrong_name(t, d)
+    7 -> no_such_method(t, d)
+    8 -> argument_count(t, d)
+    9 -> question(t, d)
+    10 -> jump(t, d)
+    11 -> branch_dropped(t, d)
+    12 -> block_uses_changed(t, d)
+    13 -> list_in_own_loop(t, d)
+    14 -> loop_name_changed(t, d)
+    15 -> swapped(t, d)
+    16 -> dropped(t, d)
+    17 -> into_task(t, d)
+    18 -> into_kept(t, d)
+    19 -> into_block(t, d)
+    20 -> not_a_place(t, d)
+    21 -> into_loop(t, d)
+    _ -> snippet(t, d)
+
+def drop_var(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = lines_where(xs, 0, { |i| xs.at(i).trim.starts_with?("var ") or xs.at(i).trim.starts_with?("for var ") })
+  return None if is.empty?
+  i = one_of(d, is)
+  l = xs.at(i)
+  tl = l.trim
+  now = if tl.starts_with?("var "): rest(tl, 4) else: "for " + rest(tl, 8)
+  changed("a `var` taken out", t, r, swap(xs, i, [pad(indent(l)) + now]))
+
+def drop_var_self(t: Text, var d: Dice) -> Wrong?:
+  ms = t.methods
+  is = lines_where(ms, 0, { |i| ms.at(i).contains?("(var self") })
+  return None if is.empty?
+  i = one_of(d, is)
+  Some(Wrong(kind: "`var self` taken out", text: Text(k: t.k, top: t.top, methods: swap(ms, i, [ms.at(i).replace("(var self", "(self")]), body: t.body)))
+
+def param_changed(t: Text, var d: Dice) -> Wrong?:
+  ms = t.methods
+  is = lines_where(ms, 0, { |i| ms.at(i).contains?("(var self, ") })
+  return None if is.empty?
+  i = one_of(d, is)
+  head = ms.at(i)
+  inner = rest(head, head.index_of("(var self, ").or(0) + 11)
+  params = inner.slice(0, inner.index_of("):").or(inner.len)).split(", ").to_list
+  p = one_of(d, params)
+  name = p.split(": ").to_list.at(0)
+  ty = p.split(": ").to_list.at(1)
+  change = match ty:
+    "Int" -> "#{name} += 1"
+    "Str" -> "#{name} += \"z\""
+    "[Int]" -> "#{name}.push(1)"
+    _ -> "#{name}.push(\"z\")"
+  Some(Wrong(kind: "a parameter changed", text: Text(k: t.k, top: t.top, methods: put_in(ms, i + 1, ["    " + change]), body: t.body)))
+
+def waits_twice(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = singles(r).filter { |i| xs.at(i).contains?("await ") }.to_list
+  return None if is.empty?
+  i = one_of(d, is)
+  changed("a line that waits, twice", t, r, put_in(xs, i + 1, [xs.at(i)]))
+
+def await_dropped(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = lines_where(xs, 0, { |i| xs.at(i).contains?("await ") })
+  return None if is.empty?
+  i = one_of(d, is)
+  l = xs.at(i)
+  at = l.index_of("await ").or(0)
+  changed("an `await` taken out", t, r, swap(xs, i, [splice(l, at, 6, "")]))
+
+TEXTS = ["\"a\"", "\"b\"", "\"zz\"", "\"q\"", "\"ab\"", "\"x\"", "\"c\"", "\"p\"", "\"r\"", "\"i\"", "\"bag\"", "\"e\""]
+
+def wrong_literal(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  # a number made a string, or a string a number
+  var found: [(Int, Int, Int, Str)] = []
+  for i in r.from...xs.len:
+    l = xs.at(i)
+    var j = 0
+    var prev = " "
+    for ch in l.chars:
+      if ch.digit? and not word?(prev[0].or(" ")) and prev != ".":
+        found.push((i, j, 1, "\"9\""))
+      prev = ch.to_s
+      j += 1
+    for lit in TEXTS:
+      match l.index_of(lit):
+        Some(at) -> found.push((i, at, lit.len, "7"))
+        None -> ()
+  return None if found.empty?
+  (i, at, len, put) = one_of(d, found)
+  changed("a value of the wrong type", t, r, swap(xs, i, [splice(xs.at(i), at, len, put)]))
+
+# Names of one type, and one of another to put in their place.
+SWAPS = [("x", "s"), ("s", "x"), ("ns", "ws"), ("ws", "ns"), ("c", "b"), ("b", "c"), ("cs", "ns"), ("l", "x"), ("o", "x"), ("r", "o"), ("zs", "cs"), ("m", "ns"), ("nums", "items"), ("items", "nums"), ("cells", "items"), ("name", "nums"), ("light", "name")]
+
+def wrong_name(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  var found: [(Int, Int, Str, Str)] = []
+  for i in r.from...xs.len:
+    for pair in SWAPS:
+      for at in words_at(xs.at(i), pair.0):
+        found.push((i, at, pair.0, pair.1))
+  return None if found.empty?
+  (i, at, was, now) = one_of(d, found)
+  changed("a name of another type", t, r, swap(xs, i, [splice(xs.at(i), at, was.len, now)]))
+
+def no_such_method(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  var found: [(Int, Int)] = []
+  for i in r.from...xs.len:
+    l = xs.at(i)
+    var j = 0
+    var prev = " "
+    var after_dot = false
+    for ch in l.chars:
+      # the end of a name after a `.`
+      if after_dot and not word?(ch):
+        found.push((i, j))
+        after_dot = false
+      after_dot = true if prev == "." and ch.lower?
+      prev = ch.to_s
+      j += 1
+    found.push((i, l.len)) if after_dot
+  return None if found.empty?
+  (i, at) = one_of(d, found)
+  changed("a method that is not there", t, r, swap(xs, i, [splice(xs.at(i), at, 0, "_x")]))
+
+def argument_count(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  var found: [(Int, Int, Int)] = []
+  for i in r.from...xs.len:
+    l = xs.at(i)
+    for open in call_opens(l):
+      match closing(l, open):
+        Some(close) -> found.push((i, open, close)) if close > open + 1
+        None -> ()
+  return None if found.empty?
+  (i, open, close) = one_of(d, found)
+  l = xs.at(i)
+  inner = l.slice(open + 1, close - open - 1)
+  now = if d.pick(2) == 0:
+    inner + ", 1"
+  else:
+    commas = top_commas(inner)
+    if commas.empty?: "" else: inner.slice(0, commas.at(commas.len - 1))
+  changed("an argument too many, or one too few", t, r, swap(xs, i, [splice(l, open + 1, close - open - 1, now)]))
+
+def question(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  var found: [(Int, Int)] = []
+  for i in r.from...xs.len:
+    l = xs.at(i)
+    var j = 0
+    for ch in l.chars:
+      found.push((i, j + 1)) if ch == ")" and l.slice(j + 1, 1) != "?"
+      j += 1
+  return None if found.empty?
+  (i, at) = one_of(d, found)
+  changed("`?` where nothing fails", t, r, swap(xs, i, [splice(xs.at(i), at, 0, "?")]))
+
+def jump(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = spots(r)
+  return None if is.empty?
+  i = one_of(d, is)
+  word = one_of(d, ["break", "next", "return", "return 1"])
+  changed("a `#{word}`", t, r, put_in(xs, i, [pad(indent(xs.at(i))) + word]))
+
+def branch_dropped(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  # an arm with another beside it, or an `else:`
+  is = lines_where(xs, r.from, { |i| (arm?(xs.at(i).trim) and ((i + 1)...xs.len).any? { |j| indent(xs.at(j)) == indent(xs.at(i)) and arm?(xs.at(j).trim) }) or xs.at(i).trim == "else:" })
+  return None if is.empty?
+  changed("a match arm or an `else` taken out", t, r, cut(xs, one_of(d, is)))
+
+def block_uses_changed(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  var found: [(Int, [Str])] = []
+  for i in r.from...xs.len:
+    l = xs.at(i)
+    tl = l.trim
+    ind = indent(l)
+    # `p.bump_by { |v| ... }`: the block reads `p`
+    match tl.index_of(".bump_by { |"):
+      Some(at) ->
+        p = tl.slice(0, at)
+        match last_at(l, " }"):
+          Some(end) -> found.push((i, [splice(l, end, 0, " + #{p}.n")]))
+          None -> ()
+      None -> ()
+    if tl.starts_with?("grow_with("):
+      match closing(tl, 9):
+        Some(close) ->
+          p = tl.slice(10, close - 10)
+          match last_at(l, " }"):
+            Some(end) -> found.push((i, [splice(l, end, 0, " + #{p}.len")]))
+            None -> ()
+        None -> ()
+    if tl.contains?("remap do |"):
+      at = tl.index_of("remap do |").or(0)
+      p = if at == 0: "" else: tl.slice(0, at)
+      read = if p.empty?: "nums.len" else: "#{p}nums.len"
+      found.push((i, [l, pad(ind + 2) + "puts(#{read})"]))
+  return None if found.empty?
+  (i, now) = one_of(d, found)
+  changed("a block that uses what its call changes", t, r, xs.take(i).to_list + now + xs.skip(i + 1).to_list)
+
+def loop_header(tl: Str) -> (Str, Str, Bool)?:
+  # `for v in p:` or `for var v in p:`, where `p` is a place: its name, the
+  # place, and whether it is `for var`
+  return None if not tl.starts_with?("for ") or not tl.ends_with?(":")
+  each = tl.starts_with?("for var ")
+  head = rest(tl, if each: 8 else: 4)
+  parts = head.slice(0, head.len - 1).split(" in ").to_list
+  return None if parts.len != 2
+  p = parts.at(1)
+  return None if p.contains?(" ") or p.contains?("(") or p.contains?("[") and not p.ends_with?("]")
+  Some((parts.at(0), p, each))
+
+def list_in_own_loop(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  var found: [(Int, Str)] = []
+  for i in r.from...xs.len:
+    match loop_header(xs.at(i).trim):
+      Some((_, p, each)) ->
+        found.push((i, "puts(#{p}.len)"))
+        found.push((i, if each: "puts(#{p})" else: "#{p}.push(#{p}.at(0))"))
+      None -> ()
+  return None if found.empty?
+  (i, line) = one_of(d, found)
+  changed("a list used in its own loop", t, r, put_in(xs, i + 1, [pad(indent(xs.at(i)) + 2) + line]))
+
+def loop_name_changed(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = lines_where(xs, r.from, { |i| xs.at(i).trim.starts_with?("for ") and not xs.at(i).trim.starts_with?("for var ") and xs.at(i).trim.contains?(" in ") })
+  return None if is.empty?
+  i = one_of(d, is)
+  names = rest(xs.at(i).trim, 4).split(" in ").to_list.at(0).split(", ").to_list
+  line = if names.len == 2: "#{names.at(0)} += 1" else: "#{names.at(0)} = #{names.at(0)}"
+  changed("a loop's name changed", t, r, put_in(xs, i + 1, [pad(indent(xs.at(i)) + 2) + line]))
+
+def swapped(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = singles(r).filter { |i| i + 1 < xs.len and single?(xs, i + 1) and spot?(xs.at(i + 1), r.least) and indent(xs.at(i + 1)) == indent(xs.at(i)) }.to_list
+  return None if is.empty?
+  i = one_of(d, is)
+  changed("two lines swapped", t, r, xs.take(i).to_list + [xs.at(i + 1), xs.at(i)] + xs.skip(i + 2).to_list)
+
+def dropped(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = lines_where(xs, 0, { |i| spot?(xs.at(i), r.least) })
+  return None if is.empty?
+  changed("a statement taken out", t, r, cut(xs, one_of(d, is)))
+
+def into_task(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = singles(r)
+  return None if is.empty?
+  i = one_of(d, is)
+  s = xs.at(i).trim
+  waits = if may_wait?(r, i): ["puts(await wt)"] else: []
+  changed("a statement moved into a task", t, r, swap(xs, i, at_indent(["wt = spawn:", "  " + s, "  0"] + waits, indent(xs.at(i)))))
+
+def into_kept(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = singles(r)
+  return None if is.empty?
+  i = one_of(d, is)
+  s = xs.at(i).trim
+  changed("a statement moved into a kept block", t, r, swap(xs, i, at_indent(["wk: (Int) -> () = { |wv| #{s} }", "wk(1)"], indent(xs.at(i)))))
+
+def into_block(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = singles(r)
+  return None if is.empty?
+  i = one_of(d, is)
+  s = xs.at(i).trim
+  heads = if r.in_m:
+    [("each_num do |wv|", false), ("each_item do |wv|", false), ("each_of([1]) do |wv|", false), ("twice_do do", false), ("remap do |wv|", true), ("cells[0].bump_by do |wv|", true), ("grow_with(nums) do |wv|", true)]
+  else:
+    [("each_of([1]) do |wv|", false), ("times(2) do |wv|", false), ("twice_do do", false), ("b.each_num do |wv|", false), ("b.each_item do |wv|", false), ("b.remap do |wv|", true), ("c.bump_by do |wv|", true), ("cs[0].bump_by do |wv|", true), ("grow_with(ns) do |wv|", true)]
+  (head, gives) = one_of(d, heads)
+  lines = [head, "  " + s] + (if gives: ["  wv"] else: [])
+  changed("a statement moved into a block", t, r, swap(xs, i, at_indent(lines, indent(xs.at(i)))))
+
+def into_loop(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = singles(r)
+  return None if is.empty?
+  i = one_of(d, is)
+  changed("a statement moved into a loop", t, r, swap(xs, i, at_indent(["for wv in [1, 2]:", "  " + xs.at(i).trim], indent(xs.at(i)))))
+
+def not_a_place(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  var found: [(Int, Int, Int)] = []
+  for i in r.from...xs.len:
+    l = xs.at(i)
+    for f in ["grow(", "fill(", "add_job(", "grow_with("]:
+      for at in words_at(l, f.slice(0, f.len - 1)):
+        open = at + f.len - 1
+        match closing(l, open):
+          Some(close) ->
+            inner = l.slice(open + 1, close - open - 1)
+            commas = top_commas(inner)
+            end = if commas.empty?: inner.len else: commas.at(0)
+            found.push((i, open + 1, end)) if end > 0
+          None -> ()
+  return None if found.empty?
+  (i, from, len) = one_of(d, found)
+  l = xs.at(i)
+  a = l.slice(from, len)
+  changed("a `var` argument that is not a place", t, r, swap(xs, i, [splice(l, from, len, "(#{a} + #{a})")]))
+
+# ----- statements put in ------------------------------------------------------
+
+# `#{`, written into a program
+H = r"#{"
+
+def snippet(t: Text, var d: Dice) -> Wrong?:
+  r = region(t, d)
+  xs = r.lines
+  is = spots(r) + (if r.in_m: [] else: [xs.len])
+  return None if is.empty?
+  i = one_of(d, is)
+  ind = if i < xs.len: indent(xs.at(i)) else: 2
+  k = t.k
+  waits = may_wait?(r, i)
+  (kind, lines, top) = if r.in_m: in_method(d, waits, k) else: in_case(d, k)
+  w = with_lines(t, r, put_in(xs, i, at_indent(lines, ind)))
+  return Some(Wrong(kind: kind, text: Text(k: w.k, top: w.top + top, methods: w.methods, body: w.body))) if not top.empty?
+  Some(Wrong(kind: kind, text: w))
+
+def in_case(var d: Dice, k: Int) -> (Str, [Str], [Str]):
+  match d.pick(14):
+    0 ->
+      tops = [
+        ["struct Hold#{k}:", "  t: Task[Int]"],
+        ["enum May#{k}:", "  Has(t: Task[Int])", "  Not"],
+        ["struct Box#{k}[T]:", "  v: T"],
+      ]
+      j = d.pick(3)
+      uses = [
+        ["wh = Hold#{k}(t: start(1))", "puts(await wh.t)"],
+        ["wh = May#{k}.Has(start(2))", "match wh:", "  Has(t) -> puts(await t)", "  Not -> puts(0)"],
+        ["wh = Box#{k}(v: start(3))", "puts(await wh.v)"],
+      ]
+      ("a task kept in a type", uses.at(j), tops.at(j))
+    1 -> ("a block that waits", one_of(d, [["puts(ns.map { |v| await start(v) }.to_list)"], ["each_of(ns) do |v|", "  puts(await start(v))"], ["wk: (Int) -> Int = { |v| await start(v) }", "puts(wk(1))"], ["b.each_num { |v| puts(await start(v)) }"], ["twice_do do", "  x += await start(1)"]]), [])
+    2 -> ("an `async def` called without `await`", one_of(d, [["puts(job_or(3))"], ["wv = job_or(3)", "puts(wv.or(0))"], ["puts(start(1) + 1)"], ["for wv in counted(ns):", "  puts(await wv)"]]), [])
+    3 -> ("a task used after it is waited for", one_of(d, [["wt = start(2)", "puts(await wt)", "puts(await wt)"], ["wts = jobs([1, 2])", "puts(await wts)", "puts(await wts)"], ["wt = start(2)", "wu = wt", "puts(await wt)"], ["wt = start(2)", "wts = [wt]", "puts(await wt)"], ["wt = start(2)", "puts(await [wt, wt])"], ["wt = start(2)", "for wv in ns:", "  puts(await wt)"], ["wt = start(2)", "wu = spawn: await wt", "puts(await wt + await wu)"], ["var wts: [Task[Int]] = []", "wt = start(1)", "wts.push(wt)", "wts.push(wt)", "puts(await wts)"]]), [])
+    4 -> ("a kept block that changes what it uses", one_of(d, [["wk: (Int) -> () = { |v| ns.push(v) }", "wk(1)", "puts(ns)"], ["wk: (Int) -> Int = { |v| v + x }", "x += 1", "puts(wk(1))"], ["wfs: [(Int) -> Int] = [{ |v| v + b.total }]", "b.nums.push(1)", "puts(wfs.at(0)(1))"], ["wk: (Int) -> () = { |v| b.add(\"" + H + "v}\") }", "wk(2)", "puts(b)"], ["wk: (Int) -> () = { |v| c.bump(v) }", "wk(2)", "puts(c)"]]), [])
+    5 -> ("a task that changes what it uses", one_of(d, [["wt = spawn: ns.push(1)", "await wt"], ["wt = spawn:", "  x += 1", "  x", "puts(await wt)"], ["wt = spawn: b.add(\"z\")", "await wt", "puts(b)"], ["wt = spawn: cs[0].bump(1)", "await wt"], ["wt = spawn: grow(ns, 1)", "await wt", "puts(ns)"]]), [])
+    6 -> ("a block that uses what its call changes", one_of(d, [["b.remap { |v| v + b.nums.len }"], ["grow_with(ns) { |v| v + ns.len }"], ["cs[0].bump_by { |v| v + cs[0].n }"], ["c.bump_by { |v| v + c.size }"], ["grow_with(b.nums) { |v| v + b.total }"], ["b.remap do |v|", "  b.add(\"z\")", "  v"], ["grow_with(ns) do |v|", "  ns.push(v)", "  v"], ["cs[0].bump_by { |v| v + cs.len }"], ["b.cells[0].bump_by { |v| v + b.nums.len }"], ["b.cells[0].bump_by { |v| v + b.cells[1].n }"], ["cs[1].bump_by { |v| v + cs[0].n }"]]), [])
+    7 -> ("a block that changes what its call reads", one_of(d, [["b.each_num { |v| b.nums.push(v) }"], ["b.each_item { |w| b.add(w) }"], ["each_of(ns) do |v|", "  ns.push(v)"], ["each_of(b.items) do |w|", "  b.add(w)"], ["b.each_num { |v| b = Bag(name: \"n\", items: [], nums: [], cells: [], light: Light.Red) }"], ["each_of(cs) do |wc|", "  cs[0].bump(wc.n)"], ["puts(map_all(ns) { |v| ns.len + v })"], ["puts(fold_all(ns, 0) { |a, v| a + ns.sum + v })"]]), [])
+    8 -> ("an argument that reads what the call changes", one_of(d, [["fill(ws, ws)"], ["grow(ns, ns.len)"], ["b.add_all(b.items)"], ["cs[0].bump(cs[0].n)"], ["b.cells[0].bump(b.cells.len)"], ["grow(b.nums, b.total)"], ["b.add(b.name)"], ["c.bump(c.grow_by(1))"], ["b.add_all(b.items + b.items)"]]), [])
+    9 -> ("a loop that changes or uses its own list", one_of(d, [["for v in ns:", "  ns.push(v)"], ["for v in b.nums:", "  b.nums.push(v)"], ["for v in b.cells:", "  b.add(v.tag)"], ["for var v in cs:", "  puts(cs.len)"], ["for var v in cs:", "  v.bump(cs.len)"], ["for var v in b.cells:", "  b.add(v.tag)"], ["for var v in ns:", "  v += ns.len"], ["for v in ns:", "  v += 1"], ["for i, w in ws.enumerate:", "  i = 0"], ["for v in cs:", "  v.bump(1)"]]), [])
+    10 -> ("`?` where nothing fails", one_of(d, [["puts(half(4)?)"], ["wv = first_big(ns, 1)?"], ["puts(o?)"], ["puts(r?)"]]), [])
+    11 -> ("a match missing a case", one_of(d, [["match l:", "  Red -> puts(1)", "  Green -> puts(2)"], ["match o:", "  Some(v) -> puts(v)"], ["match r:", "  Ok(v) -> puts(v)"], ["wv = match l:", "  Red -> 1", "  Blue(n) -> n"]]), [])
+    12 -> ("a value of the wrong type", one_of(d, [["x = \"a\""], ["s = 1"], ["ns.push(\"a\")"], ["ws.push(1)"], ["c = b"], ["zs.push(1)"], ["b.add(1)"], ["l = Light.Blue(\"a\")"], ["m[\"k\"] = [\"a\"]"], ["o = 1"], ["r = 1"], ["x = o"], ["x += o"], ["puts(x + s)"], ["cs[0] = c.n"], ["wk: (Int) -> Int = { |v| \"" + H + "v}\" }"]]), [])
+    _ -> ("something not to be changed, changed", one_of(d, [["wy = 1", "wy += 1"], ["wy = [1]", "wy.push(2)"], ["wy = Cell(1, \"a\")", "wy.bump(1)"], ["wy = b", "wy.add(\"z\")"], ["wy = c", "wy.n = 2"], ["wy = cs", "wy[0].bump(1)"], ["adder(1) = adder(2)"]]), [])
+
+def in_method(var d: Dice, waits: Bool, k: Int) -> (Str, [Str], [Str]):
+  match d.pick(9):
+    0 -> ("a kept block that uses `self`", one_of(d, [["wk: (Int) -> Int = { |v| v + nums.len }", "puts(wk(1))"], ["wk: (Int) -> Int = { |v| v + total }", "puts(wk(1))"], ["wk: (Int) -> Int = { |v| v + self.size }", "puts(wk(1))"], ["wrs = [Rule(name: \"r\", check: { |v| v + nums.sum })]", "puts(wrs.at(0).run(1))"], ["wk = compose(adder(1), { |v| v + items.len })", "puts(wk(1))"], ["wk: (Int) -> () = { |v| nums.push(v) }", "wk(1)"], ["wfs: [(Int) -> Int] = [{ |v| v + total }]", "puts(wfs.at(0)(2))"]]), [])
+    1 ->
+      (body, value) = one_of(d, [(["wt = spawn: nums.len"], "wt"), (["wt = spawn: total"], "wt"), (["wt = spawn: self.size"], "wt"), (["wt = spawn:", "  add(\"z\")", "  1"], "wt"), (["wt = spawn: fold_all(nums, 0) { |a, v| a + v }"], "wt"), (["wt = spawn: grow_by(1)"], "wt")])
+      ("`self` in a task", body + (if waits: ["puts(await #{value})"] else: []), [])
+    2 -> ("a block that uses what its call changes", one_of(d, [["remap { |v| v + nums.len }"], ["remap { |v| v + total }"], ["remap do |v|", "  add(\"z\")", "  v"], ["grow_with(nums) { |v| v + nums.len }"], ["cells[0].bump_by { |v| v + cells.len }"], ["cells[0].bump_by { |v| v + total }"], ["cells[0].bump_by { |v| v + nums.len }"], ["each_item { |w| remap { |v| v + w.len } }"], ["cells[0].bump_by { |v| v + grow_by(1) }"]]), [])
+    3 -> ("a block that changes what its call reads", one_of(d, [["each_num { |v| add(\"" + H + "v}\") }"], ["each_num { |v| nums.push(v) }"], ["each_item { |w| items.push(w) }"], ["each_of(cells) do |wc|", "  cells[0].bump(wc.n)"], ["each_of(nums) do |v|", "  grow_by(v)"], ["twice_do do", "  add(\"t\")"]]), [])
+    4 -> ("a loop that changes or uses its own list", one_of(d, [["for v in nums:", "  nums.push(v)"], ["for v in cells:", "  add(v.tag)"], ["for var v in cells:", "  v.bump(cells.len)"], ["for var v in cells:", "  v.bump(total)"], ["for var v in nums:", "  v += size"], ["for var v in items:", "  add(v)"]]), [])
+    5 -> ("a block that waits", if waits: ["puts(nums.map { |v| await start(v) }.to_list)"] else: ["wv = start(1)", "puts(await wv)"], [])
+    6 -> ("`?` where nothing fails", one_of(d, [["puts(half(4)?)"], ["wv = first_big(nums, 1)?"]]), [])
+    7 -> ("something not to be changed, changed", one_of(d, [["wy = items", "wy.push(\"a\")"], ["self = self"], ["wy = cells", "wy[0].bump(1)"]]), [])
+    _ -> ("a value of the wrong type", one_of(d, [["nums.push(\"a\")"], ["name = 1"], ["light = 1"], ["add(1)"], ["items = nums"], ["cells[0] = 1"]]), [])
+
+# ----- making a wrong case smaller ----------------------------------------------
+
+# `t` with one statement taken out, of its body or its methods, or one of
+# its methods taken out whole: the big steps first, a method, then a
+# statement of the body's own, then one inside another.
+pub def smaller(t: Text) -> [Text]:
+  var out: [Text] = []
+  for i in 0...t.methods.len:
+    out.push(Text(k: t.k, top: t.top, methods: cut(t.methods, i), body: t.body)) if indent(t.methods.at(i)) == 2 and spot?(t.methods.at(i), 2)
+  for i in 0...t.body.len:
+    out.push(Text(k: t.k, top: t.top, methods: t.methods, body: cut(t.body, i))) if indent(t.body.at(i)) == 2 and spot?(t.body.at(i), 2)
+  for i in 0...t.body.len:
+    out.push(Text(k: t.k, top: t.top, methods: t.methods, body: cut(t.body, i))) if indent(t.body.at(i)) > 2 and spot?(t.body.at(i), 2)
+  for i in 0...t.methods.len:
+    out.push(Text(k: t.k, top: t.top, methods: cut(t.methods, i), body: t.body)) if indent(t.methods.at(i)) > 2 and spot?(t.methods.at(i), 2)
+  out

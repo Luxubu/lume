@@ -1,0 +1,7 @@
+# A block is a plain function, called by what it is given to, so it cannot
+# wait, even in an `async def`. Lume took the `await`, and rustc refused it.
+def double(n: Int) -> Task[Int] = spawn: n * 2
+
+async def main:
+  ns = [1, 2, 3]
+  puts ns.map { |n| await double(n) }.to_list

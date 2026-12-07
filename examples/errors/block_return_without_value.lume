@@ -1,0 +1,10 @@
+# `return` in a block ends the block, and what it ends it with is what the
+# block gives back: here an `Int`. Lume did not check it, and rustc refused
+# a bare `return` in a block that gives back a value.
+def remap(xs: [Int], f: (Int) -> Int) -> [Int] = xs.map { |x| f(x) }.to_list
+
+def main:
+  doubled = remap([1, 2, 3]) do |x|
+    return if x > 2
+    x * 2
+  puts doubled

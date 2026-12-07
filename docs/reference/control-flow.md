@@ -315,6 +315,45 @@ def main:
   puts cells.map(_.n)    #=> [3, 4]
 ```
 
+**Nor can it use what holds the list.** Walking `b.cells`, the body may read
+or change `b.log` beside it, but not `b` itself, nor call a method of `b`'s
+that changes it, and in a method that walks a field it cannot replace `self`:
+
+```lume-bad
+struct Cell:
+  n: Int
+
+struct Bag:
+  cells: [Cell]
+  log: [Str]
+
+  def add(var self, s: Str):
+    log.push(s)
+
+def main:
+  var b = Bag(cells: [Cell(n: 1)], log: [])
+  for var c in b.cells:
+    c.n += 1
+    b.add("grew")
+#! so the loop cannot also use `b.cells`, or `b`, which holds it
+```
+
+```lume
+struct Cell:
+  n: Int
+
+struct Bag:
+  cells: [Cell]
+  log: [Str]
+
+def main:
+  var b = Bag(cells: [Cell(n: 1)], log: [])
+  for var c in b.cells:
+    c.n += 1
+    b.log.push("grew")
+  puts b.log    #=> ["grew"]
+```
+
 A block method whose block changes the list it walks — `xs.each { |x|
 xs.push(x) }` — walks a copy, as `for` does.
 

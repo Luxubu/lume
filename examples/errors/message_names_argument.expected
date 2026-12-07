@@ -1,0 +1,6 @@
+error: `.push` on a `[Str]` takes a `Str`, but this is an `Int`
+  --> examples/errors/message_names_argument.lume:9:26
+  |
+9 |     items.push(cells.len + 1)
+  |                          ^
+  help: write `"#{(cells.len + 1)}"` or `(cells.len + 1).to_s`

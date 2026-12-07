@@ -1,0 +1,6 @@
+error: this block gives back an `Int`, so its `return` needs one
+  --> examples/errors/block_return_without_value.lume:8:5
+  |
+8 |     return if x > 2
+  |     ^
+  help: write `return` with the value the block gives back here

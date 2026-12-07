@@ -1,0 +1,4 @@
+Bag(cells: [Cell(n: 12), Cell(n: 13)], nums: [15], best: Some(7))
+[3, 5]
+{"a": Some(3)}
+exit: 0

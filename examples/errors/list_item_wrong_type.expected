@@ -1,0 +1,6 @@
+error: the items of this list are an `Int`, but this is a `Str`
+  --> examples/errors/list_item_wrong_type.lume:5:11
+  |
+5 |   ns[0] = "one"
+  |           ^
+  help: parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`

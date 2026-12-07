@@ -1,0 +1,9 @@
+# What is added to a field with `+=` is what `+` takes with the field's
+# type. Lume did not check it, and rustc refused it.
+struct Counter:
+  n: Int
+
+def main:
+  var c = Counter(n: 1)
+  c.n += "two"
+  puts c

@@ -47,6 +47,17 @@ impl LumeError {
         self
     }
 
+    /// The error with names the compiler made put back as the program
+    /// wrote them: a value worked out before a call is named `__arg1`, and
+    /// a message about it says what it was.
+    pub fn renamed(mut self, names: &[(String, String)]) -> Self {
+        for (made, written) in names {
+            self.msg = self.msg.replace(made.as_str(), written);
+            self.help = self.help.map(|h| h.replace(made.as_str(), written));
+        }
+        self
+    }
+
     /// Render the error the way the CLI prints it, with the offending source
     /// line and a caret under the column.
     pub fn render(&self, file: &str, src: &str) -> String {

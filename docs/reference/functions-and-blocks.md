@@ -440,6 +440,42 @@ puts [1, 2, 3].map { |x| x * 2 }    #=> [2, 4, 6]
 puts x                              #=> 5
 ```
 
+## `await` and `return` inside a block
+
+**A block cannot wait.** It is a plain function, called by what it is handed
+to, so `await` inside one is refused, in an `async def` too. Wait before the
+call, or walk the items with a `for` loop, which can:
+
+```lume-bad
+def double(n: Int) -> Task[Int] = spawn: n * 2
+
+async def main:
+  puts [1, 2].map { |n| await double(n) }.to_list
+#! `await` cannot be inside a block
+```
+
+```lume
+def double(n: Int) -> Task[Int] = spawn: n * 2
+
+async def main:
+  puts await [1, 2].map { |n| double(n) }.to_list    #=> [2, 4]
+```
+
+**`return` in a block ends the block, not the function**, and Lume warns
+that it does. What it ends it with is what the block gives back: a block
+that gives back an `Int` needs `return` with one, and one that gives back
+nothing takes `return` alone:
+
+```lume-bad
+def remap(xs: [Int], f: (Int) -> Int) -> [Int] = xs.map { |x| f(x) }.to_list
+
+def main:
+  puts remap([1, 2]) do |x|
+    return if x > 1
+    x
+#! this block gives back an `Int`, so its `return` needs one
+```
+
 ## `?` inside a block
 
 > Reviewers guessed at this across rounds. The answer is narrow.

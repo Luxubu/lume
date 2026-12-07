@@ -1,0 +1,5 @@
+# `at` takes a position, an `Int`. Lume did not check the argument of a
+# list's built-in `at`, and rustc refused it.
+def main:
+  words = ["a", "b"]
+  puts words.at("1")

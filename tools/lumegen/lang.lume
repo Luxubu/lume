@@ -544,27 +544,48 @@ def method_text(md: Method) -> [Str]:
   head = "  #{if md.waits: "async " else: ""}def #{md.name}(" + (["var self"] + params).join(", ") + "):"
   [head] + block_text(md.body, "  ", true)
 
+# A case as the lines it adds to a program: declarations of its own (none,
+# but a wrong program's may have some), its methods of `Bag`, and its
+# function's body.
+pub struct Text:
+  k: Int
+  top: [Str]
+  methods: [Str]
+  body: [Str]
+
+pub def text_of(c: Case) -> Text:
+  var ms: [Str] = []
+  for md in c.methods:
+    ms.push("")
+    for l in method_text(md):
+      ms.push(l)
+  Text(k: c.k, top: [], methods: ms, body: stmts_text(c.body, "  ", false))
+
 # The whole program: the shared types, `Bag` with every case's methods, a
 # function for each case, and `main` calling each in turn.
-pub def program(cases: [Case]) -> Str:
+pub def program(cases: [Case]) -> Str = program_text(cases.map { |c| text_of(c) }.to_list)
+
+pub def program_text(ts: [Text]) -> Str:
   var lines: [Str] = [preamble(), "struct Bag:", "  name: Str", "  items: [Str]", "  nums: [Int]", "  cells: [Cell]", "  light: Light", "", "  def add(var self, x: Str):", "    items.push(x)", "", "  def add_all(var self, xs: [Str]):", "    for x in xs:", "      items.push(x)", "", "  def total -> Int = nums.sum + cells.map { |c| c.n }.sum", "", "  def size -> Int = items.len", "", "  def grow_by(var self, k: Int) -> Int:", "    nums.push(k)", "    nums.len", "", "  def each_num(f: (Int) -> ()):", "    for n in nums:", "      f(n)", "", "  def each_item(f: (Str) -> ()):", "    for s in items:", "      f(s)", "", "  def remap(var self, f: (Int) -> Int):", "    var out: [Int] = []", "    for n in nums:", "      out.push(f(n))", "    nums = out"]
-  for c in cases:
-    for md in c.methods:
+  for t in ts:
+    for l in t.methods:
+      lines.push(l)
+  for t in ts:
+    if not t.top.empty?:
       lines.push("")
-      for l in method_text(md):
+      for l in t.top:
         lines.push(l)
-  for c in cases:
-    body = stmts_text(c.body, "  ", false)
+  for t in ts:
     lines.push("")
-    lines.push(if waits?(body): "async def case_#{c.k}:" else: "def case_#{c.k}:")
-    lines.push("  puts \"== case #{c.k}\"")
-    for l in body:
+    lines.push(if waits?(t.body): "async def case_#{t.k}:" else: "def case_#{t.k}:")
+    lines.push("  puts \"== case #{t.k}\"")
+    for l in t.body:
       lines.push(l)
   # `main` is async whether or not a case is, as `start` spawns
   lines.push("")
   lines.push("async def main:")
-  for c in cases:
-    lines.push(if waits?(stmts_text(c.body, "  ", false)): "  await case_#{c.k}()" else: "  case_#{c.k}()")
+  for t in ts:
+    lines.push(if waits?(t.body): "  await case_#{t.k}()" else: "  case_#{t.k}()")
   lines.join("\n") + "\n"
 
 # Whether a case's lines start or wait for a task: its function is then an

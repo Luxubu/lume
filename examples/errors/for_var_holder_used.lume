@@ -1,0 +1,19 @@
+# `for var` lends the list to the loop to change its items, so the loop
+# cannot use what holds the list either: here `b`, which holds `b.cells`.
+# Lume checked only reads of the list itself, and rustc refused the rest.
+struct Cell:
+  n: Int
+
+struct Bag:
+  cells: [Cell]
+  log: [Str]
+
+  def add(var self, s: Str):
+    log.push(s)
+
+def main:
+  var b = Bag(cells: [Cell(n: 1)], log: [])
+  for var c in b.cells:
+    c.n += 1
+    b.add("grew")
+  puts b

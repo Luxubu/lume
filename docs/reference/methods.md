@@ -509,6 +509,14 @@ puts [(2, "b"), (1, "z"), (2, "a")].sort   #=> [(1, "z"), (2, "a"), (2, "b")]
 puts [(2, "b"), (2, "a")].max              #=> Some((2, "b"))
 ```
 
+**A tuple holds at most twelve items**, as many as one compares, hashes and
+prints by. Past that, give the items names in a `struct`:
+
+```lume-bad
+row = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13)
+#! a tuple holds at most 12 items, and this one has 13
+```
+
 `<`, `<=`, `>` and `>=` compare two tuples in the same order, part by part
 ([operators](operators.md#comparison)), and a tuple holding a `Float` sorts
 like any other:

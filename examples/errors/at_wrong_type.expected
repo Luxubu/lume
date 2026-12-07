@@ -1,0 +1,6 @@
+error: `.at` on a `[Str]` takes an `Int`, but this is a `Str`
+  --> examples/errors/at_wrong_type.lume:5:17
+  |
+5 |   puts words.at("1")
+  |                 ^
+  help: parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`

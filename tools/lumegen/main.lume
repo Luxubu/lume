@@ -7,12 +7,19 @@
 #       cases 0 to N-1 of seed S, B to a program, J programs at a time;
 #       each case that fails is cut down and written to DIR (lumegen-out)
 #   lumegen show SEED K        case K of SEED: the program, and its output
+#   lumegen wrong [--seed S] [--count N] [-j J] [--lume PATH] [--out DIR] [--kinds 1]
+#       cases 0 to N-1 of seed S, each with one change that breaks one of
+#       Lume's rules, or may (tools/lumegen/wrong.lume): each must be refused
+#       by `lume check`, at a line and in Lume's words, or build
+#   lumegen show-wrong SEED K  case K of SEED, changed: the kind of change, and the program
 #
 # Run from anywhere; `--lume` is the compiler to check (`lume` on the PATH).
 
 import gen
 import lang
 import lang.Case
+import lang.Text
+import wrong
 
 # What became of a case.
 enum Verdict:
@@ -286,6 +293,230 @@ async def run(args: [Str]) -> Int or Error:
   Dir.remove(scratch)? if Dir.exists?(scratch)
   Ok(if failed.empty?: 0 else: 1)
 
+# ----- wrong programs ---------------------------------------------------------
+
+# What became of a wrong program.
+enum Fate:
+  Refused(why: Str)
+  Built
+  Crashed(why: Str)
+  NoBuild(why: Str)
+  Leaked(why: Str)
+  Nowhere(why: Str)
+
+def fate_kind(f: Fate) -> Str =
+  match f:
+    Refused(_) -> "refused"
+    Built -> "built"
+    Crashed(_) -> "crashed"
+    NoBuild(_) -> "did not build"
+    Leaked(_) -> "named what only the compiler made"
+    Nowhere(_) -> "refused without saying where"
+
+def fate_why(f: Fate) -> Str =
+  match f:
+    Refused(w) -> w
+    Built -> ""
+    Crashed(w) -> w
+    NoBuild(w) -> w
+    Leaked(w) -> w
+    Nowhere(w) -> w
+
+def fate_bad?(f: Fate) -> Bool =
+  match f:
+    Refused(_) -> false
+    Built -> false
+    _ -> true
+
+# What a message to the person whose program it is should never say: a name
+# the compiler made, or Rust's words for what Lume calls something else.
+LEAKS = ["__", "i64", "Vec<", "String", "Arc<", "Rc<", "RefCell", "Mutex", "&mut", "Box<", "dyn ", "JoinHandle", "tokio", "impl "]
+
+# The lines of a message from its first error on: the warnings before it
+# are about the program's other lines.
+def error_part(said: Str) -> [Str]:
+  var out: [Str] = []
+  var on = false
+  for l in said.lines:
+    on = true if l.starts_with?("error")
+    out.push(l) if on
+  out
+
+def judge(code: Int, said: Str) -> Fate:
+  return Fate.Built if code == 0
+  if said.contains?("panicked") or code == 101:
+    return Fate.Crashed(said.lines.filter { |l| l.contains?("panicked") }.to_list[0].or(headline(said)).trim)
+  return Fate.NoBuild(headline(said)) if said.contains?("Lume accepted this program")
+  for l in error_part(said):
+    for w in LEAKS:
+      return Fate.Leaked(l.trim) if l.contains?(w)
+  match line_named(said):
+    Some(_) -> Fate.Refused(headline(said))
+    None -> Fate.Nowhere(headline(said))
+
+# What `lume check` makes of `t` alone.
+def check_text(lume: Str, dir: Str, t: Text) -> Fate or Error:
+  Dir.make(dir)?
+  File.write(Path.join(dir, "main.lume"), lang.program_text([t]))?
+  (code, out, err) = Process.run_in(dir, lume, ["check", "main.lume"])?
+  Ok(judge(code, out + err))
+
+# Builds `ts`, which `lume check` took, as one program: what became of each.
+# A program that did not build is put down to the case its line is in, or
+# each half is built on its own.
+def build_texts(lume: Str, dir: Str, ts: [Text]) -> {Int: Fate} or Error:
+  var fates: {Int: Fate} = {}
+  var left = ts
+  while not left.empty?:
+    Dir.make(dir)?
+    src = lang.program_text(left)
+    File.write(Path.join(dir, "main.lume"), src)?
+    (code, out, err) = Process.run_in(dir, lume, ["build", "main.lume", "-o", "prog"])?
+    if code == 0:
+      for t in left:
+        fates[t.k] = Fate.Built
+      return Ok(fates)
+    f = judge(code, out + err)
+    named = line_named(err).and_then { |n| owner(src.lines.to_list, n) }
+    culprit = match named:
+      Some(k) -> if left.any? { |t| t.k == k }: Some(k) else: None
+      None -> None
+    match culprit:
+      Some(k) ->
+        fates[k] = f
+        left = left.reject { |t| t.k == k }.to_list
+      None ->
+        if left.len == 1:
+          fates[left.at(0).k] = f
+          return Ok(fates)
+        half = left.len / 2
+        for k2, v in build_texts(lume, dir, left.take(half).to_list)?:
+          fates[k2] = v
+        for k2, v in build_texts(lume, dir, left.skip(half).to_list)?:
+          fates[k2] = v
+        return Ok(fates)
+  Ok(fates)
+
+# What becomes of `t` on its own: checked, and built if Lume takes it.
+def try_text(lume: Str, dir: Str, t: Text) -> Fate:
+  f = match check_text(lume, dir, t):
+    Ok(f) -> f
+    Error(e) -> return Fate.Refused(e.message)
+  match f:
+    Built ->
+      match build_texts(lume, Path.join(dir, "b"), [t]):
+        Ok(fs) -> fs[t.k].or(Fate.Built)
+        Error(e) -> Fate.Refused(e.message)
+    _ -> f
+
+def shrink_text(lume: Str, dir: Str, t: Text, f: Fate, tries: Int) -> (Text, Fate):
+  var best = t
+  var best_f = f
+  var left = tries
+  var changed = true
+  while changed and left > 0:
+    changed = false
+    for smaller in wrong.smaller(best):
+      break if left <= 0
+      left -= 1
+      tried = try_text(lume, dir, smaller)
+      if fate_kind(tried) == fate_kind(best_f) and fate_why(tried) == fate_why(best_f):
+        best = smaller
+        best_f = tried
+        changed = true
+        break
+  (best, best_f)
+
+# Case `k` of `seed`, changed, and the kind of change; `None` when no
+# change fits it.
+def wrong_case(seed: Int, k: Int) -> wrong.Wrong? or Error:
+  (c, _) = gen.case(seed, k)?
+  var d = wrong.dice(seed, k)
+  Ok(wrong.wrong(lang.text_of(c), d))
+
+def wrong_batch(lume: Str, dir: Str, seed: Int, ks: [Int]) -> {Int: (Str, Fate)} or Error:
+  var fates: {Int: (Str, Fate)} = {}
+  var took: [Text] = []
+  var kinds: {Int: Str} = {}
+  for k in ks:
+    match wrong_case(seed, k)?:
+      Some(w) ->
+        kinds[k] = w.kind
+        f = check_text(lume, dir, w.text)?
+        fates[k] = (w.kind, f)
+        took.push(w.text) if f == Fate.Built
+      None -> ()
+  if not took.empty?:
+    for k, f in build_texts(lume, Path.join(dir, "b"), took)?:
+      fates[k] = (kinds[k].or(""), f)
+  Dir.remove(dir)? if Dir.exists?(dir)
+  Ok(fates)
+
+async def run_wrong(args: [Str]) -> Int or Error:
+  seed = flag(args, "--seed", 1)
+  count = flag(args, "--count", 200)
+  batch = flag(args, "--batch", 40).max(1)
+  workers = flag(args, "-j", 4).max(1)
+  lume = text_flag(args, "--lume", "lume")
+  out_dir = text_flag(args, "--out", "lumegen-out")
+  scratch = Path.join(Env.get("TMPDIR").or("/tmp"), "lumegen-wrong-#{Time.now_ms}")
+  var groups: [[Int]] = []
+  var k = 0
+  while k < count:
+    groups.push((k...(k + batch).min(count)).to_list)
+    k += batch
+  var running: [Task[{Int: (Str, Fate)} or Error]] = []
+  var all: {Int: (Str, Fate)} = {}
+  var started = 0
+  while started < groups.len or not running.empty?:
+    while started < groups.len and running.len < workers:
+      running.push(spawn: wrong_batch(lume, Path.join(scratch, "w#{started}"), seed, groups.at(started)))
+      started += 1
+    match await running.next_done:
+      Some(done) ->
+        for k2, v in done?:
+          all[k2] = v
+      None -> ()
+  var refused = 0
+  var built = 0
+  var failed: [Int] = []
+  var by_kind: {Str: (Int, Int)} = {}
+  for k2, kf in all:
+    (kind, f) = kf
+    (r0, b0) = by_kind[kind].or((0, 0))
+    match f:
+      Refused(_) ->
+        refused += 1
+        by_kind[kind] = (r0 + 1, b0)
+      Built ->
+        built += 1
+        by_kind[kind] = (r0, b0 + 1)
+      _ -> failed.push(k2)
+  puts "seed #{seed}: #{all.len} wrong programs, #{refused} refused, #{built} built, #{failed.len} failed"
+  if flag(args, "--kinds", 0) == 1:
+    for kind in by_kind.keys.sort:
+      (r0, b0) = by_kind[kind].or((0, 0))
+      puts "  #{kind}: #{r0} refused, #{b0} built"
+  Dir.make(out_dir)? if not failed.empty?
+  var seen: [Str] = []
+  for k2 in failed.sort:
+    (kind, f) = all[k2].or(("", Fate.Built))
+    label = "#{fate_kind(f)}: #{fate_why(f)}"
+    if seen.contains?(label):
+      puts "FAIL case #{k2} (#{kind}): #{label} (as above)"
+      next
+    seen.push(label)
+    puts "FAIL case #{k2} (#{kind}): #{label}"
+    match wrong_case(seed, k2)?:
+      Some(w) ->
+        (small, sf) = shrink_text(lume, Path.join(scratch, "shrink"), w.text, f, flag(args, "--shrink", 60))
+        file = Path.join(out_dir, "wrong_seed#{seed}_case#{k2}.lume")
+        File.write(file, "# #{fate_kind(sf)} (#{kind})\n#{fate_why(sf).lines.map { |l| "# " + l }.join("\n")}\n" + lang.program_text([small]))?
+        puts "  cut down to #{file}"
+      None -> ()
+  Dir.remove(scratch)? if Dir.exists?(scratch)
+  Ok(if failed.empty?: 0 else: 1)
+
 async def main -> () or Error:
   args = Env.args
   match args[0].or(""):
@@ -297,5 +528,14 @@ async def main -> () or Error:
       puts lang.program([c])
       puts "---"
       puts want.join("\n")
-    _ -> puts "usage: lumegen run [--seed S] [--count N] [--batch B] [-j J] [--lume PATH] [--out DIR] | lumegen show SEED K"
+    "wrong" -> Env.exit(await run_wrong(args)?)
+    "show-wrong" ->
+      seed = args[1].or("1").to_int.or(1)
+      k = args[2].or("0").to_int.or(0)
+      match wrong_case(seed, k)?:
+        Some(w) ->
+          puts "# #{w.kind}"
+          puts lang.program_text([w.text])
+        None -> puts "no change fits case #{k}"
+    _ -> puts "usage: lumegen run [--seed S] [--count N] [--batch B] [-j J] [--lume PATH] [--out DIR] | lumegen show SEED K | lumegen wrong [--seed S] [--count N] [-j J] [--lume PATH] [--out DIR] | lumegen show-wrong SEED K"
   Ok(())

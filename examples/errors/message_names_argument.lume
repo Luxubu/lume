@@ -1,0 +1,14 @@
+# The argument is worked out before the call, as it reads what the call
+# changes, and the message names it as written, not as the name the
+# compiler gave it then, which it did.
+struct Bag:
+  items: [Str]
+  cells: [Int]
+
+  def note(var self):
+    items.push(cells.len + 1)
+
+def main:
+  var b = Bag(items: [], cells: [3])
+  b.note
+  puts b

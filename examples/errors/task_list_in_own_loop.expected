@@ -1,0 +1,6 @@
+error: this loop walks the tasks of `ts` and gives them up, so it cannot use `ts` too
+  --> examples/errors/task_list_in_own_loop.lume:8:12
+  |
+8 |   for t in ts:
+  |            ^
+  help: work out what it needs from `ts` before the loop, such as `count = ts.len`

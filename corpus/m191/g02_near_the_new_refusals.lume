@@ -1,0 +1,44 @@
+# Next to what tools/lumegen's wrong programs found Lume took and rustc
+# refused, and now refused: the programs a step away, which build and run
+# as before. A block may use one field while a method changes an item of
+# another; a `for var` body may read a field beside the list it walks; a
+# task started inside a block may wait; a `var`'s field may be changed
+# through a method; and what is stored is checked, but a bare value still
+# goes where an optional is wanted.
+
+struct Cell:
+  n: Int
+
+  def bump_by(var self, f: (Int) -> Int):
+    n = f(n)
+
+  def bump(var self):
+    n += 1
+
+struct Bag:
+  cells: [Cell]
+  nums: [Int]
+  best: Int?
+
+def double(n: Int) -> Task[Int] = spawn: n * 2
+
+def each_of(xs: [Int], f: (Int) -> ()):
+  for x in xs:
+    f(x)
+
+async def main:
+  var b = Bag(cells: [Cell(n: 1), Cell(n: 2)], nums: [10], best: None)
+  b.cells[0].bump_by { |v| v + b.nums.len }
+  for var c in b.cells:
+    c.n += b.nums.sum
+  b.cells[1].bump
+  b.best = 7
+  b.nums[0] += 5
+  puts b
+  var got: [Task[Int]] = []
+  each_of([1, 2]) do |n|
+    got.push(spawn: await double(n) + 1)
+  puts await got
+  var table: {Str: Int?} = {}
+  table["a"] = 3
+  puts table

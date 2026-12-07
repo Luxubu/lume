@@ -1,0 +1,9 @@
+# A loop over a list of tasks takes them, as awaiting each does, so its
+# body cannot have the list too: tasks are not copied. Lume took the read,
+# and rustc refused the copy it needed.
+def double(n: Int) -> Task[Int] = spawn: n * 2
+
+async def main:
+  ts = [double(1), double(2)]
+  for t in ts:
+    puts "#{await t} of #{ts.len}"

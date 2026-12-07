@@ -1,0 +1,18 @@
+# A kept block copies what it uses when it is made, and cannot use `self`:
+# a method of the type's own, called bare, uses `self` as a field does.
+# Lume saw the fields only, and rustc refused the call.
+struct Tally:
+  seen: [Int]
+
+  def note(var self, n: Int):
+    seen.push(n)
+
+  def later(var self) -> (Int) -> ():
+    keep: (Int) -> () = { |n| note(n) }
+    keep
+
+def main:
+  var t = Tally(seen: [])
+  f = t.later
+  f(1)
+  puts t

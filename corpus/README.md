@@ -116,3 +116,27 @@ handed to a function of the program's own.
 A block handed to a call that changes what it reads, the third, is now
 refused at the line: `examples/errors/block_uses_what_call_changes.lume`
 and `block_uses_var_argument.lume`.
+
+## m191: the program generator, writing wrong programs
+
+Found by `lumegen wrong`, which breaks one rule in each program lumegen
+writes, and by writing it; each did not build with Lume 1.11.3.
+
+`g01_long_tuples`: a tuple of four items or more, printed and handed to a
+generic function.
+
+`g02_near_the_new_refusals`: what is a step away from the programs now
+refused, and builds as before: a block reading one field while a method
+changes an item of another, a `for var` body reading a field beside its
+list, a task started inside a block that waits, a field of a `var`
+changed through a method, and a bare value stored where an optional is
+wanted, in a field too.
+
+The rest are now refused at the line, in `examples/errors`:
+`list_item_wrong_type`, `field_assign_wrong_type`,
+`list_position_assign_wrong_type`, `at_wrong_type`,
+`field_of_immutable_changed`, `await_in_block`,
+`block_return_without_value`, `block_uses_list_of_item`,
+`for_var_holder_used`, `kept_block_calls_own_method`,
+`task_list_in_own_loop`, `tuple_too_long`; and
+`message_names_argument` names an argument as written.

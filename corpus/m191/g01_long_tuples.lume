@@ -1,0 +1,21 @@
+# Found while writing tools/lumegen's wrong programs: a tuple of four
+# items or more could not be printed, nor handed to a generic function
+# that might print it. Lume's own printing knew pairs and triples only. It
+# now knows tuples up to twelve, as many as Rust's tuples compare and hash.
+
+def first[T](xs: [T]) -> T = xs.at(0)
+
+def main:
+  t = (1, 2, 3, "x")
+  puts t
+  puts [t, (4, 5, 6, "y")]
+  puts Some(t)
+  (a, b, c, d) = first([(1, 2, 3, "x")])
+  puts "#{a} #{b} #{c} #{d}"
+  puts first([(1, 2.5, true, "z", [7])])
+  puts((1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+  puts t == (1, 2, 3, "x")
+  var seen: {(Int, Int, Int, Str): Int} = {}
+  seen[t] = 1
+  puts seen
+  puts [(2, 1, 1, "b"), (1, 9, 9, "a")].sort

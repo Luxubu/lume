@@ -1,0 +1,6 @@
+error: a block that is kept cannot use `self` or its fields
+  --> examples/errors/kept_block_calls_own_method.lume:11:25
+   |
+11 |     keep: (Int) -> () = { |n| note(n) }
+   |                         ^
+  help: it may outlive this value; bind what it needs to a name before the block, and use that

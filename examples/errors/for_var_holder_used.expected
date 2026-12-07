@@ -1,0 +1,6 @@
+error: `for var c` changes the items of `b.cells` in place, so the loop cannot also use `b.cells`, or `b`, which holds it
+  --> examples/errors/for_var_holder_used.lume:16:3
+   |
+16 |   for var c in b.cells:
+   |   ^
+  help: work out what it needs before the loop, or walk its positions: `for i in 0...b.cells.len:` and change `b.cells[i]`

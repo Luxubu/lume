@@ -1,0 +1,6 @@
+error: `bump_by` changes `cs[1]`, and this block runs while it does, so it cannot also use `cs`
+  --> examples/errors/block_uses_list_of_item.lume:11:17
+   |
+11 |   cs[1].bump_by { |v| v + cs[0].n }
+   |                 ^
+  help: work out what the block needs from `cs` before the call, and give the block that

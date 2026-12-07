@@ -1,0 +1,6 @@
+error: `b` is immutable, but `push` changes it
+  --> examples/errors/field_of_immutable_changed.lume:9:10
+  |
+9 |   b.items.push("x")
+  |          ^
+  help: declare it with `var b = ...` on line 8

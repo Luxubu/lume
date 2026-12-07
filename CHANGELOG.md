@@ -1,5 +1,75 @@
 # Changes
 
+## Unreleased
+
+Milestone 191: the program generator writes wrong programs.
+
+- **Added:** `lumegen wrong` takes each program `tools/lumegen` writes and
+  makes one change that breaks one of Lume's rules, or may: a `var` or a
+  `var self` taken out, a parameter changed, an `await` taken out or a
+  line that waits written twice, a value of the wrong type or a name of
+  another, a method that is not there, an argument too many or too few,
+  `?` where nothing fails, a `break`, `next` or `return` put anywhere, a
+  match arm or an `else` taken out, a list used in its own loop, two lines
+  swapped or one taken out, a statement moved into a task, a kept block, a
+  block handed to a call or a loop, and some thirty statements put in, from
+  a task kept in a struct to a block that uses what its call changes. Each
+  must be refused by `lume check`, at a line and in Lume's own words, or
+  build: Rust's compiler refusing it, Lume crashing, or a message naming
+  what only the compiler made (`__arg1`, `i64`, `Vec<`) is a failure, cut
+  down as the other failures are. `lumegen show-wrong SEED K` shows one.
+  The suite runs 240 of them; the nightly job, 2,000 on a new seed.
+- **Changed:** what is stored with `=` or `+=` is checked against where it
+  goes: a list's item, a map's value, a field, and a field written bare in
+  a method. `ns[0] = "a"`, `c.n = "a"` and `c.n += puts(1)` were accepted,
+  and then the generated Rust did not compile.
+- **Changed:** a part of a value changes when the value does: `b.items.push(x)`
+  and `b.light.turn` on an immutable `b`, a parameter, a name a `spawn:`
+  copied or one a kept block copied were accepted, as only a name changed
+  whole was checked, and then the generated Rust did not compile.
+- **Changed:** `await` cannot be inside a block, in an `async def` too: a
+  block is a plain function, called by what it is handed to, and every
+  such program failed in rustc. `lume check` says to wait before the call
+  or walk the items with `for`.
+- **Changed:** a `for var` body cannot use what holds the list it walks:
+  `b`, or a method of `b`'s that changes it, while `b.cells` is walked, or
+  `self = ...` in a method walking a field. `b.log` beside it is no matter.
+- **Changed:** a block handed to a method that changes an item of a list,
+  `cs[0].bump_by { |v| v + cs[1].n }`, cannot use the list: milestone 189's
+  rule did not see an item's method.
+- **Changed:** a kept block and a `spawn:` in a method cannot call one of
+  the type's own methods bare, or give a field a value, `nums = p`, as
+  they cannot read a field: each uses `self`.
+- **Changed:** `return` in a block ends it with what the block gives back:
+  a bare `return` in one that gives back an `Int`, and `return x` in one
+  that gives back nothing, as an `each` block, are refused.
+- **Changed:** a tuple holds at most twelve items, as many as Rust's
+  compare, hash and print by.
+- **Changed:** `.at`, `.take` and `.skip` check that what they are given is
+  an `Int`, on a list and on a chain, and a position written to, `cs["0"].n
+  += 1`, is checked as one read is.
+- **Changed:** a loop over a list of tasks cannot use the list: the loop
+  takes the tasks.
+- **Fixed:** a tuple of four items or more could not be printed, nor handed
+  to a generic function: `puts (1, 2, 3, "x")` did not build. Lume's own
+  printing knew pairs and triples only; it knows tuples up to twelve now.
+- **Fixed:** a list of tasks used in a `spawn:`, `u = spawn: await ts`, did
+  not build: the task copied it, as it copies other values. It takes it,
+  as it takes a task, and says so when it is used after.
+- **Fixed:** a field given a bare value where it is optional, `b.best = 7`
+  for `best: Int?`, did not build: the value was not wrapped in `Some`, as
+  it is for a name.
+- **Fixed:** a message about an argument worked out before its call named
+  it as the compiler did, `write "#{__arg1}"`; it names it as written.
+  `b.nums_x[0] = 1`, a field that is not there, said so only in rustc's
+  words.
+
+Every one of these Lume accepted, and the generated Rust did not compile,
+in 1.11.3 too: none is a program that built. Of the 907 programs among
+the examples, the corpus, the packages, the benchmarks and the tools that
+1.11.3 accepts, none is refused, and each gives 1.11.3's Rust but for the
+printing of longer tuples, which every program's runtime now has.
+
 ## 1.11.3 — the program generator in async code and blocks, and what it found
 
 Three milestones after 1.11.2 (187–189). `tools/lumegen`, which writes

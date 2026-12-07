@@ -1,0 +1,6 @@
+error: `+` cannot combine an `Int` and a `Str`
+  --> examples/errors/field_assign_wrong_type.lume:8:3
+  |
+8 |   c.n += "two"
+  |   ^
+  help: to build a string, interpolate: `"...#{"two"}..."`; `+` joins two strings or adds two numbers

@@ -109,6 +109,22 @@ impl<A: LumeShow, B: LumeShow> LumeShow for (A, B) {
 impl<A: LumeShow, B: LumeShow, C: LumeShow> LumeShow for (A, B, C) {
     fn lume_str(&self) -> String { format!("({}, {}, {})", self.0.lume_in(), self.1.lume_in(), self.2.lume_in()) }
 }
+macro_rules! lume_show_tuple {
+    ($($t:ident $i:tt),+) => {
+        impl<$($t: LumeShow),+> LumeShow for ($($t,)+) {
+            fn lume_str(&self) -> String { format!("({})", [$(self.$i.lume_in()),+].join(", ")) }
+        }
+    };
+}
+lume_show_tuple!(A 0, B 1, C 2, D 3);
+lume_show_tuple!(A 0, B 1, C 2, D 3, E 4);
+lume_show_tuple!(A 0, B 1, C 2, D 3, E 4, F 5);
+lume_show_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+lume_show_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+lume_show_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);
+lume_show_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9);
+lume_show_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10);
+lume_show_tuple!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11);
 impl<T: LumeShow + ?std::marker::Sized> LumeShow for &T {
     fn lume_str(&self) -> String { (**self).lume_str() }
     fn lume_in(&self) -> String { (**self).lume_in() }
@@ -1816,6 +1832,9 @@ pub struct Gen {
     /// promises. A built-in collection block leaves this None, because its
     /// closure gives back a plain value.
     block_ret: Option<Type>,
+    /// In a block handed to a built-in that keeps no value from it, as
+    /// `each`: its `return` takes none.
+    block_gives_nothing: bool,
     /// The next method block's own `T or Error`, for `try_map` and a
     /// result's `and_then`: `?` inside it leaves the block, not the function.
     fallible_block: Option<Type>,
@@ -1850,6 +1869,7 @@ pub fn generate_module(program: &[Item], rust_mod: Option<&str>, module_id: &str
         lent_names: HashSet::new(),
         iface_params: HashSet::new(),
         block_ret: None,
+        block_gives_nothing: false,
         fallible_block: None,
         ext_methods: HashMap::new(),
         ext_targets: HashMap::new(),
@@ -6782,6 +6802,11 @@ impl Gen {
             }
             return err.with_help(format!("these are two different types that are both written `{}` here", type_name(have)));
         }
+        // `(a + 1).to_s`: a method on an operation needs its brackets
+        let on = match e.kind {
+            ExprKind::Binary { .. } | ExprKind::Unary { .. } => format!("({})", snippet(e)),
+            _ => snippet(e),
+        };
         let help = match (have, want) {
             (Type::Str, Type::Char) => Some("a `Char` is one character: use a one-character literal like `\"a\"`, or `.chars` and take one".to_string()),
             (Type::Char, Type::Str) => Some("write `.to_s` to make it a string".to_string()),
@@ -6790,9 +6815,9 @@ impl Gen {
             }
             (Type::Str, Type::Int) => Some("parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`".to_string()),
             (Type::Str, Type::Float) => Some("parse it: `.to_float` gives `Float or Error`".to_string()),
-            (Type::Int, Type::Str) | (Type::Float, Type::Str) | (Type::Bool, Type::Str) => Some(format!("write `\"#{{{}}}\"` or `{}.to_s`", snippet(e), snippet(e))),
-            (Type::Int, Type::Float) => Some(format!("write `{}.to_float`, or a float literal like `2.0`", snippet(e))),
-            (Type::Float, Type::Int) => Some(format!("write `{}.round`, `.floor` or `.ceil` to get an `Int`", snippet(e))),
+            (Type::Int, Type::Str) | (Type::Float, Type::Str) | (Type::Bool, Type::Str) => Some(format!("write `\"#{{{}}}\"` or `{}.to_s`", snippet(e), on)),
+            (Type::Int, Type::Float) => Some(format!("write `{}.to_float`, or a float literal like `2.0`", on)),
+            (Type::Float, Type::Int) => Some(format!("write `{}.round`, `.floor` or `.ceil` to get an `Int`", on)),
             (Type::Option(inner), w) if self.assignable(inner, w) => Some("this may be absent: unwrap it with `match`, `?` or `.or(default)`".to_string()),
             (Type::Result(inner, _), w) if self.assignable(inner, w) => Some("this may be an error: `?` passes it up, `match` handles it, `.or(default)` ignores it".to_string()),
             (Type::List(a), Type::List(b)) if **a != Type::Unknown && **b != Type::Unknown => Some(format!("the items are `{}`; `.map` them into `{}` first", type_name(a), type_name(b))),
@@ -6841,6 +6866,21 @@ impl Gen {
             _ => {}
         }
         Err(self.type_mismatch(e, &have.materialized(), want, what))
+    }
+
+    /// What is stored into a list's item, a map's entry or a field, with `=`
+    /// or with `op=`: of the place's type, or one `op` combines with it.
+    /// Unchecked, a `String` given to an `i64` reached rustc (found by
+    /// tools/lumegen's wrong programs).
+    fn check_store(&mut self, place_ty: &Type, op: Option<&str>, value: &Expr, line: usize, col: usize, what: &str) -> Result<()> {
+        let t = place_ty.materialized();
+        if t == Type::Unknown {
+            return Ok(());
+        }
+        match op {
+            None => self.check_assign(value, &t, what),
+            Some(o) => self.check_operands(o, &t, value, line, col),
+        }
     }
 
     /// `expr_arg` with the type check and the message naming the parameter.
@@ -7210,7 +7250,10 @@ impl Gen {
             return Err(LumeError::new(at.0, at.1, "`yield` inside `spawn:` hands nothing out: the task runs apart from the generator")
                 .with_help("work the item out in the generator itself; to wait for one, make the generator an `async def`, where `yield await work()` waits for it"));
         }
-        if self.current_type.is_some() && (block_mentions_self(body) || self.field_names().iter().any(|f| body.stmts.iter().any(|st| stmt_mentions(st, f)))) {
+        // the type's own methods, called bare, use `self` as a field does
+        // (found by tools/lumegen's wrong programs)
+        let own_methods: Vec<String> = self.current_type.as_ref().and_then(|t| self.methods_of(t)).map(|m| m.keys().filter(|n| self.lookup(n).is_none()).cloned().collect()).unwrap_or_default();
+        if self.current_type.is_some() && (block_mentions_self(body) || self.field_names().iter().chain(own_methods.iter()).any(|f| body.stmts.iter().any(|st| stmt_mentions(st, f)) || block_sets(body, f))) {
             return Err(LumeError::new(e.line, e.col, "a `spawn:` block inside a method cannot use `self` or its fields")
                 .with_help("bind the fields the task needs to names before `spawn:`; a `shared var` field can be bound and passed in"));
         }
@@ -7242,7 +7285,7 @@ impl Gen {
             let rn = rust_name(n);
             let copy = if matches!(b.ty, Type::Shared(..)) {
                 format!("{}.clone()", rn)
-            } else if matches!(b.ty, Type::Task(_) | Type::Gen(_) | Type::AsyncGen(_)) {
+            } else if holds_task(&b.ty) {
                 // what cannot be copied, the task takes, as Rust's `move` does
                 if self.rest_stack.iter().any(|rest| reads_before_rebind(rest, n)) {
                     return Err(LumeError::new(e.line, e.col, format!("`{}` cannot be copied, and the task takes it, so it cannot be used after the `spawn:`", n))
@@ -7384,7 +7427,10 @@ impl Gen {
             ))
             .with_help(if ins.is_empty() { "a block that takes nothing is written `do` with an indented body".to_string() } else { format!("name {}: `{{ |{}| ... }}`", plural(ins.len(), "it", "them"), (0..ins.len()).map(|i| ["x", "y", "z", "w"].get(i).copied().unwrap_or("v")).collect::<Vec<_>>().join(", ")) }));
         }
-        if self.current_type.is_some() && (block_mentions_self(body) || self.field_names().iter().any(|f| !params.contains(f) && body.stmts.iter().any(|st| stmt_mentions(st, f)))) {
+        // the type's own methods, called bare, use `self` as a field does
+        // (found by tools/lumegen's wrong programs)
+        let own_methods: Vec<String> = self.current_type.as_ref().and_then(|t| self.methods_of(t)).map(|m| m.keys().filter(|n| self.lookup(n).is_none()).cloned().collect()).unwrap_or_default();
+        if self.current_type.is_some() && (block_mentions_self(body) || self.field_names().iter().chain(own_methods.iter()).any(|f| !params.contains(f) && (body.stmts.iter().any(|st| stmt_mentions(st, f)) || block_sets(body, f)))) {
             if let Some(m) = &self.chain_block {
                 return Err(LumeError::new(e.line, e.col, format!("the block of `{}` runs as items arrive, after this line, so it cannot use `self` or its fields", m))
                     .with_help("bind what it needs to a name before the chain, and use that"));
@@ -9874,6 +9920,10 @@ impl Gen {
                         }
                     }
                     None => {
+                        if let Some(ft) = self.field_type(name) {
+                            let stored = match &ft { Type::Shared(inner, _) => (**inner).clone(), other => other.clone() };
+                            self.check_store(&stored, None, value, *line, *col, &format!("the field `{}` is `{}`", name, type_name(&stored)))?;
+                        }
                         if let Some(Type::Shared(inner, true)) = self.field_type(name) {
                             // behind its lock: changed through any `self`, as
                             // Rust changes an `Arc<Mutex<T>>` through `&self`
@@ -9915,6 +9965,12 @@ impl Gen {
                 }
             }
             Stmt::OpAssign { name, op, value, line, col } => {
+                if self.lookup(name).is_none() {
+                    if let Some(ft) = self.field_type(name) {
+                        let stored = match &ft { Type::Shared(inner, _) => (**inner).clone(), other => other.clone() };
+                        self.check_store(&stored, Some(*op), value, *line, *col, "")?;
+                    }
+                }
                 // `text += x` in a method, on the struct's own text or list
                 if *op == "+=" && self.lookup(name).is_none() && !matches!(self.field_type(name), Some(Type::Shared(..))) {
                     if let Some(ft) = self.field_type(name).map(|t| t.materialized()).filter(|t| matches!(t, Type::Str | Type::List(_))) {
@@ -10066,8 +10122,24 @@ impl Gen {
                 };
                 match &rt {
                     Type::List(_) | Type::Map(..) => {}
-                    Type::Unknown => {}
+                    Type::Unknown => {
+                        // `b.nums_x[0] = 1`: what is wrong with the left side
+                        // says more, and rustc said it before (found by
+                        // tools/lumegen's wrong programs)
+                        self.expr(recv)?;
+                    }
                     other => return Err(LumeError::new(*line, *col, format!("`{}` values cannot be indexed", type_name(other)))),
+                }
+                match &rt {
+                    Type::List(el) => {
+                        let el = (**el).clone();
+                        self.check_store(&el, *op, value, *line, *col, &format!("the items of this list are {}", a_type(&el)))?;
+                    }
+                    Type::Map(_, v) => {
+                        let v = (**v).clone();
+                        self.check_store(&v, *op, value, *line, *col, &format!("this map's values are {}", a_type(&v)))?;
+                    }
+                    _ => {}
                 }
                 let target = Expr::new(ExprKind::Index { recv: Box::new(recv.clone()), index: Box::new(index.clone()) }, *line, *col);
                 if let (Type::Map(k_ty, v_ty), None) = (&rt, op) {
@@ -10185,6 +10257,8 @@ impl Gen {
                 let place = self.mutable_place(recv, &format!("the field `{}`", field), *line, *col)?;
                 let raw = self.structs[&sname].fields.iter().find(|(n, _)| n == field).map(|(_, t)| self.ct(t)).unwrap_or(Type::Unknown);
                 let fty = raw.materialized();
+                let stored = match &raw { Type::Shared(inner, _) => (**inner).clone(), _ => fty.clone() };
+                self.check_store(&stored, *op, value, *line, *col, &format!("the field `{}` is `{}`", field, type_name(&stored)))?;
                 if *op == Some("+=") && !matches!(raw, Type::Shared(..)) && matches!(fty, Type::Str | Type::List(_)) {
                     let root = expr_root(recv);
                     self.append_in_place(&format!("{}.{}", place, rust_name(field)), &fty, value, root.as_deref())?;
@@ -10193,7 +10267,9 @@ impl Gen {
                     }
                     return Ok(());
                 }
-                let v = if op.is_some() { self.expr(value)? } else { self.expr_owned(value)? };
+                // the field's type, so a bare value is wrapped where an
+                // optional is wanted, as it is for a name
+                let v = if op.is_some() { self.expr(value)? } else { self.expr_owned_as(value, &fty)? };
                 self.line(&format!("{}.{} {} {};", place, rust_name(field), op.unwrap_or("="), v));
                 if is_tail {
                     return self.tail_unit(*line, *col);
@@ -10225,6 +10301,10 @@ impl Gen {
                 // copy of the struct, `var` or not, as Rust changes an
                 // `Arc<Mutex<T>>` through `&`
                 let fty = info.fields.iter().find(|(n, _)| n == field).map(|(_, t)| self.ct(t)).unwrap_or(Type::Unknown);
+                {
+                    let stored = match &fty { Type::Shared(inner, _) => (**inner).clone(), other => other.clone() };
+                    self.check_store(&stored, *op, value, *line, *col, &format!("the field `{}` is `{}`", field, type_name(&stored)))?;
+                }
                 if let Type::Shared(inner, writable) = &fty {
                     if !writable {
                         return Err(LumeError::new(*line, *col, format!("the field `{}` is `shared` and read-only", field))
@@ -10290,8 +10370,10 @@ impl Gen {
                     }
                     return Ok(());
                 }
-                // a field held as an interface boxes the new value
-                let ft = info.fields.iter().find(|(n, _)| n == field).map(|(_, t)| self.ct(t)).filter(|t| self.is_interface(t)).unwrap_or(Type::Unknown);
+                // the field's type: one held as an interface boxes the new
+                // value, and a bare value is wrapped where an optional is
+                // wanted, as it is for a name
+                let ft = info.fields.iter().find(|(n, _)| n == field).map(|(_, t)| self.ct(t)).unwrap_or(Type::Unknown);
                 let v = if op.is_some() { self.expr(value)? } else { self.expr_owned_as(value, &ft)? };
                 self.line(&format!("{}.{} {} {};", r, rust_name(field), op.unwrap_or("="), v));
                 if is_tail {
@@ -10418,6 +10500,24 @@ impl Gen {
                         LumeError::new(*line, *col, "`return` inside a block ends this item's block, not the function")
                             .with_help("the last expression is already the block's value; to stop early, use `find`, `take_while` or a `for` loop"),
                     );
+                    // what it leaves with is what the block gives back, when
+                    // that is known (found by tools/lumegen's wrong programs)
+                    match (value, self.block_ret.clone()) {
+                        (None, Some(out)) if out != Type::Unit && out != Type::Unknown => {
+                            return Err(LumeError::new(*line, *col, format!("this block gives back {}, so its `return` needs one", a_type(&out)))
+                                .with_help("write `return` with the value the block gives back here"));
+                        }
+                        (Some(e), None) if self.block_gives_nothing => {
+                            return Err(LumeError::new(e.line, e.col, "this block gives back nothing, but `return` has a value")
+                                .with_help("write `return` alone to end the block here; to stop early and keep a value, use `find` or a `for` loop"));
+                        }
+                        (Some(e), Some(Type::Unit)) => {
+                            return Err(LumeError::new(e.line, e.col, "this block gives back nothing, but `return` has a value")
+                                .with_help("write `return` alone to end the block here"));
+                        }
+                        (Some(e), Some(out)) if out != Type::Unknown => self.check_assign(e, &out, &format!("this block gives back {}", a_type(&out)))?,
+                        _ => {}
+                    }
                     match value {
                         Some(e) => {
                             let v = self.expr_owned(e)?;
@@ -10531,6 +10631,23 @@ impl Gen {
                         return Err(LumeError::new(*line, *col, format!("`for var {}` changes the items of `{}` in place, so the loop cannot also read {}", vars[0], list, what))
                             .with_help(format!("work out what it needs from `{}` before the loop, or walk its positions: `for i in 0...{}.len:` and change `{}[i]`", list, list, list)));
                     }
+                    // nor use what holds the list: `b` while `b.cells` is
+                    // walked, `self = ...` while a field is (found by
+                    // tools/lumegen's wrong programs)
+                    if let Some(path) = self.place_chain(iter, &[]) {
+                        let mut bound = vars.clone();
+                        block_own_names(body, &mut bound);
+                        if self.block_touches(body, &path, &bound) {
+                            let list = snippet(iter);
+                            let what = match path.len() {
+                                1 => format!("`{}`", list),
+                                2 => format!("`{}`, or `{}`, which holds it", list, path[0]),
+                                _ => format!("`{}`, or what holds it", list),
+                            };
+                            return Err(LumeError::new(*line, *col, format!("`for var {}` changes the items of `{}` in place, so the loop cannot also use {}", vars[0], list, what))
+                                .with_help(format!("work out what it needs before the loop, or walk its positions: `for i in 0...{}.len:` and change `{}[i]`", list, list)));
+                        }
+                    }
                     let ex = self.expr(iter)?;
                     self.line(&format!("for {} in ({}).iter_mut() {{", rust_name(&vars[0]), ex));
                     self.indent += 1;
@@ -10590,6 +10707,14 @@ impl Gen {
                     // its items gathered first, so the list is free again
                     Type::Iter(elem, false) if steps_changed => (format!("({}).collect::<Vec<_>>().into_iter()", self.expr(iter)?), (**elem).clone(), false),
                     Type::Iter(elem, by_ref) => (self.expr(iter)?, (**elem).clone(), *by_ref && !elem.is_copy()),
+                    // the loop has a list's tasks, so its body cannot have the
+                    // list too: tasks are not copied (found by tools/lumegen's
+                    // wrong programs)
+                    Type::List(elem) if holds_task(elem) && expr_root(iter).map(|n| body.stmts.iter().any(|st| stmt_mentions(st, &n))).unwrap_or(false) => {
+                        let n = snippet(iter);
+                        return Err(LumeError::new(iter.line, iter.col, format!("this loop walks the tasks of `{}` and gives them up, so it cannot use `{}` too", n, n))
+                            .with_help(format!("work out what it needs from `{}` before the loop, such as `count = {}.len`", n, n)));
+                    }
                     Type::Set(elem) if self_rooted => (format!("({}).iter().cloned().collect::<Vec<_>>().into_iter()", self.expr(iter)?), (**elem).clone(), false),
                     Type::List(elem) | Type::Map(_, elem) if self_rooted => {
                         let ex = self.expr(iter)?;
@@ -10637,6 +10762,14 @@ impl Gen {
                     Type::List(elem) if elem.is_copy() || **elem == Type::Unknown => (format!("({}).iter().cloned()", self.expr(iter)?), (**elem).clone(), false),
                     Type::List(elem) => (format!("({}).iter()", self.expr(iter)?), (**elem).clone(), true),
                     Type::Map(k, v) => (format!("({}).iter()", self.expr(iter)?), Type::Tuple(vec![(**k).clone(), (**v).clone()]), true),
+                    // the loop has a list's tasks, so its body cannot have the
+                    // list too: tasks are not copied (found by tools/lumegen's
+                    // wrong programs)
+                    Type::List(elem) if holds_task(elem) && expr_root(iter).map(|n| body.stmts.iter().any(|st| stmt_mentions(st, &n))).unwrap_or(false) => {
+                        let n = snippet(iter);
+                        return Err(LumeError::new(iter.line, iter.col, format!("this loop walks the tasks of `{}` and gives them up, so it cannot use `{}` too", n, n))
+                            .with_help(format!("work out what it needs from `{}` before the loop, such as `count = {}.len`", n, n)));
+                    }
                     Type::Set(elem) if self_rooted => (format!("({}).iter().cloned().collect::<Vec<_>>().into_iter()", self.expr(iter)?), (**elem).clone(), false),
                     Type::Set(elem) if elem.is_copy() => (format!("({}).iter().cloned()", self.expr(iter)?), (**elem).clone(), false),
                     Type::Set(elem) => (format!("({}).iter()", self.expr(iter)?), (**elem).clone(), true),
@@ -10878,6 +11011,14 @@ impl Gen {
                     None => self.ty_of(recv).materialized(),
                 };
                 let r = self.lvalue(recv)?;
+                if matches!(rt, Type::List(_)) {
+                    // `cs["9"].n += 1`: a position written to is an `Int`, as
+                    // one read is (found by tools/lumegen's wrong programs)
+                    let it = self.ty_of(index).materialized();
+                    if it != Type::Int && it != Type::Unknown {
+                        return Err(self.type_mismatch(index, &it, &Type::Int, "a list position is an `Int`"));
+                    }
+                }
                 match rt {
                     Type::List(_) | Type::Unknown => Ok(format!("{}[({}) as usize]", r, self.expr(index)?)),
                     Type::Map(ref kt, ref vt) => {
@@ -11031,6 +11172,7 @@ impl Gen {
         }
         hoist.sort();
         let mut lets = Vec::new();
+        let mut renames: Vec<(String, String)> = Vec::new();
         let mut new_args = args.clone();
         self.push_scope();
         let mut new_recv = None;
@@ -11071,6 +11213,10 @@ impl Gen {
                 }
             };
             let tmp = self.fresh("arg");
+            renames.push((tmp.clone(), match a.kind {
+                ExprKind::Binary { .. } | ExprKind::Unary { .. } => format!("({})", snippet(a)),
+                _ => snippet(a),
+            }));
             lets.push(format!("let {} = {};", tmp, v));
             self.declare(&tmp, false, false, ty, a.line);
             new_args[i] = Arg { name: args[i].name.clone(), value: Expr::new(ExprKind::Ident(tmp), a.line, a.col) };
@@ -11080,7 +11226,8 @@ impl Gen {
             ExprKind::Call { name, .. } => Expr::new(ExprKind::Call { name: name.clone(), args: new_args }, e.line, e.col),
             _ => unreachable!(),
         };
-        let text = self.expr(&call);
+        // a message about the call names the arguments as written
+        let text = self.expr(&call).map_err(|err| err.renamed(&renames));
         self.pop_scope();
         let text = text?;
         // an awaited `async def` borrows what it was lent until it is done,
@@ -11101,7 +11248,13 @@ impl Gen {
     fn check_block_lent(&mut self, e: &Expr) -> Result<()> {
         let (args, changed, kept): (&Vec<Arg>, Vec<(Vec<String>, String)>, Vec<bool>) = match &e.kind {
             ExprKind::Method { recv, name, args } => {
-                let sig = match self.ty_of(recv) {
+                // `cs[0].bump_by { ... }`: an item read is a `T?`, but one
+                // changed in place is the item itself
+                let rt = match (self.ty_of(recv), &recv.kind) {
+                    (Type::Option(inner), ExprKind::Index { .. }) => *inner,
+                    (t, _) => t,
+                };
+                let sig = match rt {
                     Type::Named(tn) => self.methods_of(&tn).and_then(|m| m.get(name).cloned()),
                     _ => None,
                 };
@@ -11145,8 +11298,12 @@ impl Gen {
                             ExprKind::Method { name, .. } | ExprKind::Call { name, .. } => name.clone(),
                             _ => String::new(),
                         };
-                        return Err(LumeError::new(a.value.line, a.value.col, format!("`{}` changes `{}`, and this block runs while it does, so it cannot also use `{}`", callee, what, what))
-                            .with_help(format!("work out what the block needs from `{}` before the call, and give the block that", what)));
+                        // an item is lent as its whole list: `cs[0]` changing,
+                        // the block may use none of `cs`
+                        let used = if path.len() > 1 && path[0] == "self" { path[1..].join(".") } else { path.join(".") };
+                        let used = if what.ends_with(']') { used } else { what.clone() };
+                        return Err(LumeError::new(a.value.line, a.value.col, format!("`{}` changes `{}`, and this block runs while it does, so it cannot also use `{}`", callee, what, used))
+                            .with_help(format!("work out what the block needs from `{}` before the call, and give the block that", used)));
                     }
                 }
             }
@@ -11178,11 +11335,21 @@ impl Gen {
             ExprKind::Ident(n) if self.lookup(n).is_none() && self.field_type(n).is_some() => Some((vec!["self".to_string(), n.clone()], false)),
             ExprKind::Ident(n) => Some((vec![n.clone()], false)),
             ExprKind::SelfRef => Some((vec!["self".to_string()], false)),
+            // `b.add` with no arguments is a call of a method, which uses
+            // all of `b`; `b.cells` is a field, and `b.cells.len` reads it
+            ExprKind::Method { recv, name, args } if args.is_empty() && self.only_a_method(name) => self.place_steps(recv, bound),
             ExprKind::Method { recv, name, args } if args.is_empty() => further(self.place_steps(recv, bound), name.clone()),
             ExprKind::Index { recv, .. } => self.place_steps(recv, bound).map(|(p, _)| (p, true)),
             ExprKind::TupleIndex { recv, index } => further(self.place_steps(recv, bound), index.to_string()),
             _ => None,
         }
+    }
+
+    /// Whether `name` is a method of a type of the program's and the field
+    /// of none.
+    fn only_a_method(&self, name: &str) -> bool {
+        self.structs.keys().chain(self.enums.keys()).any(|t| self.methods_of(t).map(|m| m.contains_key(name)).unwrap_or(false))
+            && !self.structs.values().any(|s| s.fields.iter().any(|(n, _)| n == name))
     }
 
     /// Whether `b` reads or changes anything at or within `path`, or what
@@ -12379,6 +12546,7 @@ impl Gen {
         let saved_in_block = self.in_block;
         let saved_tail = self.tail_of_fn;
         let saved_block_ret = self.block_ret.take();
+        let saved_gives_nothing = std::mem::replace(&mut self.block_gives_nothing, !want_value);
         let fallible = self.fallible_block.take();
         let saved_ret = self.current_ret.clone();
         let saved_fn = self.current_fn.clone();
@@ -12441,6 +12609,7 @@ impl Gen {
         // a lambda inside a declared block does not end that block: what the
         // block promised is still owed after this closure
         self.block_ret = saved_block_ret;
+        self.block_gives_nothing = saved_gives_nothing;
         self.pop_scope();
         Ok(text)
     }
@@ -12561,6 +12730,7 @@ impl Gen {
         let saved_ret = self.current_ret.clone();
         let saved_fn = self.current_fn.clone();
         let saved_block_ret = std::mem::replace(&mut self.block_ret, Some(out.clone()));
+        let saved_gives_nothing = std::mem::replace(&mut self.block_gives_nothing, false);
         self.current_fn = "this block".to_string();
         self.loop_depth = 0;
         self.in_block = true;
@@ -12623,6 +12793,7 @@ impl Gen {
         self.current_ret = saved_ret;
         self.current_fn = saved_fn;
         self.block_ret = saved_block_ret;
+        self.block_gives_nothing = saved_gives_nothing;
         self.pop_scope();
         Ok(text)
     }
@@ -14626,6 +14797,13 @@ impl Gen {
                 return self.expr(&ne);
             }
             ExprKind::Await(x) => {
+                // a block is a plain function, called by what it is given
+                // to: it cannot wait, even in an `async def` (found by
+                // tools/lumegen's wrong programs)
+                if self.in_block {
+                    return Err(LumeError::new(e.line, e.col, "`await` cannot be inside a block: the block runs as a plain function, which cannot wait")
+                        .with_help("wait before the call and give the block what came back, or walk the items with a `for` loop, which can wait"));
+                }
                 if !self.in_async {
                     let help = if self.in_test && self.current_fn.starts_with("test ") {
                         format!("make it `async {}:`, which runs the test on tokio", self.current_fn)
@@ -15325,6 +15503,7 @@ impl Gen {
                     let r = self.expr(recv)?;
                     match name.as_str() {
                         "take" | "skip" if args.len() == 1 => {
+                            self.check_assign(&args[0].value, &Type::Int, &format!("`.{}` takes an `Int`", name))?;
                             let n = self.expr(&args[0].value)?;
                             // a negative count is none, as `slice` reads one
                             return Ok(format!("{}.{}(({}).max(0) as usize)", r, name, n));
@@ -15820,6 +15999,16 @@ impl Gen {
     }
 
     fn check_receiver_mutable(&self, recv: &Expr, method: &str, line: usize, col: usize) -> Result<()> {
+        // `s.xs.push(1)`, `s.cells[0].bump(1)`: a part of a value changes
+        // when the value does, so it is the value that must be able to.
+        // Only the whole name was checked, and an immutable one's field
+        // changed reached rustc (found by tools/lumegen's wrong programs).
+        if !matches!(recv.kind, ExprKind::Ident(_) | ExprKind::SelfRef) {
+            return match self.place_root(recv) {
+                Some(root) if !matches!(&root.kind, ExprKind::Ident(n) if matches!(self.lookup(n).map(|b| &b.ty), Some(Type::Shared(..)))) => self.check_receiver_mutable(root, method, line, col),
+                _ => Ok(()),
+            };
+        }
         if let ExprKind::Ident(n) = &recv.kind {
             if self.kept_captured.contains(n) && !matches!(self.lookup(n).map(|b| &b.ty), Some(Type::Shared(..))) {
                 return Err(self.kept_change(n, line, col));
@@ -16058,6 +16247,13 @@ impl Gen {
             // `xs.at(i)` — the item, stopping the program when there is none
             "at" => {
                 need(1)?;
+                // a chain's `at` is written here, past the check a list's
+                // gets (found by tools/lumegen's wrong programs)
+                if let ExprKind::Method { args: given, .. } = &e.kind {
+                    if let Some(a) = given.first() {
+                        self.check_assign(&a.value, &Type::Int, "`.at` takes an `Int`")?;
+                    }
+                }
                 let slices = matches!(&e.kind, ExprKind::Method { recv: r, .. } if matches!(&r.kind, ExprKind::Ident(n) if self.slice_source(n).is_some()));
                 if slices { format!("(*lume_at_ref(&{}, {}))", recv, args[0]) } else { format!("lume_at(&{}, {})", recv, args[0]) }
             }
@@ -17995,7 +18191,8 @@ fn builtin_params(recv: &Type, name: &str) -> Option<Vec<Type>> {
     Some(match (recv, name) {
         (Type::List(e), "push" | "contains?" | "index_of") => vec![(**e).clone()],
         (Type::List(e), "insert") => vec![int(), (**e).clone()],
-        (Type::List(_), "remove_at" | "take" | "skip") => vec![int()],
+        (Type::List(_), "remove_at" | "take" | "skip" | "at") => vec![int()],
+        (Type::Iter(..), "take" | "skip" | "at") => vec![int()],
         (Type::List(e), "zip") => {
             let _ = e;
             return None;
@@ -18311,4 +18508,41 @@ fn collects_items(name: &str) -> bool {
 fn collected(recv: &Expr, name: &str, args: &[Arg], e: &Expr) -> Expr {
     let kept = Expr::new(ExprKind::Method { recv: Box::new(recv.clone()), name: "to_list".into(), args: Vec::new() }, e.line, e.col);
     Expr::new(ExprKind::Method { recv: Box::new(kept), name: name.to_string(), args: args.to_vec() }, e.line, e.col)
+}
+
+/// Whether a value of `t` holds what cannot be copied: a task or a
+/// generator, alone or in a list, an optional, a tuple or a map. A task
+/// does not take a copy of one, as of other values, but the value itself.
+fn holds_task(t: &Type) -> bool {
+    match t {
+        Type::Task(_) | Type::Gen(_) | Type::AsyncGen(_) => true,
+        Type::List(i) | Type::Option(i) | Type::Set(i) => holds_task(i),
+        Type::Result(a, b) | Type::Map(a, b) => holds_task(a) || holds_task(b),
+        Type::Tuple(ps) => ps.iter().any(holds_task),
+        _ => false,
+    }
+}
+
+/// Whether a statement of `b`, at any depth, is for each statement one `f`
+/// says yes to: inside loops, branches, blocks and tasks too.
+fn block_any_stmt(b: &Block, f: &dyn Fn(&Stmt) -> bool) -> bool {
+    b.stmts.iter().any(|st| {
+        f(st)
+            || match st {
+                Stmt::While { body, .. } | Stmt::For { body, .. } => block_any_stmt(body, f),
+                _ => false,
+            }
+            || stmt_any_expr(st, &|e: &Expr| match &e.kind {
+                ExprKind::Spawn(inner) | ExprKind::Lambda { body: inner, .. } => block_any_stmt(inner, f),
+                ExprKind::If { branches, else_block } => branches.iter().any(|(_, bb)| block_any_stmt(bb, f)) || else_block.as_ref().map(|bb| block_any_stmt(bb, f)).unwrap_or(false),
+                ExprKind::Match { arms, .. } => arms.iter().any(|a| block_any_stmt(&a.body, f)),
+                _ => false,
+            })
+    })
+}
+
+/// Whether `b` gives `name` a value, `name = ...` or `name += ...`: in a
+/// method, a field it changes, which reading it does not show.
+fn block_sets(b: &Block, name: &str) -> bool {
+    block_any_stmt(b, &|st| matches!(st, Stmt::Bind { name: n, .. } | Stmt::OpAssign { name: n, .. } if n == name))
 }

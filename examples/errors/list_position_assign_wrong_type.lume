@@ -1,0 +1,9 @@
+# A position written to is an `Int`, as one read is. Lume checked a read,
+# `cs["0"]`, but not a write through it, and rustc refused the write.
+struct Cell:
+  n: Int
+
+def main:
+  var cs = [Cell(n: 1)]
+  cs["0"].n += 1
+  puts cs

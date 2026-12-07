@@ -1,0 +1,6 @@
+# What is stored in a list's item is of the list's item type. Lume did not
+# check a value put at a position, and rustc refused it.
+def main:
+  var ns = [1, 2, 3]
+  ns[0] = "one"
+  puts ns

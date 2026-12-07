@@ -1,0 +1,12 @@
+# An item of a list is lent to a method that changes it as its whole list:
+# a block handed to the same call cannot use another item of it.
+struct Cell:
+  n: Int
+
+  def bump_by(var self, f: (Int) -> Int):
+    n = f(n)
+
+def main:
+  var cs = [Cell(n: 1), Cell(n: 2)]
+  cs[1].bump_by { |v| v + cs[0].n }
+  puts cs

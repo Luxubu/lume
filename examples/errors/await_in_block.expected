@@ -1,0 +1,6 @@
+error: `await` cannot be inside a block: the block runs as a plain function, which cannot wait
+  --> examples/errors/await_in_block.lume:7:21
+  |
+7 |   puts ns.map { |n| await double(n) }.to_list
+  |                     ^
+  help: wait before the call and give the block what came back, or walk the items with a `for` loop, which can wait

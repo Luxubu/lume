@@ -1,0 +1,10 @@
+# A part of a value changes when the value does: a list in a field of an
+# immutable name cannot be pushed to. Lume checked only a name changed
+# whole, and rustc refused the field.
+struct Bag:
+  items: [Str]
+
+def main:
+  b = Bag(items: [])
+  b.items.push("x")
+  puts b
