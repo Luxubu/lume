@@ -1,0 +1,14 @@
+# Milestone 194: a program whose file's name starts with a digit, built
+# by cargo, as one that starts tasks is. Cargo names the project after the
+# file, and refuses a name that starts with a digit; Lume 1.11.4 accepted
+# this program and then said the Rust it made did not compile, and that
+# the fault was its own. The project's name now starts with `_`.
+
+async def main:
+  t = spawn: 1 + 2
+  jobs = (1..3).map { |n| spawn: n * 10 }.to_list
+  var total = 0
+  for j in jobs:
+    total += await j
+  puts await t
+  puts total

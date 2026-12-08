@@ -140,3 +140,10 @@ The rest are now refused at the line, in `examples/errors`:
 `for_var_holder_used`, `kept_block_calls_own_method`,
 `task_list_in_own_loop`, `tuple_too_long`; and
 `message_names_argument` names an argument as written.
+
+## m194: a program whose file's name starts with a digit
+
+`1st_with_tasks`: a program that starts tasks, so cargo builds it, in a
+file whose name starts with a digit. Cargo names the project after the
+file, and refuses such a name; Lume 1.11.4 accepted the program and then
+said the Rust it made did not compile.
