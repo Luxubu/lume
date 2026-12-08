@@ -1,4 +1,4 @@
-# Milestone 186: an `async def` method given what it borrows — a field, a
+# Milestone 187: an `async def` method given what it borrows — a field, a
 # part of the value it is called on, a list built for the call — reached
 # rustc: the arguments were made in a block, and the call awaited after
 # the block was gone (`__arg1` does not live long enough). Lume 1.11.1

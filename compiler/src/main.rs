@@ -752,6 +752,19 @@ fn cargo_bin_name(path: &Path) -> String {
     format!("{}_{:08x}", pkg, h.finish() as u32)
 }
 
+/// The name of a program's cargo project: its file's name, with `_` for
+/// what cargo does not take in one, and `_` before a name that starts with
+/// a digit, which cargo refuses (`1st.lume` is `_1st`). A binary's name
+/// may start with one, so `cargo_bin_name` keeps it.
+fn cargo_package_name(stem: &str) -> String {
+    let pkg = stem.replace(|c: char| !c.is_alphanumeric() && c != '_', "_");
+    if pkg.starts_with(|c: char| c.is_numeric()) {
+        format!("_{}", pkg)
+    } else {
+        pkg
+    }
+}
+
 fn cargo_project_dir(path: &Path) -> (String, PathBuf) {
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("out".into());
     let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
@@ -764,8 +777,7 @@ fn write_cargo_project(path: &Path, deps: &[(String, String)]) -> Result<PathBuf
     let (stem, proj) = cargo_project_dir(path);
     let src_dir = proj.join("src");
     fs::create_dir_all(&src_dir).map_err(|e| format!("error: cannot create `{}`: {}", src_dir.shown(), e))?;
-    let pkg = stem.replace(|c: char| !c.is_alphanumeric() && c != '_', "_");
-    let mut toml = format!("[package]\nname = \"{}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[dependencies]\n", pkg);
+    let mut toml = format!("[package]\nname = \"{}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[dependencies]\n", cargo_package_name(&stem));
     for (k, v) in deps {
         // a version, or a whole inline table such as `{ version = "1", features = [...] }`
         if v.trim_start().starts_with('{') {

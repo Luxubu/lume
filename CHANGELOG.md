@@ -10,6 +10,17 @@ Milestone 193: a release tagged out of order leaves Latest where it is.
   release is now marked Latest only if no release already out has a
   higher version. Nothing in the compiler or the packages changes.
 
+Milestone 194: a program whose file's name starts with a digit.
+
+- **Fixed:** a program in a file whose name starts with a digit, such as
+  `1st.lume`, that cargo builds, as it does one that starts tasks or
+  imports a Rust crate, did not build: cargo names the project after the
+  file, and refuses a name that starts with a digit. Lume said the Rust it
+  made did not compile and that the fault was its own, or, for a crate,
+  that it could not read the crate's signatures. The project's name now
+  starts with `_`. A program cargo does not build already worked.
+  `corpus/m194`. (In 1.11.4.)
+
 ## 1.11.4 — the program generator writes wrong programs, and what it found
 
 One milestone after 1.11.3 (191). `tools/lumegen` now also writes wrong
