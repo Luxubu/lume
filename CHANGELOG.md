@@ -21,6 +21,23 @@ Milestone 194: a program whose file's name starts with a digit.
   starts with `_`. A program cargo does not build already worked.
   `corpus/m194`. (In 1.11.4.)
 
+Milestone 195: a task given away in a loop or a block that runs again.
+
+- **Fixed:** a task, a generator, or a value holding tasks, made outside
+  a loop and given away in it — pushed to a list, handed to a function,
+  awaited through another name, or, for a generator, used up — was
+  accepted by `lume check`, and rustc then refused the Rust, as the loop
+  would come round to it gone. So was one given away in a block that may
+  run more than once. `lume check` now refuses it at the line, saying how
+  to keep it: give it away after the loop, start one inside it, or leave
+  the loop with `break` or `return` once it is given away; for a
+  generator, keep its items with `.to_list` first. A loop left after it,
+  in every branch, or that gives the name a new value before coming round,
+  and a block called at most once, such as an optional's `map`, still
+  build. Found by the nightly run of `tools/lumegen`'s wrong programs
+  (seed 4, case 1738). `corpus/m195`, and three new examples in
+  `examples/errors`. (In 1.11.4.)
+
 ## 1.11.4 — the program generator writes wrong programs, and what it found
 
 One milestone after 1.11.3 (191). `tools/lumegen` now also writes wrong

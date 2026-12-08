@@ -1,0 +1,6 @@
+error: `job` is a task from outside this loop, and it is given away here, so the loop cannot come round to it again
+  --> examples/errors/task_given_away_in_loop.lume:7:15
+  |
+7 |     jobs.push(job)
+  |               ^
+  help: a task is awaited once: give it away after the loop, start one inside it, or leave the loop with `break` once it is given away

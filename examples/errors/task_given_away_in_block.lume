@@ -1,0 +1,12 @@
+# A task is awaited once: a block that may run more than once cannot give away a task from outside it.
+
+def twice(f: () -> ()):
+  f()
+  f()
+
+async def main:
+  var jobs: [Task[Int]] = []
+  job = spawn: 1
+  twice do
+    jobs.push(job)
+  puts await jobs

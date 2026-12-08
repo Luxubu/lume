@@ -1,0 +1,9 @@
+# A task is awaited once: given away inside a loop it comes from outside of, the loop would come round to it gone. A `break` after it, or a new task in its name, would let the loop go on.
+
+async def main:
+  var jobs: [Task[Int]] = []
+  job = spawn: 1
+  for n in [1, 2]:
+    jobs.push(job)
+    puts n
+  puts await jobs
