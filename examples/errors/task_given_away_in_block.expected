@@ -1,0 +1,6 @@
+error: `job` is a task from outside this block, and it is given away here, but the block may run more than once
+  --> examples/errors/task_given_away_in_block.lume:11:15
+   |
+11 |     jobs.push(job)
+   |               ^
+  help: a task is awaited once: give it away after the block, or start one inside it

@@ -1,0 +1,6 @@
+error: `items` is a generator from outside this loop, and it is used up here, so the loop cannot come round to it again
+  --> examples/errors/generator_used_up_in_loop.lume:10:10
+   |
+10 |     puts items.to_list.sum + n
+   |          ^
+  help: a generator hands out each item once: keep its items with `.to_list` before the loop, and use those

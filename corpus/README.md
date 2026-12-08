@@ -147,3 +147,13 @@ The rest are now refused at the line, in `examples/errors`:
 file whose name starts with a digit. Cargo names the project after the
 file, and refuses such a name; Lume 1.11.4 accepted the program and then
 said the Rust it made did not compile.
+
+## m195: a task given away in a loop or a block that runs again
+
+`a01_given_away_and_left`: tasks and a generator from outside a loop,
+given away in it where nothing can come round to them gone — the loop is
+left by `break` or `return` after, in every arm of a `match`, or the name
+is given a new task first — and in blocks called at most once. Lume 1.11.4
+built each of these too; the ones it should not have built, where the
+loop or block does come round, are now refused, and are in
+`examples/errors`.

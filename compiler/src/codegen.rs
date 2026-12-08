@@ -1429,6 +1429,32 @@ pub(crate) const RUST_RESERVED: &[&str] = &[
     "Result", "Box", "Some", "None", "Ok", "Err",
 ];
 
+/// A loop or a block being emitted that may come round to the same line
+/// again, for `give_away`: what was bound outside it is used again by the
+/// next turn or call.
+#[derive(Clone, Copy, PartialEq)]
+enum Turns {
+    /// a `for` or a `while`: left by `break` or `return`
+    Loop,
+    /// a loop inside a generator, each turn a call of a closure: it cannot
+    /// give away what it closes over, however it is left
+    GenLoop,
+    /// a block that may be called more than once: Rust's `FnMut`
+    Block,
+    /// a block called at most once (`FnOnce`): never again, but a `return`
+    /// inside it leaves the block, not a loop around it
+    Once,
+}
+
+#[derive(Clone, Copy)]
+struct Repeat {
+    kind: Turns,
+    /// the scope depth at which it starts, as `barriers` keeps
+    scope: usize,
+    /// `rest_stack`'s depth when its body began
+    rest: usize,
+}
+
 #[derive(Clone)]
 struct Binding {
     mutable: bool,
@@ -1753,6 +1779,16 @@ pub struct Gen {
     /// The scope depths at which a closure body starts: a name bound below
     /// one can never be moved out, however dead it is.
     closure_barriers: Vec<usize>,
+    /// The loops and blocks being emitted, innermost last, for whether a
+    /// task or a generator given away inside one is wanted the next time
+    /// round.
+    repeats: Vec<Repeat>,
+    /// The block argument `once_check` found the callee calls at most once,
+    /// by where it is written: its closure is an `FnOnce`.
+    block_once: Option<(usize, usize)>,
+    /// The next block `gen_lambda_ex` writes is run at most once, as the
+    /// block of an optional's or a result's `map` is.
+    lambda_once: bool,
     /// The statements being emitted, innermost last, for counting how often
     /// a name appears in the one at hand.
     stmt_stack: Vec<Stmt>,
@@ -1926,6 +1962,9 @@ pub fn generate_module(program: &[Item], rust_mod: Option<&str>, module_id: &str
         rest_stack: Vec::new(),
         barriers: Vec::new(),
         closure_barriers: Vec::new(),
+        repeats: Vec::new(),
+        block_once: None,
+        lambda_once: false,
         stmt_stack: Vec::new(),
         dying: None,
         arg_rest_levels: Vec::new(),
@@ -6663,6 +6702,7 @@ impl Gen {
         // the next, as in the loop it was
         self.loop_depth += 1;
         self.barriers.push(self.scopes.len());
+        self.repeats.push(Repeat { kind: Turns::GenLoop, scope: self.scopes.len(), rest: self.rest_stack.len() });
         let saved = std::mem::replace(&mut self.gen_lowered, true);
         let mut r = Ok(());
         if !after.stmts.is_empty() {
@@ -6685,6 +6725,7 @@ impl Gen {
         self.pop_scope();
         self.gen_lowered = saved;
         self.barriers.pop();
+        self.repeats.pop();
         self.loop_depth -= 1;
         self.stmt_stack.pop();
         self.rest_stack.pop();
@@ -7376,7 +7417,12 @@ impl Gen {
     /// Changing, inside a kept block, a name it copied in.
     /// A block written at a call, closing over an iterator: an iterator can
     /// be walked once, so the function must call the block at most once.
-    fn once_check(&self, a: &Expr, t: &Type, once: bool) -> Result<()> {
+    fn once_check(&mut self, a: &Expr, t: &Type, once: bool) -> Result<()> {
+        // the block written here is an `FnOnce`: `gen_block_closure` knows
+        // it by where it is written
+        if once && matches!(t, Type::Fn(..)) {
+            self.block_once = Some((a.line, a.col));
+        }
         if once || !matches!(t, Type::Fn(..)) {
             return Ok(());
         }
@@ -10571,8 +10617,10 @@ impl Gen {
                 }
                 self.loop_depth += 1;
                 self.barriers.push(self.scopes.len());
+                self.repeats.push(Repeat { kind: Turns::Loop, scope: self.scopes.len(), rest: self.rest_stack.len() });
                 let r = self.nested_block(body, false);
                 self.barriers.pop();
+                self.repeats.pop();
                 self.loop_depth -= 1;
                 r?;
                 self.line("}");
@@ -10659,8 +10707,10 @@ impl Gen {
                     }
                     self.loop_depth += 1;
                     self.barriers.push(self.scopes.len() - 1);
+                    self.repeats.push(Repeat { kind: Turns::Loop, scope: self.scopes.len() - 1, rest: self.rest_stack.len() });
                     let r = self.block_body(body, false);
                     self.barriers.pop();
+                    self.repeats.pop();
                     self.loop_depth -= 1;
                     r?;
                     self.pop_scope();
@@ -10858,8 +10908,10 @@ impl Gen {
                 }
                 self.loop_depth += 1;
                 self.barriers.push(self.scopes.len() - 1);
+                self.repeats.push(Repeat { kind: Turns::Loop, scope: self.scopes.len() - 1, rest: self.rest_stack.len() });
                 let r = self.block_body(body, false);
                 self.barriers.pop();
+                self.repeats.pop();
                 self.loop_depth -= 1;
                 r?;
                 self.pop_scope();
@@ -12076,8 +12128,87 @@ impl Gen {
                         .with_help("a task is awaited once, wherever it ends up: use the new name from here on, or await the tasks before they go"),
                 });
             }
+            if let Some(err) = self.given_away_again(n, &t, e) {
+                return Err(err);
+            }
         }
         self.expr(e)
+    }
+
+    /// A task, something holding tasks, or a generator from outside a loop
+    /// or a block that may come round to this line again would be gone the
+    /// next time: Rust refuses that, so Lume says so here (found by
+    /// tools/lumegen). A loop left by `break` or `return` after this line,
+    /// or that gives the name a new value, does not come round to it gone;
+    /// a block that may be called again always might.
+    fn given_away_again(&self, n: &str, t: &Type, e: &Expr) -> Option<LumeError> {
+        let idx = self.scopes.iter().rposition(|sc| sc.contains_key(n))?;
+        let mutable = self.lookup(n).map(|b| b.mutable).unwrap_or(false);
+        let mut upper = self.rest_stack.len();
+        // left by a `return`: every loop around is left too, up to a block,
+        // whose `return` leaves only the block
+        let mut returned = false;
+        for r in self.repeats.iter().rev() {
+            if r.scope <= idx {
+                break;
+            }
+            let from = r.rest.min(upper);
+            let levels = from..upper;
+            upper = from;
+            match r.kind {
+                Turns::Once => returned = false,
+                Turns::Block | Turns::GenLoop => return Some(self.again_error(n, t, e, r.kind)),
+                Turns::Loop if returned => {}
+                Turns::Loop => {
+                    // the statements after this one, innermost block first:
+                    // the first that leaves or gives `n` a new value decides
+                    let mut decided = Leaves::No;
+                    'levels: for i in levels.rev() {
+                        if self.arg_rest_levels.contains(&i) {
+                            continue;
+                        }
+                        for st in &self.rest_stack[i] {
+                            if mutable && matches!(st, Stmt::Bind { name, .. } if name == n) {
+                                return None;
+                            }
+                            let l = stmt_leaves(st);
+                            if l != Leaves::No {
+                                decided = l;
+                                break 'levels;
+                            }
+                        }
+                    }
+                    match decided {
+                        Leaves::No => return Some(self.again_error(n, t, e, r.kind)),
+                        Leaves::Loop => {}
+                        Leaves::Fn => returned = true,
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn again_error(&self, n: &str, t: &Type, e: &Expr, kind: Turns) -> LumeError {
+        let loop_ = kind != Turns::Block;
+        let place = if loop_ { "loop" } else { "block" };
+        let again = if loop_ { "so the loop cannot come round to it again" } else { "but the block may run more than once" };
+        // what to do instead: the last of them after an "or"
+        let ways = |what: &str, start: &str| {
+            if kind == Turns::Loop {
+                format!("give {} away after the loop, {} inside it, or leave the loop with `break` once {} given away", what, start, if what == "it" { "it is" } else { "they are" })
+            } else {
+                format!("give {} away after the {}, or {} inside it", what, place, start)
+            }
+        };
+        match t {
+            Type::Gen(_) | Type::AsyncGen(_) => LumeError::new(e.line, e.col, format!("`{}` is a generator from outside this {}, and it is used up here, {}", n, place, again))
+                .with_help(format!("a generator hands out each item once: keep its items with `.to_list` before the {}, and use those", place)),
+            Type::Task(_) => LumeError::new(e.line, e.col, format!("`{}` is a task from outside this {}, and it is given away here, {}", n, place, again))
+                .with_help(format!("a task is awaited once: {}", ways("it", "start one"))),
+            _ => LumeError::new(e.line, e.col, format!("`{}` holds tasks from outside this {}, and it is given away here, {}", n, place, again))
+                .with_help(format!("a task is awaited once: {}", ways("them", "make them"))),
+        }
     }
 
     /// `expr_owned` for a position whose type is known: boxes a concrete
@@ -12481,6 +12612,7 @@ impl Gen {
     }
 
     fn gen_lambda_ex(&mut self, params: &[String], body: &Block, elem: &Type, by_ref: bool, pattern_ref: bool, want_value: bool, acc: Option<&Type>, negate: bool, at: &Expr) -> Result<String> {
+        let once = std::mem::take(&mut self.lambda_once);
         let mv = if std::mem::take(&mut self.move_next_lambda) || self.move_lambdas { "move " } else { "" };
         let expected = if acc.is_some() { 2 } else if params.len() >= 2 && matches!(elem, Type::Tuple(ts) if ts.len() == params.len()) { params.len() } else { 1 };
         if params.len() != expected {
@@ -12563,6 +12695,8 @@ impl Gen {
         }
         self.barriers.push(self.scopes.len() - 1);
         self.closure_barriers.push(self.scopes.len() - 1);
+        let kind = if once { Turns::Once } else { Turns::Block };
+        self.repeats.push(Repeat { kind, scope: self.scopes.len() - 1, rest: self.rest_stack.len() });
         let saved_out = std::mem::take(&mut self.out);
         let base = self.indent;
         let inline = body.stmts.len() == 1 && matches!(body.stmts[0], Stmt::Expr(ref x) if !matches!(x.kind, ExprKind::If { .. } | ExprKind::Match { .. }));
@@ -12601,6 +12735,7 @@ impl Gen {
         self.out = saved_out;
         self.barriers.pop();
         self.closure_barriers.pop();
+        self.repeats.pop();
         self.loop_depth = saved_loop;
         self.in_block = saved_in_block;
         self.tail_of_fn = saved_tail;
@@ -12743,12 +12878,17 @@ impl Gen {
         // it may run again: what it closes over is not its to give away
         // (found by tools/lumegen)
         self.closure_barriers.push(self.scopes.len() - 1);
+        // a block the callee calls at most once may give away what it
+        // closes over, a task say; one it may call again may not
+        let kind = if self.block_once.take() == Some((at.line, at.col)) { Turns::Once } else { Turns::Block };
+        self.repeats.push(Repeat { kind, scope: self.scopes.len() - 1, rest: self.rest_stack.len() });
         let want_value = *out != Type::Unit;
         if want_value {
             let have = self.tail_type(body).materialized();
             if have != Type::Unknown && !self.assignable(&have, out) && !matches!(out, Type::Result(..) | Type::Option(_)) {
                 self.closure_barriers.pop();
                 self.barriers.pop();
+                self.repeats.pop();
                 self.pop_scope();
                 let asks = if annotate { format!("it is kept as a `{}`, which gives back {}", type_name(&Type::Fn(ins.to_vec(), Box::new(out.clone()))), a_type(out)) } else { format!("the parameter asks for a `{}`", type_name(out)) };
                 return Err(LumeError::new(at.line, at.col, format!("this block gives back {}, but {}", a_type(&have), asks))
@@ -12787,6 +12927,7 @@ impl Gen {
         self.out = saved_out;
         self.barriers.pop();
         self.closure_barriers.pop();
+        self.repeats.pop();
         self.loop_depth = saved_loop;
         self.in_block = saved_in_block;
         self.tail_of_fn = saved_tail;
@@ -12927,6 +13068,8 @@ impl Gen {
             (Type::Option(inner), "map") | (Type::Result(inner, _), "map") => {
                 let inner = (**inner).clone();
                 let r = self.expr(recv)?;
+                // Rust runs it once at most (`FnOnce`)
+                self.lambda_once = true;
                 let f = self.gen_lambda(params, body, &inner, false, false, true, None, lam)?;
                 // a call's or a method's result is already a value of its own
                 // (a field reads as a method, and is not one)
@@ -12955,6 +13098,7 @@ impl Gen {
                 }
                 let r = self.expr(recv)?;
                 self.fallible_block = Some(bt.clone()).filter(|t| matches!(t, Type::Result(..) | Type::Option(_)));
+                self.lambda_once = true;
                 let f = self.gen_lambda(params, body, &inner, false, false, true, None, lam);
                 self.fallible_block = None;
                 return Ok(format!("({}).clone().and_then({})", r, f?));
@@ -12969,6 +13113,7 @@ impl Gen {
                         .with_help("write the new failure, as in `r.map_error { |e| Error(\"reading the file: #{e.message}\") }`"));
                 }
                 let r = self.expr(recv)?;
+                self.lambda_once = true;
                 let f = self.gen_lambda(params, body, &err, false, false, true, None, lam)?;
                 return Ok(format!("({}).clone().map_err({})", r, f));
             }
@@ -17509,6 +17654,44 @@ pub fn stmt_mentions_pub(s: &Stmt, name: &str) -> bool {
 
 pub fn expr_mentions_pub(e: &Expr, name: &str) -> bool {
     expr_mentions(e, name)
+}
+
+/// Whether a statement surely leaves the loop it is in: by `break`, or by
+/// `return`, which leaves every loop around it too; an `if` with an `else`,
+/// or a `match`, leaves when each of its branches does.
+#[derive(Clone, Copy, PartialEq)]
+enum Leaves {
+    No,
+    Loop,
+    Fn,
+}
+
+fn stmt_leaves(s: &Stmt) -> Leaves {
+    match s {
+        Stmt::Break { .. } => Leaves::Loop,
+        Stmt::Return { .. } => Leaves::Fn,
+        Stmt::Expr(e) => {
+            let ways: Vec<Leaves> = match &e.kind {
+                ExprKind::If { branches, else_block: Some(eb) } => branches.iter().map(|(_, b)| block_leaves(b)).chain(std::iter::once(block_leaves(eb))).collect(),
+                ExprKind::Match { arms, .. } => arms.iter().map(|a| block_leaves(&a.body)).collect(),
+                _ => return Leaves::No,
+            };
+            if ways.is_empty() || ways.contains(&Leaves::No) {
+                Leaves::No
+            } else if ways.iter().all(|l| *l == Leaves::Fn) {
+                Leaves::Fn
+            } else {
+                Leaves::Loop
+            }
+        }
+        _ => Leaves::No,
+    }
+}
+
+/// The first statement of a block that leaves, as `stmt_leaves` says; one
+/// in a loop inside it leaves only that loop, and is not counted.
+fn block_leaves(b: &Block) -> Leaves {
+    b.stmts.iter().map(stmt_leaves).find(|l| *l != Leaves::No).unwrap_or(Leaves::No)
 }
 
 /// How many times a block parameter `name` is called along the path that

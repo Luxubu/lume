@@ -1,0 +1,10 @@
+# A generator hands out each item once: used up inside a loop it comes from outside of, it would be gone the second time round.
+
+def numbers -> Iterator[Int]:
+  yield 1
+  yield 2
+
+def main:
+  items = numbers()
+  for n in [1, 2]:
+    puts items.to_list.sum + n

@@ -1,0 +1,102 @@
+# Milestone 195: a task or a generator from outside a loop, given away in
+# it, is refused unless the loop is surely left after, by `break` or
+# `return`, or the name given a new value; one given away in a block that
+# may run again is refused always (found by tools/lumegen, which moved a
+# task given away into a block called twice). Each function here gives one
+# away where nothing can come round to it gone, and builds, as it did in
+# Lume 1.11.4.
+
+def once_do(f: () -> ()):
+  f()
+
+def numbers -> Iterator[Int]:
+  yield 1
+  yield 2
+
+# a block called once at most may take what it closes over
+async def in_a_block_called_once -> Int:
+  var ts: [Task[Int]] = []
+  w = spawn: 1
+  once_do do
+    ts.push(w)
+  (await ts).sum
+
+# so may the block of an optional's `map`
+async def in_an_optionals_map -> Int:
+  var ts: [Task[Int]] = []
+  w = spawn: 2
+  o: Int? = Some(3)
+  p = o.map do |v|
+    ts.push(w)
+    v
+  (await ts).sum + p.or(0)
+
+# `break` straight after
+async def then_break -> Int:
+  var ts: [Task[Int]] = []
+  w = spawn: 3
+  for _ in [1, 2]:
+    ts.push(w)
+    break
+  (await ts).sum
+
+# `break` later in the loop, in a `match` whose every arm leaves
+async def then_every_arm_breaks -> Int:
+  var ts: [Task[Int]] = []
+  w = spawn: 4
+  for i in [1, 2]:
+    if i > 0:
+      ts.push(w)
+    match i:
+      1 -> break
+      _ -> break
+  (await ts).sum
+
+# a new task in its name before the loop comes round
+async def then_a_new_one -> Int:
+  var ts: [Task[Int]] = []
+  var w = spawn: 5
+  for i in [1, 2]:
+    ts.push(w)
+    w = spawn: i * 10
+  (await ts).sum
+
+# `return`, which leaves both loops
+async def then_return(xs: [Int]) -> Int:
+  w = spawn: 6
+  for x in xs:
+    for y in xs:
+      if x + y == 3:
+        t = w
+        return await t
+  0
+
+# `break` from the inner loop, and then from the outer
+async def then_break_twice -> Int:
+  var ts: [Task[Int]] = []
+  w = spawn: 7
+  for _ in [1, 2]:
+    for _ in [1, 2]:
+      ts.push(w)
+      break
+    break
+  (await ts).sum
+
+# a generator used up, and the loop left
+def generator_then_break -> Int:
+  g = numbers()
+  var got = 0
+  for _ in [1, 2]:
+    got = g.to_list.sum
+    break
+  got
+
+async def main:
+  puts await in_a_block_called_once()
+  puts await in_an_optionals_map()
+  puts await then_break()
+  puts await then_every_arm_breaks()
+  puts await then_a_new_one()
+  puts await then_return([1, 2])
+  puts await then_break_twice()
+  puts generator_then_break()
