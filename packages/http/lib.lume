@@ -446,7 +446,7 @@ pub struct Server:
   def accept -> Incoming or Error:
     id = held.id
     whole = whole_up_to
-    raw: (Str, Str, [(Str, Str)], Str, Bool, Int) or Error = rust:
+    raw: (Str, Str, [(Str, Str)], Str, Bool, Int, Str) or Error = rust:
       {
         use std::io::Read;
         let s = lume_held().lock().unwrap().get(&id).and_then(|b| b.downcast_ref::<std::sync::Arc<tiny_http::Server>>()).cloned();
@@ -456,15 +456,18 @@ pub struct Server:
             Ok(mut r) => {
               let method = r.method().to_string();
               let url = r.url().to_string();
+              // where the connection came from: an IPv4 client of a server on
+              // `[::]` is told as IPv4, `203.0.113.5`, not `::ffff:203.0.113.5`
+              let peer = r.remote_addr().map(|a| a.ip().to_canonical().to_string()).unwrap_or_default();
               let names: Vec<(String, String)> = r.headers().iter().map(|h| (h.field.as_str().as_str().to_lowercase(), h.value.as_str().to_string())).collect();
               let upload = whole >= 0 && names.iter().any(|(k, v)| k == "content-type" && v.to_lowercase().starts_with("multipart/form-data"));
               let long = whole >= 0 && r.body_length().map(|n| n as i64 > whole).unwrap_or(false);
               if upload || long {
-                Ok((method, url, names, String::new(), true, lume_hold(r)))
+                Ok((method, url, names, String::new(), true, lume_hold(r), peer))
               } else {
                 let mut b = Vec::new();
                 match r.as_reader().read_to_end(&mut b) {
-                  Ok(_) => Ok((method, url, names, String::from_utf8_lossy(&b).into_owned(), false, lume_hold(r))),
+                  Ok(_) => Ok((method, url, names, String::from_utf8_lossy(&b).into_owned(), false, lume_hold(r), peer)),
                   Err(e) => Err(Error { message: format!("reading the body of {} {}: {}", method, url, e) }),
                 }
               }
@@ -473,11 +476,11 @@ pub struct Server:
           },
         }
       }
-    (method, url, got, body, left, rid) = raw?
+    (method, url, got, body, left, rid, peer) = raw?
     (path, query) = match url.index_of("?"):
       Some(i) -> (url.slice(0, i), url.slice(i + 1, url.len))
       None -> (url, "")
-    Incoming(method: method, path: path, query: query, headers: got, body: body, body_left: left, held: handle(rid))
+    Incoming(method: method, path: path, query: query, headers: got, body: body, body_left: left, peer: peer, held: handle(rid))
 
   # Every request, as it comes, until the server is closed: for a `for`.
   def requests -> Iterator[Incoming]:
@@ -570,6 +573,12 @@ pub struct Incoming:
   # an upload, or a body longer than the server reads whole: not read yet,
   # for `save_parts` or `save_body` to write to disk as it arrives
   body_left: Bool
+  # the address the connection came from, without its port: `203.0.113.5`,
+  # `::1`; "" when it is not known. Behind a proxy it is the proxy's: the
+  # client's own is in a header the proxy sets, such as Fly's
+  # `Fly-Client-IP`, to be believed only of a server no one reaches but
+  # through that proxy
+  peer: Str
   # the connection waiting for the answer, held until it is answered or the
   # last copy of the request goes: then it is answered `500`
   held: Held
@@ -1223,7 +1232,7 @@ test "a request gets a form, or a query":
   assert r.body == "name=Ada"
   assert r.headers == [("Content-Type", "application/x-www-form-urlencoded")]
 
-def asked(method: Str, path: Str) -> Incoming = Incoming(method: method, path: path, query: "", headers: [], body: "", body_left: false, held: handle(0))
+def asked(method: Str, path: Str) -> Incoming = Incoming(method: method, path: path, query: "", headers: [], body: "", body_left: false, peer: "", held: handle(0))
 
 test "what a file is, by its name":
   assert content_type("a/b/index.HTML") == "text/html; charset=utf-8"
@@ -1270,7 +1279,7 @@ test "two cookies set, both sent, and only over HTTPS":
 
 
 test "a browser's question first, from an origin allowed or not":
-  ask = Incoming(method: "OPTIONS", path: "/api", query: "", headers: [("origin", "https://app.example"), ("access-control-request-method", "POST")], body: "", body_left: false, held: handle(0))
+  ask = Incoming(method: "OPTIONS", path: "/api", query: "", headers: [("origin", "https://app.example"), ("access-control-request-method", "POST")], body: "", body_left: false, peer: "", held: handle(0))
   ok = preflight(ask, ["https://app.example"])
   assert ok.map { |r| r.status } == Some(204)
   assert ok.map { |r| sent(r.headers).find { |h| h.0 == "Access-Control-Allow-Origin" }.map { |h| h.1 } } == Some(Some("https://app.example"))
@@ -1278,10 +1287,10 @@ test "a browser's question first, from an origin allowed or not":
   assert preflight(asked("GET", "/api"), ["*"]) == None
 
 test "a body left unread says how to read it":
-  up = Incoming(method: "POST", path: "/up", query: "", headers: [("content-type", "multipart/form-data; boundary=x")], body: "", body_left: true, held: handle(0))
+  up = Incoming(method: "POST", path: "/up", query: "", headers: [("content-type", "multipart/form-data; boundary=x")], body: "", body_left: true, peer: "", held: handle(0))
   assert up.upload?
   assert up.json.error.map { |e| e.message } == Some("the body is an upload: save it with `save_parts`")
-  long = Incoming(method: "PUT", path: "/raw", query: "", headers: [("content-length", "9000000")], body: "", body_left: true, held: handle(0))
+  long = Incoming(method: "PUT", path: "/raw", query: "", headers: [("content-length", "9000000")], body: "", body_left: true, peer: "", held: handle(0))
   assert long.json.error.map { |e| e.message } == Some("the body is 9000000 bytes, more than this server reads whole: save it with `save_body`")
   assert asked("POST", "/x").save_parts("nowhere", 10).error.map { |e| e.message } == Some("the body is not an upload (`multipart/form-data`), but has no type")
 

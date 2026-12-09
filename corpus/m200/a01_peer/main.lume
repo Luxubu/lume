@@ -1,0 +1,30 @@
+# Milestone 200: where a request came from. `peer` is the address its
+# connection came from, without the port. A header naming another address
+# changes nothing: it is only what the client said, and a server believes
+# one only of a proxy it is reached through.
+
+import http
+
+def seen(req: http.Incoming) -> Str = "#{req.method} #{req.path} from #{req.peer}"
+
+async def main -> () or Error:
+  server = http.listen("127.0.0.1:0")?
+  url = "http://#{server.address}"
+
+  asking = spawn: http.get("#{url}/plain")
+  req = server.accept?
+  puts seen(req)
+  req.respond(http.reply(200, req.peer))?
+  got = (await asking)?
+  puts "answered #{got.status}: #{got.body}"
+
+  claiming = spawn: http.request("GET", "#{url}/claiming").header("X-Forwarded-For", "198.51.100.7").send
+  again = server.accept?
+  puts seen(again)
+  puts "it says it is #{again.header("x-forwarded-for").or("no one")}"
+  again.respond(http.reply(204, ""))?
+  puts "answered #{(await claiming)?.status}"
+
+  # no port in it, whichever port the client's connection had
+  puts "a port in it: #{req.peer.contains?(":")}"
+  ()
