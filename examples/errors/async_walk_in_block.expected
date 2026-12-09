@@ -1,0 +1,6 @@
+error: `.to_list` waits for items that arrive later, and it cannot be inside a block: the block runs as a plain function, which cannot wait
+  --> examples/errors/async_walk_in_block.lume:11:22
+   |
+11 |     puts doubled([n]).to_list
+   |                      ^
+  help: walk it before the call and give the block what came back, or walk the items with a `for` loop in place of the block

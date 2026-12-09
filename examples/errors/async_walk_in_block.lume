@@ -1,0 +1,11 @@
+# Walking an async generator waits for each item, as `await` does, and a
+# block cannot wait, even in an `async def`. Lume took the `.to_list`, and
+# rustc refused it (found by tools/lumegen's wrong programs).
+async def doubled(ns: [Int]) -> Iterator[Int]:
+  for n in ns:
+    t = spawn: n * 2
+    yield await t
+
+async def main:
+  [1, 2].each do |n|
+    puts doubled([n]).to_list

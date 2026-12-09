@@ -1,0 +1,24 @@
+warning: `h` is `shared var`: every use of it takes a lock, so tasks change it one at a time
+  --> corpus/m196/a02_changed_only_in_a_block.lume:21:3
+   |
+21 |   shared var h = 0
+   |   ^
+  help: fine for a store or a counter; keep the work done while it is locked short
+warning: `h` is `shared var`: every use of it takes a lock, so tasks change it one at a time
+  --> corpus/m196/a02_changed_only_in_a_block.lume:34:3
+   |
+34 |   shared var h = 0
+   |   ^
+  help: fine for a store or a counter; keep the work done while it is locked short
+warning: `h` is `shared var`: every use of it takes a lock, so tasks change it one at a time
+  --> corpus/m196/a02_changed_only_in_a_block.lume:44:3
+   |
+44 |   shared var h = 0
+   |   ^
+  help: fine for a store or a counter; keep the work done while it is locked short
+30
+3
+30
+aaxx
+["b"]
+exit: 0

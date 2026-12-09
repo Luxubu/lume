@@ -38,6 +38,50 @@ Milestone 195: a task given away in a loop or a block that runs again.
   (seed 4, case 1738). `corpus/m195`, and three new examples in
   `examples/errors`. (In 1.11.4.)
 
+Milestone 196: what a sweep of the program generator found before 1.11.5.
+
+`tools/lumegen` on eight more seeds, 5 to 12, its programs and its wrong
+ones, found four more kinds of program Lume accepted and rustc then
+refused, in 1.11.4 too. Two build now; the other two mean nothing Rust
+can build, and `lume check` says so at the line.
+
+- **Fixed:** a name given a new value worked out from its old one,
+  `s = Cell(5, s).label` or `s = [s, "x"].join(",")`, inside a block, where
+  the name is from outside the block, did not build: the old value went
+  into the new one without a copy, as it may where nothing runs again, and
+  Rust gives nothing away from what a block closes over. So in a block
+  called once with the name used after it, and in a generator's loop. It
+  is copied now, as it is where nothing replaces it. In a plain loop it is
+  given away, as before. Seed 6, case 1708. `corpus/m196/a01`.
+  (In 1.11.4.)
+- **Fixed:** a name that a block only gives a new value, `h += 1` or
+  `h = 0`, was not counted as used by the statement holding the block. A
+  `shared var` changed only in a block inside a `spawn:` (a kept block, a
+  block handed to a call, a task in the task) was not copied into the
+  task, so the task took it, and reading it after did not build; and a
+  `var` given away before a block that changes it was given away without
+  a copy. Seed 7, case 1028, a wrong program: a statement moved into a
+  kept block. `corpus/m196/a02`. (In 1.11.4.)
+- **Changed:** walking an async generator waits for each item, as `await`
+  does, so it cannot be inside a block either, even in an `async def`:
+  `xs.each do |n| puts doubled([n]).to_list` was accepted, and rustc
+  refused it. `lume check` now says so at the `.to_list`, the `.first`,
+  `.count`, `.sum` or `.next`, the `.each`, `.fold` and the like, or the
+  `for`, as it does of `await`. Making one in a block, and a `spawn:` in a
+  block, are no matter. Seed 8, case 1652, a wrong program: a statement
+  moved into a block. `examples/errors/async_walk_in_block.lume`.
+  (In 1.11.4.)
+- **Changed:** `.at` given a position that is not an `Int`, where its
+  item is handed to a function, `size_of(cs.at("1"))`, was accepted, and
+  rustc refused it: milestone 191's check missed the item lent where it is
+  rather than copied out. `lume check` says so there too. Seed 9, case
+  1035, a wrong program: a value of the wrong type.
+  `examples/errors/at_position_handed_on.lume`. (In 1.11.4.)
+- **Fixed:** `lumegen wrong` took a message naming a program's own name
+  that holds `i64`, such as case 641's loop name `i641_8`, for one naming
+  Rust's type. Rust's words count only on their own now, and
+  `tools/lumegen` has tests of its own, which the suite runs.
+
 ## 1.11.4 — the program generator writes wrong programs, and what it found
 
 One milestone after 1.11.3 (191). `tools/lumegen` now also writes wrong

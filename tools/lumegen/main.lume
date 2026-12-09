@@ -332,6 +332,26 @@ def fate_bad?(f: Fate) -> Bool =
 # the compiler made, or Rust's words for what Lume calls something else.
 LEAKS = ["__", "i64", "Vec<", "String", "Arc<", "Rc<", "RefCell", "Mutex", "&mut", "Box<", "dyn ", "JoinHandle", "tokio", "impl "]
 
+# Whether `l` says `w`. A word of letters and digits, `i64` say, counts
+# only on its own: inside a name it is the program's, such as case 641's
+# loop name `i641_8`.
+def leaks?(l: Str, w: Str) -> Bool:
+  return l.contains?(w) unless w.chars.all? { |c| c.alpha? or c.digit? }
+  parts = l.split(w).to_list
+  var i = 0
+  while i + 1 < parts.len:
+    before = parts[i].or("")
+    after = parts[i + 1].or("")
+    last: Char? = if before.empty?: None else: before[before.chars.len - 1]
+    return true unless name_char?(last) or name_char?(after[0])
+    i += 1
+  false
+
+def name_char?(c: Char?) -> Bool =
+  match c:
+    Some(ch) -> ch.alpha? or ch.digit? or ch == "_"
+    None -> false
+
 # The lines of a message from its first error on: the warnings before it
 # are about the program's other lines.
 def error_part(said: Str) -> [Str]:
@@ -349,7 +369,7 @@ def judge(code: Int, said: Str) -> Fate:
   return Fate.NoBuild(headline(said)) if said.contains?("Lume accepted this program")
   for l in error_part(said):
     for w in LEAKS:
-      return Fate.Leaked(l.trim) if l.contains?(w)
+      return Fate.Leaked(l.trim) if leaks?(l, w)
   match line_named(said):
     Some(_) -> Fate.Refused(headline(said))
     None -> Fate.Nowhere(headline(said))
@@ -539,3 +559,15 @@ async def main -> () or Error:
         None -> puts "no change fits case #{k}"
     _ -> puts "usage: lumegen run [--seed S] [--count N] [--batch B] [-j J] [--lume PATH] [--out DIR] | lumegen show SEED K | lumegen wrong [--seed S] [--count N] [-j J] [--lume PATH] [--out DIR] | lumegen show-wrong SEED K"
   Ok(())
+
+# ----- tests ------------------------------------------------------------------
+
+test "a message naming the program's own name leaks nothing":
+  # case 641's loop name holds `i64`; it is the program's, not Rust's
+  said = "error: `i641_8` is immutable and cannot be changed with `+=`\n  --> main.lume:5:5"
+  assert fate_kind(judge(1, said)) == "refused"
+
+test "a message naming Rust's words leaks them":
+  assert fate_kind(judge(1, "error: expected i64, found Str\n  --> main.lume:3:7")) == "named what only the compiler made"
+  assert fate_kind(judge(1, "error: `xs` is a Vec<String>\n  --> main.lume:3:7")) == "named what only the compiler made"
+  assert fate_kind(judge(1, "error: `__arg1` is not a name\n  --> main.lume:3:7")) == "named what only the compiler made"

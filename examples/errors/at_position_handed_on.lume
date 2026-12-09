@@ -1,0 +1,11 @@
+# `.at` takes a position that is an `Int`, and so it does where its item is
+# handed to a function: Lume took `xs.at("1")` there, and rustc refused it
+# (found by tools/lumegen's wrong programs).
+struct Cell:
+  n: Int
+
+def size_of(c: Cell) -> Int = c.n
+
+def main:
+  cs = [Cell(1), Cell(2)]
+  puts size_of(cs.at("1"))

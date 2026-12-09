@@ -9513,11 +9513,37 @@ impl Gen {
         if let Some((d, rest_at, barriers_at)) = &self.dying {
             // what follows the replacing statement sees the new value; what
             // follows inside it, or a loop inside it, may still see the old
-            if d == n && self.barriers.len() == *barriers_at && !self.rest_stack[*rest_at..].iter().any(|rest| rest.iter().any(|st| stmt_uses(st, n))) {
+            if d == n && self.barriers.len() == *barriers_at && !self.closed_over(n) && !self.rest_stack[*rest_at..].iter().any(|rest| rest.iter().any(|st| stmt_uses(st, n))) {
                 return true;
             }
         }
         !self.used_after(n)
+    }
+
+    /// Is the local `n` from outside a block this code is in, or outside a
+    /// generator's loop, which runs as a block called for each item? Then
+    /// the block holds it, and replacing it still may not give its old
+    /// value away: Rust gives nothing away from what a block closes over,
+    /// and a block called once would take it from what follows (found by
+    /// tools/lumegen).
+    fn closed_over(&self, n: &str) -> bool {
+        let idx = match self.scopes.iter().rposition(|sc| sc.contains_key(n)) {
+            Some(i) => i,
+            None => return false,
+        };
+        self.closure_barriers.iter().any(|c| idx < *c) || self.repeats.iter().any(|r| r.kind == Turns::GenLoop && idx < r.scope)
+    }
+
+    /// Walking an async sequence waits for each item, as `await` does, and
+    /// a block runs as a plain function, called by what it is given to,
+    /// even in an `async def`: it cannot wait (found by tools/lumegen's
+    /// wrong programs).
+    fn no_wait_in_block(&self, line: usize, col: usize, what: &str) -> Result<()> {
+        if self.in_block {
+            return Err(LumeError::new(line, col, format!("{} waits for items that arrive later, and it cannot be inside a block: the block runs as a plain function, which cannot wait", what))
+                .with_help("walk it before the call and give the block what came back, or walk the items with a `for` loop in place of the block"));
+        }
+        Ok(())
     }
 
     /// `v.f` in a place that takes the value, where `v` is a struct of this
@@ -10738,6 +10764,9 @@ impl Gen {
                         && matches!(self.place_root(iter).map(|r| &r.kind), Some(ExprKind::Ident(n)) if self.lookup(n).is_none() && self.field_type(n).is_some()));
                 let chars_of = if vars.len() == 1 && !*mutable { self.chars_source(iter) } else { None };
                 let walks_stream = matches!(it_ty, Type::AsyncGen(_));
+                if walks_stream {
+                    self.no_wait_in_block(iter.line, iter.col, &format!("a `for` over `{}`", describe_value(iter)))?;
+                }
                 if walks_stream && !self.in_async {
                     // calling one outside async code says so first, as a
                     // function would
@@ -12026,7 +12055,9 @@ impl Gen {
     /// argument, which a function borrows. Gives the list and the index.
     fn lendable_at<'e>(&mut self, e: &'e Expr) -> Option<(&'e Expr, &'e Expr)> {
         if let ExprKind::Method { recv: list, name, args } = &e.kind {
-            if name == "at" && args.len() == 1 && matches!(self.ty_of(list), Type::List(_)) {
+            // a position that is not an `Int` is told so by `.at` itself
+            // (found by tools/lumegen's wrong programs)
+            if name == "at" && args.len() == 1 && matches!(self.ty_of(list), Type::List(_)) && self.ty_of(&args[0].value) == Type::Int {
                 if let ExprKind::Ident(n) = &list.kind {
                     if self.lookup(n).map(|b| !b.mutable).unwrap_or(false) {
                         return Some((list, &args[0].value));
@@ -12997,6 +13028,7 @@ impl Gen {
             // in turn and handed to the block, which runs during the call,
             // so it is lent as a list's is; `any?`, `all?` and `find` let go
             // of the sequence once they have their answer
+            self.no_wait_in_block(e.line, e.col, &format!("`.{}`", name))?;
             if !self.in_async {
                 // what is wrong with the sequence itself says more
                 self.expr(recv)?;
@@ -15521,7 +15553,7 @@ impl Gen {
                                     continue;
                                 }
                                 if let ExprKind::Method { recv: list, name: at, args: at_args } = &a.value.kind {
-                                    if at == "at" && at_args.len() == 1 && self.ty_of(list) == Type::List(Box::new(Type::Str)) {
+                                    if at == "at" && at_args.len() == 1 && self.ty_of(list) == Type::List(Box::new(Type::Str)) && self.ty_of(&at_args[0].value) == Type::Int {
                                         let l = self.expr(list)?;
                                         let i = self.expr_val(&at_args[0].value)?;
                                         parts.push(format!("(*lume_at_ref(&{}, {}))", l, i));
@@ -16273,6 +16305,7 @@ impl Gen {
             "next" if matches!(rt, Type::Gen(_)) => { need(0)?; format!("{}.next()", recv) }
             "next" | "to_list" | "first" | "count" | "sum" if matches!(rt, Type::AsyncGen(_)) => {
                 need(0)?;
+                self.no_wait_in_block(e.line, e.col, &format!("`.{}`", name))?;
                 if !self.in_async {
                     return Err(LumeError::new(e.line, e.col, format!("`.{}` waits for items that arrive later, so it goes in async code", name))
                         .with_help("call it in an `async def` or a `spawn:` body"));
@@ -17989,7 +18022,17 @@ fn stmt_uses(s: &Stmt, name: &str) -> bool {
         Stmt::Expr(e) => expr_assigns(e, name),
         _ => false,
     };
-    assigned || stmt_mentions(s, name)
+    // a block anywhere in it that gives `name` a value uses it too, as
+    // `name += 1` reads it: a kept block, one handed to a call, a task's
+    // (found by tools/lumegen)
+    assigned
+        || stmt_mentions(s, name)
+        || stmt_any_expr(s, &|e: &Expr| match &e.kind {
+            ExprKind::Lambda { body, .. } | ExprKind::Spawn(body) => block_assigns(body, name),
+            ExprKind::If { branches, else_block } => branches.iter().any(|(_, b)| block_assigns(b, name)) || else_block.as_ref().map(|b| block_assigns(b, name)).unwrap_or(false),
+            ExprKind::Match { arms, .. } => arms.iter().any(|a| block_assigns(&a.body, name)),
+            _ => false,
+        })
 }
 
 fn expr_assigns(e: &Expr, name: &str) -> bool {
