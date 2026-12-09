@@ -1,0 +1,6 @@
+error: `*` cannot combine a `Str` and an `Int`
+  --> examples/errors/repeat_on_operation.lume:5:12
+  |
+5 |   puts "-" * (n + 1).max(3)
+  |            ^
+  help: to repeat text, write `.repeat((n + 1).max(...))` on it, as in `"-".repeat(3)`

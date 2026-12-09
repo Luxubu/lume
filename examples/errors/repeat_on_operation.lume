@@ -1,0 +1,5 @@
+# `*` does not repeat text, and the help's `.repeat(...)` keeps the brackets
+# the count needs: `(n + 1).max(3)`, not `n + 1.max(3)`.
+def main:
+  n = 2
+  puts "-" * (n + 1).max(3)

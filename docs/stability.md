@@ -135,3 +135,11 @@ a program that builds on 1.0 builds, and does the same, on every 1.x after
 it, but for the warning releases above and the bugs this page names. New
 parts may come in a 1.x release — as a preview first, if their shape is not
 yet sure — and a settled part may gain methods and fields.
+
+## Which releases get fixes
+
+The newest 1.x gets every fix; the one before it gets security fixes for
+three months after the newer one is out; older releases get none, as the
+promise keeps a program building on the newest.
+[SECURITY.md](../SECURITY.md) says how to report a vulnerability, and how
+soon it is answered.

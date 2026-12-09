@@ -1,0 +1,6 @@
+test the program's own Rust does not move with the prelude ... ok
+test a change to the program's own Rust is seen ... ok
+test a line moved within the program is seen ... ok
+
+3 tests: 3 passed, 0 failed
+exit: 0

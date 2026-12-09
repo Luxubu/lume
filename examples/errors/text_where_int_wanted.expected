@@ -1,0 +1,6 @@
+error: `double` takes `n: Int`, but this is a `Str`
+  --> examples/errors/text_where_int_wanted.lume:7:19
+  |
+7 |   puts double(line.trim)
+  |                   ^
+  help: parse it: `.to_int` gives `Int or Error`, so `line.trim.to_int?` or `line.trim.to_int.or(0)`

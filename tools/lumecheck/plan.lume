@@ -69,6 +69,8 @@ pub UNIX_ONLY = [
   "lume run, a program a signal stops",
   # a server closed by the SIGTERM it sends itself with `kill`
   "corpus/m165/a03_close_on_signal",
+  # runs a program under `timeout`, through `head`, as GitHub's Linux runner does
+  "issue triage, without Claude",
 ]
 
 pub def checks -> [Check] or Error:
@@ -128,6 +130,8 @@ rm -rf tests/stops/.lume tests/stops/shop/.lume"""
 
   # a gap in Lume, as the person whose program fell into it sees it (milestone 176)
   all.push(script("a program whose Rust does not compile", "tests/rustc_failure.sh \"$LUME\"", "tests/rustc_failure.expected"))
+  # a new issue's first look (tools/lumetriage, run by .github/workflows/triage.yml)
+  all.push(script("issue triage, without Claude", "tests/triage.sh \"$LUME\"", "tests/triage.expected"))
   # programs written at random from a fixed seed (tools/lumegen): each Lume
   # accepts builds, runs, and prints what a model of it says (milestone 185);
   # and each with one rule broken is refused by Lume itself, or builds
@@ -189,7 +193,7 @@ printf '%s\\nexit: %s' "$out" "$code"
     all.push(script("tests/#{Path.stem(f)}", with_exit("\"$LUME\" test '#{f}'"), expected_of(f)))
   # `lume test file name`: only the tests with `name` in theirs
   all.push(script("tests by name", with_exit("\"$LUME\" test tests/names/by_name.lume bill; \"$LUME\" test tests/names/by_name.lume stew; rm -rf tests/names/.lume"), "tests/names/by_name.expected"))
-  for (name, f, exp) in [("json tests", "examples/json/json.lume", "examples/json/json.test.expected"), ("mini tests", "examples/mini/main.lume", "examples/mini/main.test.expected"), ("site tests", "examples/site/main.lume", "examples/site/main.test.expected"), ("lib tests", "examples/lib/report.lume", "examples/lib/report.test.expected"), ("lumegen tests", "tools/lumegen/main.lume", "tools/lumegen/main.test.expected")]:
+  for (name, f, exp) in [("json tests", "examples/json/json.lume", "examples/json/json.test.expected"), ("mini tests", "examples/mini/main.lume", "examples/mini/main.test.expected"), ("site tests", "examples/site/main.lume", "examples/site/main.test.expected"), ("lib tests", "examples/lib/report.lume", "examples/lib/report.test.expected"), ("lumegen tests", "tools/lumegen/main.lume", "tools/lumegen/main.test.expected"), ("lumesame tests", "tools/lumesame/main.lume", "tools/lumesame/main.test.expected"), ("lumetriage tests", "tools/lumetriage/main.lume", "tools/lumetriage/main.test.expected")]:
     all.push(script(name, with_exit("\"$LUME\" test '#{f}'"), exp))
 
   # the site generator writes files: four runs in order, on one task

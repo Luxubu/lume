@@ -3,5 +3,5 @@ error: `add` takes `b: Int`, but this is a `Str`
   |
 4 |   puts add(1, "2")
   |               ^
-  help: parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`
+  help: an `Int` is written without quotes, as `3`
 exit: 1
