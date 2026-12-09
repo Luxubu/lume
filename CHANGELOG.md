@@ -1,86 +1,121 @@
 # Changes
 
-## Unreleased
+## 1.11.5 — what the program generator found next, and a file named `1st.lume`
 
-Milestone 193: a release tagged out of order leaves Latest where it is.
+Four milestones after 1.11.4 (193–196). The nightly run of
+`tools/lumegen`'s wrong programs, and a sweep of eight more seeds before
+this release, found six more kinds of program Lume accepted and rustc
+then refused, in 1.11.4 too. Three build now: a name given a new value
+from its old one in a block, `s = Cell(5, s).label`; a `shared var`
+changed only in a block inside a task; and a `var` given away before a
+block that changes it. The other three mean nothing Rust can build, and
+`lume check` now says so at the line: a task or a generator given away
+in a loop that comes round to it, an async generator walked inside a
+block, and `.at` given a position that is not an `Int`. A program in a
+file whose name starts with a digit now builds when cargo builds it, and
+a release tagged out of order no longer takes the Latest badge. No
+program that built is refused.
 
-- **Fixed:** the release workflow let GitHub mark the release it
-  published last as Latest, whatever its version: 1.11.3, tagged after
-  1.11.4, took the badge from it until it was given back by hand. A
-  release is now marked Latest only if no release already out has a
-  higher version. Nothing in the compiler or the packages changes.
+### Install
 
-Milestone 194: a program whose file's name starts with a digit.
+From the release's page, take the archive for your machine — Linux
+x86-64 with glibc 2.35 or later (Debian 12, Ubuntu 22.04 and newer), macOS
+on Apple silicon or Intel, Windows x86-64 — check it against its
+`.sha256`, and put `lume` on your `PATH`;
+[installing](docs/install.md#a-ready-built-compiler) says how. Or build
+it:
 
-- **Fixed:** a program in a file whose name starts with a digit, such as
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.11.5
+./install.sh
+lume run examples/fib.lume
+```
+
+Either way it needs a Rust toolchain, rustc 1.95 or newer
+(<https://rustup.rs>), as the compiler hands its output to `rustc`. On
+Windows, run it from Git's bash. Take the packages with `tag = "v1.11.5"`;
+`http`, `json`, `postgres`, `csv`, `crypto` and `log` are at 1.11.5,
+unchanged but for their version.
+
+### Changed
+
+Each of these Lume accepted, and the generated Rust did not compile, in
+1.11.4 too: `lume check` now refuses it at its line and says why.
+
+- A task, a generator, or a value holding tasks, made outside a loop and
+  given away in it — pushed to a list, handed to a function, awaited
+  through another name, or, for a generator, used up — when the loop
+  comes round to it again, and one given away in a block that may run
+  more than once. `lume check` says how to keep it: give it away after
+  the loop, start one inside it, or leave the loop with `break` or
+  `return` once it is given away; for a generator, keep its items with
+  `.to_list` first. A loop left after it, in every branch, or that gives
+  the name a new value before coming round, and a block called at most
+  once, such as an optional's `map`, build as before. Found by the
+  nightly run (seed 4, case 1738). `corpus/m195`, and
+  `examples/errors/task_given_away_in_loop.lume`,
+  `task_given_away_in_block.lume` and `generator_used_up_in_loop.lume`.
+- Walking an async generator — `.to_list`, `.first`, `.count`, `.sum`,
+  `.next`, `.each`, `.fold` and the like, or a `for` over it — inside a
+  block, even in an `async def`: it waits for each item, as `await` does,
+  and a block cannot wait. Making one in a block, and a `spawn:` in a
+  block, are no matter. `examples/errors/async_walk_in_block.lume`.
+- `.at` given a position that is not an `Int`, where its item is handed
+  to a function, `size_of(cs.at("1"))`: milestone 191's check missed the
+  item lent where it is. `examples/errors/at_position_handed_on.lume`.
+
+### Fixed
+
+The first three did not build in 1.11.4; each builds now.
+
+- A name given a new value worked out from its old one, `s = Cell(5,
+  s).label` or `s = [s, "x"].join(",")`, inside a block, where the name is
+  from outside the block: the old value went into the new one without a
+  copy, and Rust gives nothing away from what a block closes over. So in
+  a block called once with the name used after it, and in a generator's
+  loop. It is copied now; in a plain loop it is given away, as before.
+  `corpus/m196/a01_replaced_in_a_block`.
+- A name that a block only gives a new value, `h += 1` or `h = 0`, was
+  not counted as used by the statement holding the block. A `shared var`
+  changed only in a block inside a `spawn:` — a kept block, a block
+  handed to a call, a task in the task — was not copied into the task, so
+  the task took it, and reading it after did not build; and a `var`
+  given away before a block that changes it was given away without a
+  copy. `corpus/m196/a02_changed_only_in_a_block`.
+- A program in a file whose name starts with a digit, such as
   `1st.lume`, that cargo builds, as it does one that starts tasks or
-  imports a Rust crate, did not build: cargo names the project after the
-  file, and refuses a name that starts with a digit. Lume said the Rust it
-  made did not compile and that the fault was its own, or, for a crate,
-  that it could not read the crate's signatures. The project's name now
-  starts with `_`. A program cargo does not build already worked.
-  `corpus/m194`. (In 1.11.4.)
+  imports a Rust crate: cargo names the project after the file, and
+  refuses a name that starts with a digit. Lume said the Rust it made did
+  not compile and that the fault was its own, or, for a crate, that it
+  could not read the crate's signatures. The project's name now starts
+  with `_`. `corpus/m194`.
+- The release workflow let GitHub mark the release it published last as
+  Latest, whatever its version: 1.11.3, tagged after 1.11.4, took the
+  badge from it until it was given back by hand. A release is now marked
+  Latest only if no release already out has a higher version; this one is
+  the first it marks.
+- `lumegen wrong` took a message naming a program's own name that holds
+  `i64`, such as case 641's loop name `i641_8`, for one naming Rust's
+  type. Rust's words count only on their own now, and `tools/lumegen` has
+  tests of its own, which the suite runs.
 
-Milestone 195: a task given away in a loop or a block that runs again.
+### How it was checked
 
-- **Fixed:** a task, a generator, or a value holding tasks, made outside
-  a loop and given away in it — pushed to a list, handed to a function,
-  awaited through another name, or, for a generator, used up — was
-  accepted by `lume check`, and rustc then refused the Rust, as the loop
-  would come round to it gone. So was one given away in a block that may
-  run more than once. `lume check` now refuses it at the line, saying how
-  to keep it: give it away after the loop, start one inside it, or leave
-  the loop with `break` or `return` once it is given away; for a
-  generator, keep its items with `.to_list` first. A loop left after it,
-  in every branch, or that gives the name a new value before coming round,
-  and a block called at most once, such as an optional's `map`, still
-  build. Found by the nightly run of `tools/lumegen`'s wrong programs
-  (seed 4, case 1738). `corpus/m195`, and three new examples in
-  `examples/errors`. (In 1.11.4.)
-
-Milestone 196: what a sweep of the program generator found before 1.11.5.
-
-`tools/lumegen` on eight more seeds, 5 to 12, its programs and its wrong
-ones, found four more kinds of program Lume accepted and rustc then
-refused, in 1.11.4 too. Two build now; the other two mean nothing Rust
-can build, and `lume check` says so at the line.
-
-- **Fixed:** a name given a new value worked out from its old one,
-  `s = Cell(5, s).label` or `s = [s, "x"].join(",")`, inside a block, where
-  the name is from outside the block, did not build: the old value went
-  into the new one without a copy, as it may where nothing runs again, and
-  Rust gives nothing away from what a block closes over. So in a block
-  called once with the name used after it, and in a generator's loop. It
-  is copied now, as it is where nothing replaces it. In a plain loop it is
-  given away, as before. Seed 6, case 1708. `corpus/m196/a01`.
-  (In 1.11.4.)
-- **Fixed:** a name that a block only gives a new value, `h += 1` or
-  `h = 0`, was not counted as used by the statement holding the block. A
-  `shared var` changed only in a block inside a `spawn:` (a kept block, a
-  block handed to a call, a task in the task) was not copied into the
-  task, so the task took it, and reading it after did not build; and a
-  `var` given away before a block that changes it was given away without
-  a copy. Seed 7, case 1028, a wrong program: a statement moved into a
-  kept block. `corpus/m196/a02`. (In 1.11.4.)
-- **Changed:** walking an async generator waits for each item, as `await`
-  does, so it cannot be inside a block either, even in an `async def`:
-  `xs.each do |n| puts doubled([n]).to_list` was accepted, and rustc
-  refused it. `lume check` now says so at the `.to_list`, the `.first`,
-  `.count`, `.sum` or `.next`, the `.each`, `.fold` and the like, or the
-  `for`, as it does of `await`. Making one in a block, and a `spawn:` in a
-  block, are no matter. Seed 8, case 1652, a wrong program: a statement
-  moved into a block. `examples/errors/async_walk_in_block.lume`.
-  (In 1.11.4.)
-- **Changed:** `.at` given a position that is not an `Int`, where its
-  item is handed to a function, `size_of(cs.at("1"))`, was accepted, and
-  rustc refused it: milestone 191's check missed the item lent where it is
-  rather than copied out. `lume check` says so there too. Seed 9, case
-  1035, a wrong program: a value of the wrong type.
-  `examples/errors/at_position_handed_on.lume`. (In 1.11.4.)
-- **Fixed:** `lumegen wrong` took a message naming a program's own name
-  that holds `i64`, such as case 641's loop name `i641_8`, for one naming
-  Rust's type. Rust's words count only on their own now, and
-  `tools/lumegen` has tests of its own, which the suite runs.
+- **The suite**: `tests/run.sh`, byte for byte, on Linux, macOS and
+  Windows with the newest rustc, and on Linux with rustc 1.95, with
+  PostgreSQL for the `postgres` package's checks; the docs' examples,
+  `tools/lumegen`'s own tests, and 240 of its programs and 240 of its
+  wrong ones among it.
+- **The generator**: 32,000 programs and wrong programs on eight more
+  seeds, 5 to 12; each that failed was fixed in milestone 196, and its
+  seed run again without a failure.
+- **The same Rust**: of the 937 programs among the examples, the corpus,
+  the packages, the benchmarks and the tools that 1.11.4 accepts, and
+  `verity-lume`, this release refuses none, and gives the Rust 1.11.4
+  gave, to the byte, for all but `corpus/m196`'s two, which 1.11.4 could
+  not build.
+- **`verity-lume`**: its own tests and its check, built with this
+  release.
 
 ## 1.11.4 — the program generator writes wrong programs, and what it found
 
