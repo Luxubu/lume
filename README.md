@@ -74,6 +74,8 @@ Then:
 - **[What is settled](docs/stability.md)**: the parts you can build on,
   what the promise does not cover, and how a settled part is allowed to
   change.
+- **[Security](SECURITY.md)**: how to report a vulnerability, how soon it
+  is answered, and which releases get fixes.
 - **[Lume on macOS, for a real app](docs/macos.md)**: from nothing
   installed to a service built for release and run by `launchd`.
 

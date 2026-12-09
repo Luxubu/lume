@@ -1,0 +1,239 @@
+# lumesame: checks the promise a release makes about the programs it is
+# given, against the release before it. Every program the old compiler
+# accepts, the new one must accept too, unless the old one could not build
+# it either; and the Rust the new one writes must be the old one's, to the
+# byte, unless the old one's did not build. A change to the runtime both
+# share (the prelude) is told apart from a change to the program's own Rust.
+#
+#   lumesame --old PATH --new PATH [--app DIR]... [-j J] [--out DIR]
+#
+# The programs are every `.lume` file under examples, corpus, packages,
+# bench and tools, run from the top of a Lume checkout, and under each
+# `--app` folder. For each that changed, the two Rust files go in DIR
+# (lumesame-out). It exits 0 when the promise holds; 1 when a program the
+# old compiler built is refused now; and 2 when only the Rust of programs
+# the old one built has changed, which a release must explain.
+
+ROOTS = ["examples", "corpus", "packages", "bench", "tools"]
+END_PRELUDE = "// ---- end prelude ----"
+LINES_HEAD = "= &[("
+
+# What became of one program.
+enum Outcome:
+  BothRefused
+  # refused now, and the old compiler's Rust did not build either: a fix
+  RefusedNowNeverBuilt(why: Str)
+  # refused now, and the old compiler built it: the promise is broken
+  RefusedNow(why: Str)
+  AcceptedNow
+  Same
+  # the program's own Rust is the same; only the runtime before it changed
+  NewPrelude
+  # the Rust changed, and the old compiler's did not build: a fix
+  Fixed
+  # the Rust changed, and the old compiler's built: a release says why
+  Changed(line: Str)
+
+def name_of(o: Outcome) -> Str =
+  match o:
+    BothRefused -> "refused by both"
+    RefusedNowNeverBuilt(_) -> "refused now, and did not build before"
+    RefusedNow(_) -> "REFUSED NOW, and built before"
+    AcceptedNow -> "accepted now"
+    Same -> "the same Rust"
+    NewPrelude -> "the same Rust but the prelude"
+    Fixed -> "Rust changed, and did not build before"
+    Changed(_) -> "RUST CHANGED, and built before"
+
+def flag(args: [Str], name: Str, fallback: Str) -> Str:
+  match args.index_of(name):
+    Some(i) -> args[i + 1].or(fallback)
+    None -> fallback
+
+def flags(args: [Str], name: Str) -> [Str]:
+  var out: [Str] = []
+  for i, a in args.enumerate:
+    out.push(args[i + 1].or("")) if a == name
+  out
+
+# The Rust a compiler wrote for a program, as two parts: the prelude, the
+# runtime every program has, and the program's own. `LUME_LINES` names
+# the line of Rust each Lume line became, counted from the top of the
+# file, so a longer prelude moves every one; each is counted from the end
+# of the prelude instead.
+pub def parts(text: Str) -> (Str, Str):
+  lines = text.lines.to_list
+  match lines.index_of(END_PRELUDE):
+    None -> ("", text)
+    Some(end) ->
+      base = end + 1
+      own = lines.skip(base).map { |l| rebased(l, base) }.to_list
+      (lines.take(base).join("\n"), own.join("\n"))
+
+def rebased(line: Str, base: Int) -> Str:
+  return line if not line.starts_with?("pub static LUME_LINES")
+  match line.index_of(LINES_HEAD):
+    None -> line
+    Some(i) ->
+      start = i + LINES_HEAD.len
+      items = line.slice(start, line.len - start).split("),(").map { |it| shifted(it, base) }.to_list
+      line.slice(0, start) + items.join("),(")
+
+# `1413, 0, 5, "..."` with the line counted from `base`: an item whose
+# start is not a number is left as it is.
+def shifted(item: Str, base: Int) -> Str:
+  match item.index_of(", "):
+    None -> item
+    Some(j) ->
+      match item.slice(0, j).to_int:
+        Ok(n) -> "#{n - base}" + item.slice(j, item.len - j)
+        Error(_) -> item
+
+def first_line(text: Str) -> Str = text.lines.find { |l| not l.trim.empty? }.or("").trim
+
+# The first line of the program's own Rust where the two differ.
+def first_difference(a: Str, b: Str) -> Str:
+  al = a.lines.to_list
+  bl = b.lines.to_list
+  for i, l in bl.enumerate:
+    if al[i].or("") != l:
+      return "line #{i + 1}: #{l.trim.slice(0, 100)}"
+  "the old one is longer"
+
+def accepts?(lume: Str, file: Str) -> Bool or Error:
+  (code, _, _) = Process.run(lume, ["check", file])?
+  Ok(code == 0)
+
+def builds?(lume: Str, file: Str, scratch: Str) -> Bool or Error:
+  out = Path.join(scratch, "prog")
+  (code, _, _) = Process.run(lume, ["build", file, "-o", out])?
+  File.remove(out)? if File.exists?(out)
+  Ok(code == 0)
+
+def compare(old: Str, new: Str, file: Str, scratch: Str, out_dir: Str) -> Outcome or Error:
+  Dir.make(scratch)?
+  was = accepts?(old, file)?
+  (code, _, err) = Process.run(new, ["check", file])?
+  now = code == 0
+  if not was and not now:
+    return Ok(Outcome.BothRefused)
+  if not was:
+    return Ok(Outcome.AcceptedNow)
+  if not now:
+    why = first_line(err)
+    return Ok(if builds?(old, file, scratch)?: Outcome.RefusedNow(why) else: Outcome.RefusedNowNeverBuilt(why))
+  (oc, old_rust, _) = Process.run(old, ["emit", file])?
+  (nc, new_rust, _) = Process.run(new, ["emit", file])?
+  return Ok(Outcome.Same) if oc == 0 and nc == 0 and old_rust == new_rust
+  (_, old_own) = parts(old_rust)
+  (_, new_own) = parts(new_rust)
+  return Ok(Outcome.NewPrelude) if old_own == new_own
+  kept = Path.join(out_dir, file.replace("/", "__").replace(".lume", ""))
+  File.write(kept + ".old.rs", old_rust)?
+  File.write(kept + ".new.rs", new_rust)?
+  Ok(if builds?(old, file, scratch)?: Outcome.Changed(first_difference(old_own, new_own)) else: Outcome.Fixed)
+
+def programs(apps: [Str]) -> [Str] or Error:
+  var out: [Str] = []
+  for root in ROOTS + apps:
+    next if not Dir.exists?(root)
+    for f in Dir.walk(root)?:
+      out.push(f) if f.ends_with?(".lume") and not f.contains?("/.")
+  Ok(out.sort)
+
+def version(lume: Str) -> Str:
+  match Process.run(lume, ["--version"]):
+    Ok((_, out, _)) -> first_line(out)
+    Error(_) -> lume
+
+async def run(args: [Str]) -> Int or Error:
+  old = flag(args, "--old", "")
+  new = flag(args, "--new", "lume")
+  if old.empty?:
+    puts "usage: lumesame --old PATH --new PATH [--app DIR]... [-j J] [--out DIR]"
+    return Ok(64)
+  workers = flag(args, "-j", "4").to_int.or(4).max(1)
+  out_dir = flag(args, "--out", "lumesame-out")
+  Dir.make(out_dir)?
+  scratch = Path.join(Env.get("TMPDIR").or("/tmp"), "lumesame-#{Time.now_ms}")
+  files = programs(flags(args, "--app"))?
+  var running: [Task[(Str, Outcome or Error)]] = []
+  var done: [(Str, Outcome)] = []
+  var failed: [Str] = []
+  var started = 0
+  while started < files.len or not running.empty?:
+    while started < files.len and running.len < workers:
+      f = files.at(started)
+      dir = Path.join(scratch, "p#{started}")
+      running.push(spawn: (f, compare(old, new, f, dir, out_dir)))
+      started += 1
+    match await running.next_done:
+      Some((f, result)) ->
+        match result:
+          Ok(o) -> done.push((f, o))
+          Error(e) -> failed.push("#{f}: #{e.message}")
+      None -> ()
+  Dir.remove(scratch)? if Dir.exists?(scratch)
+  var counts: {Str: Int} = {}
+  for (_, o) in done:
+    counts[name_of(o)] = counts[name_of(o)].or(0) + 1
+  accepted = done.count { |_, o| not new_to_old?(o) }
+  puts "#{version(new)} against #{version(old)}: #{files.len} programs, #{accepted} accepted by the old"
+  for n in ["the same Rust", "the same Rust but the prelude", "Rust changed, and did not build before", "RUST CHANGED, and built before", "refused now, and did not build before", "REFUSED NOW, and built before", "accepted now", "refused by both"]:
+    puts "  #{counts[n].or(0)} #{n}"
+  for (f, o) in done:
+    match o:
+      RefusedNow(why) -> puts "REFUSED NOW #{f}: #{why}"
+      Changed(line) -> puts "CHANGED #{f}: #{line}"
+      Fixed -> puts "fixed #{f}"
+      RefusedNowNeverBuilt(why) -> puts "refused now #{f}: #{why}"
+      AcceptedNow -> puts "accepted now #{f}"
+      _ -> ()
+  for line in failed:
+    puts "COULD NOT CHECK #{line}"
+  broken = done.any? { |_, o| broke?(o) } or not failed.empty?
+  changed = done.any? { |_, o| changed?(o) }
+  Ok(if broken: 1 elif changed: 2 else: 0)
+
+# Not accepted by the old compiler.
+def new_to_old?(o: Outcome) -> Bool =
+  match o:
+    BothRefused -> true
+    AcceptedNow -> true
+    _ -> false
+
+def broke?(o: Outcome) -> Bool =
+  match o:
+    RefusedNow(_) -> true
+    _ -> false
+
+def changed?(o: Outcome) -> Bool =
+  match o:
+    Changed(_) -> true
+    _ -> false
+
+async def main -> () or Error:
+  Env.exit(await run(Env.args)?)
+
+test "the program's own Rust does not move with the prelude":
+  a = "// Generated\n// ---- end prelude ----\nfn main() {}\npub static LUME_LINES: &[(u32, u32, u32, &str)] = &[(3, 0, 0, \"\"),(4, 0, 5, \"  puts 1\"),];"
+  b = "// Generated\nfn lume_more() {}\n// ---- end prelude ----\nfn main() {}\npub static LUME_LINES: &[(u32, u32, u32, &str)] = &[(4, 0, 0, \"\"),(5, 0, 5, \"  puts 1\"),];"
+  (pa, oa) = parts(a)
+  (pb, ob) = parts(b)
+  assert oa == ob
+  assert pa != pb
+
+test "a change to the program's own Rust is seen":
+  a = "// ---- end prelude ----\nfn main() { a() }\npub static LUME_LINES: &[(u32, u32, u32, &str)] = &[(2, 0, 0, \"\"),];"
+  b = "// ---- end prelude ----\nfn main() { b() }\npub static LUME_LINES: &[(u32, u32, u32, &str)] = &[(2, 0, 0, \"\"),];"
+  (_, oa) = parts(a)
+  (_, ob) = parts(b)
+  assert oa != ob
+  assert first_difference(oa, ob) == "line 1: fn main() { b() }"
+
+test "a line moved within the program is seen":
+  a = "// ---- end prelude ----\nfn main() {}\npub static LUME_LINES: &[(u32, u32, u32, &str)] = &[(2, 0, 0, \"\"),];"
+  b = "// ---- end prelude ----\nfn main() {}\npub static LUME_LINES: &[(u32, u32, u32, &str)] = &[(3, 0, 0, \"\"),];"
+  (_, oa) = parts(a)
+  (_, ob) = parts(b)
+  assert oa != ob

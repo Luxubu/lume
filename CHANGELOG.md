@@ -1,5 +1,26 @@
 # Changes
 
+## Unreleased
+
+Milestone 198: a release checks its promise with a tool, and says how
+vulnerabilities are reported.
+
+- **Added:** `tools/release_check.sh <last tag>` makes the checks a release
+  made by hand. It builds the last release's compiler from its tag, and
+  `tools/lumesame` runs both over every program in the checkout and in
+  each app given with `--app`. A program the last release built must not
+  be refused, and must get the same Rust, to the byte, but for the runtime
+  every program carries; a program whose Rust did not build before may
+  change, as a fix. It then runs each app's own tests with the new
+  compiler on a clean copy of the app's last commit. Run against 1.11.4,
+  it finds what 1.11.5's notes say: of 1,253 programs 1.11.4 accepts, none
+  refused, and the same Rust but `corpus/m196`'s two.
+- **Added:** `SECURITY.md`: how to report a vulnerability privately, what
+  counts as one, how soon it is answered, and which releases get fixes —
+  the newest 1.x line every fix, the one before it security fixes for
+  three months. `docs/stability.md` says the same in short, and
+  `CONTRIBUTING.md` lists a release's steps.
+
 ## 1.11.5 — what the program generator found next, and a file named `1st.lume`
 
 Four milestones after 1.11.4 (193–196). The nightly run of

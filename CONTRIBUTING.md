@@ -38,6 +38,25 @@ than the docs say, is a bug fix and needs no warning release. A change to a
 preview needs only a `CHANGELOG.md` item beginning **Preview:**. Settling a
 preview, or adding a new one, updates the lists in `docs/stability.md`.
 
+**A release** is a milestone of its own: the `CHANGELOG.md` section for the
+milestones since the last, and the version raised in every place the last
+release raised it (`git show` its commit). Before it is committed:
+
+1. `tests/run.sh` passes.
+2. `tools/release_check.sh <the last release's tag> --app ../verity-lume:scripts/test.sh`
+   passes, or what it finds is in the `CHANGELOG.md` section. It checks the
+   promise against the last release, over every program in this checkout
+   and in each app: none the last release built is refused (exit 1 if one
+   is), and each gets the same Rust, to the byte, unless the last
+   release's did not build (exit 2 if one built and changed, which the
+   section must explain); then it runs each app's own tests with the new
+   compiler. Its summary goes in the section's **How it was checked**.
+3. `HISTORY.md` has the release's row.
+
+After it is pushed, the tag `vX.Y.Z` on its commit starts
+`.github/workflows/release.yml`, which builds the compilers and publishes
+the release.
+
 Every few milestones a **review round** checks the docs against people who
 have not seen the compiler. Reviewers write programs from `docs/` and
 `examples/` alone, predict every output by hand, and count what they had to
