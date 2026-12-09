@@ -1,0 +1,6 @@
+error: `.at` on a `[Cell]` takes an `Int`, but this is a `Str`
+  --> examples/errors/at_position_handed_on.lume:11:22
+   |
+11 |   puts size_of(cs.at("1"))
+   |                      ^
+  help: parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`

@@ -1,0 +1,11 @@
+warning: parameter `k` is never used
+  --> tools/lumegen/wrong.lume:583:41
+    |
+583 | def in_method(var d: Dice, waits: Bool, k: Int) -> (Str, [Str], [Str]):
+    |                                         ^
+  help: name it `_k` if it is there only to fit a signature, as an interface's method may be
+test a message naming the program's own name leaks nothing ... ok
+test a message naming Rust's words leaks them ... ok
+
+2 tests: 2 passed, 0 failed
+exit: 0

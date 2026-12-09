@@ -461,6 +461,22 @@ async def main:
   puts await [1, 2].map { |n| double(n) }.to_list    #=> [2, 4]
 ```
 
+Walking an async generator waits for each item, so it is refused inside a
+block too: `.to_list`, `.sum`, `.each` or a `for` over one. Walk it before
+the call, or in a `for` loop in place of the block:
+
+```lume-bad
+async def doubled(ns: [Int]) -> Iterator[Int]:
+  for n in ns:
+    t = spawn: n * 2
+    yield await t
+
+async def main:
+  [1, 2].each do |n|
+    puts doubled([n]).to_list
+#! `.to_list` waits for items that arrive later, and it cannot be inside a block
+```
+
 **`return` in a block ends the block, not the function**, and Lume warns
 that it does. What it ends it with is what the block gives back: a block
 that gives back an `Int` needs `return` with one, and one that gives back

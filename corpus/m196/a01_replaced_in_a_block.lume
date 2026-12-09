@@ -1,0 +1,77 @@
+# Milestone 196: a name given a new value worked out from its old one,
+# `s = Cell(5, s).label`, in a block, or in a generator's loop, where the
+# name is from outside it. The old value went into the new one without a
+# copy, as it may where nothing runs again; but a block closes over the
+# name, and Rust gives nothing away from what a block closes over, nor
+# from a block called once when the name is used after it. Lume 1.11.4
+# accepted each of these and then said the Rust it made did not compile
+# (found by tools/lumegen, seed 6, case 1708).
+
+struct Cell:
+  n: Int
+  tag: Str
+
+  def label -> Str = "#{tag}#{n}"
+
+def times(n: Int, f: (Int) -> ()):
+  var i = 0
+  while i < n:
+    f(i)
+    i += 1
+
+def once_do(f: () -> ()):
+  f()
+
+# into a struct, in a block a function of the program's own calls again
+def in_a_block -> Str:
+  var s = "a"
+  times(2) do |i|
+    s = Cell(i, s).label
+  s
+
+# into a list, in a block a built-in calls again
+def in_a_builtins_block -> Str:
+  var s = "b"
+  [1, 2].each do |n|
+    s = [s, "#{n}"].join("-")
+  s
+
+# in a block inside a block
+def in_a_block_in_a_block -> Str:
+  var s = "c"
+  times(2) do |i|
+    times(1) do |_|
+      s = Cell(i, s).label
+  s
+
+# in a block called once, with the name used after it
+def in_a_block_called_once -> Str:
+  var s = "d"
+  once_do do
+    s = Cell(7, s).label
+  s
+
+# in a generator's loop, which runs as a block called for each item
+def in_a_generator -> Iterator[Str]:
+  var s = "e"
+  var i = 0
+  while i < 2:
+    s = Cell(i, s).label
+    yield s
+    i += 1
+
+# in a plain loop, which gives the old value away, as before
+def in_a_loop -> Str:
+  var s = "f"
+  for i in [1, 2]:
+    s = Cell(i, s).label
+  s
+
+def main:
+  puts in_a_block()
+  puts in_a_builtins_block()
+  puts in_a_block_in_a_block()
+  puts in_a_block_called_once()
+  for v in in_a_generator():
+    puts v
+  puts in_a_loop()

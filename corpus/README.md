@@ -157,3 +157,25 @@ is given a new task first — and in blocks called at most once. Lume 1.11.4
 built each of these too; the ones it should not have built, where the
 loop or block does come round, are now refused, and are in
 `examples/errors`.
+
+## m196: what a sweep of the program generator found before 1.11.5
+
+`a01_replaced_in_a_block`: `s = Cell(i, s).label`, and `s` put in a list,
+in blocks called again, a block inside a block, a block called once with
+`s` used after it, and a generator's loop, where `s` is from outside. Lume
+1.11.4 accepted each and the Rust it made did not compile, as the old
+value went into the new one without a copy. The same in a plain loop
+built, and still does.
+
+`a02_changed_only_in_a_block`: a `shared var` changed only in a block
+inside a `spawn:` — a kept block, in tasks a loop starts, a block handed
+to a function, an `each` block, a task in the task — and read after the
+task; and a `var` put in a struct or a list, then changed only in a
+block. Lume 1.11.4 accepted each and the Rust it made did not compile, as
+a name a block only gives a value was not counted as used there.
+
+The other two findings mean nothing Rust can build, and are refused: an
+async generator walked inside a block, in
+`examples/errors/async_walk_in_block.lume`, and `.at` given a position
+that is not an `Int` where its item is handed to a function, in
+`examples/errors/at_position_handed_on.lume`.

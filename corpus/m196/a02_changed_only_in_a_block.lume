@@ -1,0 +1,75 @@
+# Milestone 196: a name that a later block only gives a new value, with
+# `+=` or `=`, counted as unused there. A `shared var` changed only in a
+# block inside a `spawn:` was not copied into the task, so the task took
+# it, and reading it after the task did not build; and a `var` given away
+# before such a block was given away without a copy, though the block
+# reads it. Lume 1.11.4 accepted each of these and then said the Rust it
+# made did not compile (found by tools/lumegen's wrong programs, seed 7,
+# case 1028: a statement moved into a kept block).
+
+def times(n: Int, f: (Int) -> ()):
+  var i = 0
+  while i < n:
+    f(i)
+    i += 1
+
+struct Box:
+  tag: Str
+
+# a kept block in a task, which a loop starts twice
+async def in_a_kept_block_in_tasks -> Int:
+  shared var h = 0
+  var ts: [Task[()]] = []
+  for v in [1, 2]:
+    w = spawn:
+      wk: (Int) -> () = { |k| h += v * k }
+      wk(10)
+    ts.push(w)
+  for t in ts:
+    await t
+  h
+
+# a block handed to a function, and an `if` in it
+async def in_a_block_in_a_task -> Int:
+  shared var h = 0
+  w = spawn:
+    times(3) do |i|
+      if i > 0:
+        h += i
+  await w
+  h
+
+# a built-in's block, and a task in a task
+async def in_a_builtins_block_and_a_task_in_a_task -> Int:
+  shared var h = 0
+  w = spawn:
+    [1, 2].each do |v|
+      h += v
+    u = spawn:
+      h = h * 10
+    await u
+  await w
+  h
+
+# a `var` put in a struct, and then changed only in a block
+def given_away_then_changed_in_a_block -> Str:
+  var s = "a"
+  b = Box(s)
+  times(2) do |_|
+    s += "x"
+  b.tag + s
+
+# and in a built-in's block
+def given_away_then_changed_in_each -> [Str]:
+  var s = "b"
+  ws = [s]
+  [1].each do |_|
+    s += "y"
+  ws
+
+async def main:
+  puts await in_a_kept_block_in_tasks()
+  puts await in_a_block_in_a_task()
+  puts await in_a_builtins_block_and_a_task_in_a_task()
+  puts given_away_then_changed_in_a_block()
+  puts given_away_then_changed_in_each()
