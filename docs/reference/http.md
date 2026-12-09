@@ -227,6 +227,7 @@ def main -> () or Error:
 | `method`, `path` | `"GET"`, `"/menu"`: the path without its query, as it was sent — `%20` stays `%20`; `http.decode` reads it |
 | `query` | what follows `?` in the URL, as it was sent; `""` for none |
 | `headers`, `header(name)` | as a `Response`'s: names in lower case, found in any case |
+| `peer` | the address the connection came from, without its port: `"203.0.113.5"`, `"::1"`; `""` when it is not known. Behind a proxy, the proxy's ([below](#behind-a-proxy)) |
 | `body`, `json` | the body as text, or parsed: an `Error` for a body that is not JSON, ``the body is not JSON: ...`` with the parser's words. On a server that reads [`whole_bodies`](#uploads-and-long-bodies) up to a length, an upload or a longer body is not read: `body` is `""` and `json` says how to read it |
 | `body_left`, `upload?` | whether the body was left unread, and whether it is a form with files |
 | `params` | the query's names and values, decoded as `http.parse_form` decodes them |
@@ -433,6 +434,24 @@ def answer(req: http.Incoming) -> http.Reply:
 text file and an image; a file over the limit; a body longer than
 the server reads whole; an export of 100,000 rows; and a browser's question from two
 origins.
+
+### Behind a proxy
+
+**`peer` is the address the connection came from**: a client's own when it
+connects to the server, but a proxy's when one stands in front — Fly.io's,
+a load balancer, nginx. The client's address is then in a header the proxy
+sets: `Fly-Client-IP` on Fly.io, the last address of `X-Forwarded-For`
+behind one proxy that adds to it. Any client can send such a header, so a
+server believes it only when no one reaches the server but through that
+proxy, and reads `peer` otherwise:
+
+```lume-skip
+# CLIENT_HEADER is set where the server runs behind a proxy, and only there
+def client(req: http.Incoming) -> Str:
+  match Env.get("CLIENT_HEADER").and_then { |h| req.header(h) }:
+    Some(v) -> v.split(",").to_list.last.or(v).trim
+    None -> req.peer
+```
 
 ### Serving files
 

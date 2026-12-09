@@ -1,0 +1,7 @@
+GET /plain from 127.0.0.1
+answered 200: 127.0.0.1
+GET /claiming from 127.0.0.1
+it says it is 198.51.100.7
+answered 204
+a port in it: false
+exit: 0

@@ -46,6 +46,18 @@ Milestone 199: a first look at each new issue.
   is not, naming what to parse: `line.trim.to_int?`, where it said `x.to_int?`
   (`examples/errors/text_where_int_wanted.lume`).
 
+Milestone 200: where a request came from.
+
+- **New:** a request a server is given, an `http.Incoming`, has `peer`:
+  the address its connection came from, without its port, `"203.0.113.5"`
+  or `"::1"`, and `""` when it is not known. An IPv4 client of a server
+  listening on `[::]` is told as IPv4. Behind a proxy it is the proxy's;
+  the reference says how to read the client's own from the header the
+  proxy sets, and when to believe it. verity-lume wanted it, to limit
+  tries at signing in by where they come from. `corpus/m200/a01_peer`.
+  A program that builds an `Incoming` itself, as the http package's own
+  tests do, now gives it a `peer`.
+
 ## 1.11.5 — what the program generator found next, and a file named `1st.lume`
 
 Four milestones after 1.11.4 (193–196). The nightly run of
