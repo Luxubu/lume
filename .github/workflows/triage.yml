@@ -1,0 +1,139 @@
+# A first look at each new issue (tools/lumetriage): every ```lume block in
+# it is tried with the newest release, and a comment says what came of it,
+# with labels. The maintainer still reads every issue; this saves the first
+# round of "which release?" and "what did it print?".
+#
+# Two jobs, on two runners. The first runs a stranger's programs: it holds
+# no secret and a token that can only read, and each program runs in a
+# container with no network, for ten seconds. The second never runs them:
+# it reads what the first found as data, and holds the token that comments
+# and labels, and the ANTHROPIC_API_KEY secret, with which Claude says what
+# kind of issue it is and what is missing. Without that secret, the facts
+# alone decide, and the comment says only what came of each program.
+#
+# Run it again on an issue from the Actions tab: "Run workflow", its number.
+name: triage
+
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "the issue's number"
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: triage-${{ github.event.issue.number || inputs.issue }}
+
+env:
+  ISSUE: ${{ github.event.issue.number || inputs.issue }}
+  CARGO_TERM_COLOR: never
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - name: The newest release, checked against its .sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d="$RUNNER_TEMP/release"
+          mkdir -p "$d" "$RUNNER_TEMP/bin"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*-x86_64-unknown-linux-gnu.tar.gz*' --dir "$d"
+          (cd "$d" && sha256sum -c ./*.sha256)
+          tar -xzf "$d"/*.tar.gz -C "$d"
+          cp "$d"/lume-*/lume "$RUNNER_TEMP/bin/lume"
+          "$RUNNER_TEMP/bin/lume" --version
+
+      - name: The issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json title,body --jq '.title + "\n" + .body' > "$RUNNER_TEMP/issue.md"
+
+      - name: lumetriage
+        run: |
+          "$RUNNER_TEMP/bin/lume" build tools/lumetriage/main.lume -o "$RUNNER_TEMP/lumetriage"
+          docker pull -q ubuntu:24.04
+
+      # a stranger's code: no token in this step, and each program in a
+      # container with no network, its folder read-only
+      - name: Try the issue's programs
+        run: |
+          "$RUNNER_TEMP/lumetriage" reproduce "$RUNNER_TEMP/issue.md" --lume "$RUNNER_TEMP/bin/lume" --out "$RUNNER_TEMP/facts" \
+            --run-with "timeout 60 docker run --rm --network none --memory 512m --pids-limit 128 -v {dir}:/w:ro -w /w ubuntu:24.04"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: facts
+          path: ${{ runner.temp }}/facts/facts.json
+          retention-days: 7
+
+  respond:
+    needs: reproduce
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      # built here from this checkout: nothing that ran on the first runner
+      # is run on this one, and its facts are read as data
+      - name: lumetriage
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d="$RUNNER_TEMP/release"
+          mkdir -p "$d"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*-x86_64-unknown-linux-gnu.tar.gz*' --dir "$d"
+          (cd "$d" && sha256sum -c ./*.sha256)
+          tar -xzf "$d"/*.tar.gz -C "$d"
+          "$d"/lume-*/lume build tools/lumetriage/main.lume -o "$RUNNER_TEMP/lumetriage"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: facts
+          path: ${{ runner.temp }}/facts
+
+      - name: The comment and the labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json title,body --jq '.title + "\n" + .body' > "$RUNNER_TEMP/issue.md"
+          # an empty secret is no secret
+          [ -n "$ANTHROPIC_API_KEY" ] || unset ANTHROPIC_API_KEY
+          "$RUNNER_TEMP/lumetriage" respond "$RUNNER_TEMP/issue.md" "$RUNNER_TEMP/facts/facts.json" --out "$RUNNER_TEMP/reply"
+
+      - name: Post them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the labels of its own, made the first time
+          gh label create "triaged" --repo "$GITHUB_REPOSITORY" --color ededed --description "Given a first look by .github/workflows/triage.yml" 2>/dev/null || true
+          gh label create "needs a program" --repo "$GITHUB_REPOSITORY" --color fbca04 --description "The smallest program that shows it would help" 2>/dev/null || true
+          gh label create "messages" --repo "$GITHUB_REPOSITORY" --color c5def5 --description "An error or warning that is wrong or unclear" 2>/dev/null || true
+          while read -r label; do
+            [ -n "$label" ] && gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --add-label "$label"
+          done < "$RUNNER_TEMP/reply/labels.txt"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/reply/comment.md"

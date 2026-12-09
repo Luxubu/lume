@@ -3,4 +3,4 @@ error: `.add` on a `{Int}` takes an `Int`, but this is a `Str`
   |
 3 |   s.add("two")
   |         ^
-  help: parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`
+  help: an `Int` is written without quotes, as `3`

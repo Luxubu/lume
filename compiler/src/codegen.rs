@@ -6854,7 +6854,9 @@ impl Gen {
             (Type::List(h), Type::List(w)) | (Type::Set(h), Type::Set(w)) if **h == Type::Char && **w == Type::Str => {
                 Some("the characters of a string are `Char` values: declare the type with `Char`, or turn them into strings with `.map(_.to_s)`".to_string())
             }
-            (Type::Str, Type::Int) => Some("parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`".to_string()),
+            // text written in the program is no number to parse
+            (Type::Str, Type::Int) if matches!(e.kind, ExprKind::Str(_)) => Some("an `Int` is written without quotes, as `3`".to_string()),
+            (Type::Str, Type::Int) => Some(format!("parse it: `.to_int` gives `Int or Error`, so `{}.to_int?` or `{}.to_int.or(0)`", on, on)),
             (Type::Str, Type::Float) => Some("parse it: `.to_float` gives `Float or Error`".to_string()),
             (Type::Int, Type::Str) | (Type::Float, Type::Str) | (Type::Bool, Type::Str) => Some(format!("write `\"#{{{}}}\"` or `{}.to_s`", snippet(e), on)),
             (Type::Int, Type::Float) => Some(format!("write `{}.to_float`, or a float literal like `2.0`", on)),
@@ -17623,32 +17625,41 @@ fn snippet(e: &Expr) -> String {
         },
         ExprKind::Call { name, args } => if args.is_empty() { format!("{}()", name) } else { format!("{}(...)", name) },
         ExprKind::Method { recv, name, args } if name == "()" => {
-            let r = snippet(recv);
+            let r = held(recv);
             if args.is_empty() { format!("{}()", r) } else { format!("{}(...)", r) }
         }
         ExprKind::Method { recv, name, args } => {
-            let r = snippet(recv);
+            let r = held(recv);
             if args.is_empty() { format!("{}.{}", r, name) } else { format!("{}.{}(...)", r, name) }
         }
         ExprKind::Binary { op, lhs, rhs } => format!("{} {} {}", snippet(lhs), op, snippet(rhs)),
         ExprKind::SelfRef => "self".into(),
         ExprKind::Index { recv, index } => match &index.kind {
-            ExprKind::Int(_) | ExprKind::Ident(_) | ExprKind::Str(_) => format!("{}[{}]", snippet(recv), snippet(index)),
-            ExprKind::Range { lo, hi, inclusive } => format!("{}[{}{}{}]", snippet(recv), snippet(lo), if *inclusive { ".." } else { "..." }, snippet(hi)),
-            _ => format!("{}[...]", snippet(recv)),
+            ExprKind::Int(_) | ExprKind::Ident(_) | ExprKind::Str(_) => format!("{}[{}]", held(recv), snippet(index)),
+            ExprKind::Range { lo, hi, inclusive } => format!("{}[{}{}{}]", held(recv), snippet(lo), if *inclusive { ".." } else { "..." }, snippet(hi)),
+            _ => format!("{}[...]", held(recv)),
         },
-        ExprKind::TupleIndex { recv, index } => format!("{}.{}", snippet(recv), index),
+        ExprKind::TupleIndex { recv, index } => format!("{}.{}", held(recv), index),
         ExprKind::None => "None".into(),
         ExprKind::Some(x) => format!("Some({})", snippet(x)),
         ExprKind::Ok(x) => format!("Ok({})", snippet(x)),
-        ExprKind::Unary { op: "-", expr } => format!("-{}", snippet(expr)),
-        ExprKind::Unary { op, expr } => format!("{} {}", op, snippet(expr)),
+        ExprKind::Unary { op: "-", expr } => format!("-{}", held(expr)),
+        ExprKind::Unary { op, expr } => format!("{} {}", op, held(expr)),
         ExprKind::List(items) if items.is_empty() => "[]".into(),
         ExprKind::List(_) => "[...]".into(),
         ExprKind::Tuple(_) => "(...)".into(),
-        ExprKind::Try(x) => format!("{}?", snippet(x)),
+        ExprKind::Try(x) => format!("{}?", held(x)),
         ExprKind::Await(x) => format!("await {}", snippet(x)),
         _ => "x".into(),
+    }
+}
+
+/// `snippet`, in brackets when it is an operation: what a method, an index,
+/// a `?` or a `-` applies to, `(n + 1).max(3)`, and not `n + 1.max(3)`.
+fn held(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Binary { .. } | ExprKind::Unary { .. } | ExprKind::Await(_) => format!("({})", snippet(e)),
+        _ => snippet(e),
     }
 }
 

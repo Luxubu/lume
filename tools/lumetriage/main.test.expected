@@ -1,0 +1,9 @@
+test the lume blocks of an issue ... ok
+test a code block its text cannot close ... ok
+test words to post name no one ... ok
+test facts read back are checked word by word ... ok
+test a refusal, or a kind not on the list, is no verdict ... ok
+test the request asks for one of the kinds, with fallbacks ... ok
+
+6 tests: 6 passed, 0 failed
+exit: 0

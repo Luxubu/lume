@@ -1,0 +1,82 @@
+== refused
+Program 1: `lume check` refuses it.
+  lume check said:
+    error: `.push` on a `[Int]` takes an `Int`, but this is a `Str`
+      --> main.lume:3:11
+      |
+    3 |   ns.push("three")
+      |           ^
+      help: an `Int` is written without quotes, as `3`
+kind: unsure
+-- comment
+This is a first look made by a program, with lume X.Y.Z, the newest release. The maintainer reads every issue too.
+
+**Program 1**: `lume check` refuses it.
+```text
+error: `.push` on a `[Int]` takes an `Int`, but this is a `Str`
+  --> main.lume:3:11
+  |
+3 |   ns.push("three")
+  |           ^
+  help: an `Int` is written without quotes, as `3`
+```
+-- labels
+triaged
+== runs
+Program 1: it builds, and runs to its end (exit 0).
+  it printed:
+    Bo ```
+    Al ```
+kind: unsure
+-- comment
+This is a first look made by a program, with lume X.Y.Z, the newest release. The maintainer reads every issue too.
+
+**Program 1**: it builds, and runs to its end (exit 0).
+It printed:
+````text
+Bo ```
+Al ```
+````
+-- labels
+triaged
+== no_build
+Program 1: `lume check` accepts it, and `lume build` does not build it: the Rust Lume wrote did not compile.
+  lume build said:
+    error: Lume accepted this program, but the generated Rust did not compile
+      --> main.lume:6:3
+      |
+    6 |   sum = prices.sum
+      |   ^^^^^^^^^^^^^^^^
+      This is a bug in Lume, not in your program: what Lume accepts, it should build.
+      rustc said: mismatched types (E0308)
+      help: until it is fixed, writing this line another way, in two steps or with a name for a part of it, often gets past it
+      help: please report it at https://github.com/Luxubu/lume/issues, with .lume/main-rustc-failure.md: it holds what rustc said, and the lines of your program around this one, so read it before you send it
+kind: compiler_bug
+-- comment
+This is a first look made by a program, with lume X.Y.Z, the newest release. The maintainer reads every issue too.
+
+**Program 1**: `lume check` accepts it, and `lume build` does not build it: the Rust Lume wrote did not compile.
+That is a fault of Lume's, not of the program.
+```text
+error: Lume accepted this program, but the generated Rust did not compile
+  --> main.lume:6:3
+  |
+6 |   sum = prices.sum
+  |   ^^^^^^^^^^^^^^^^
+  This is a bug in Lume, not in your program: what Lume accepts, it should build.
+  rustc said: mismatched types (E0308)
+  help: until it is fixed, writing this line another way, in two steps or with a name for a part of it, often gets past it
+  help: please report it at https://github.com/Luxubu/lume/issues, with .lume/main-rustc-failure.md: it holds what rustc said, and the lines of your program around this one, so read it before you send it
+```
+-- labels
+bug
+triaged
+== none
+The issue has no ```lume block to try.
+kind: unsure
+-- comment
+This is a first look made by a program, with lume X.Y.Z, the newest release. The maintainer reads every issue too.
+
+There is no program in a ```` ```lume ```` block here to try. If Lume does something you did not expect, the smallest program that shows it, in such a block, helps most.
+-- labels
+triaged

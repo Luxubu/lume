@@ -3,5 +3,5 @@ error: the items of a list must all be the same type; the first is an `Int`, but
   |
 3 |   xs = [1, "a"]
   |            ^
-  help: parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`
+  help: an `Int` is written without quotes, as `3`
 exit: 1

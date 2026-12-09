@@ -1,0 +1,7 @@
+# Text read from somewhere is no `Int` until it is parsed: the help names
+# what to parse. (Text written in the program is told to drop its quotes.)
+def double(n: Int) -> Int = n * 2
+
+def main:
+  line = "21"
+  puts double(line.trim)

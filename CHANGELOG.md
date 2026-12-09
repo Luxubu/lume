@@ -21,6 +21,31 @@ vulnerabilities are reported.
   three months. `docs/stability.md` says the same in short, and
   `CONTRIBUTING.md` lists a release's steps.
 
+Milestone 199: a first look at each new issue.
+
+- **Added:** `.github/workflows/triage.yml` and `tools/lumetriage`. When an
+  issue is opened, each ```` ```lume ```` block in it is tried with the newest
+  release: does `lume check` accept it, does it build, what does it print.
+  A comment says what came of each, and labels it. It runs a stranger's
+  code, so the job that tries it holds no secret and a token that can only
+  read, and runs each program in a container with no network, for ten
+  seconds; the job that comments never runs it, and reads what was found
+  as data. With the repository secret `ANTHROPIC_API_KEY`, Claude (Opus
+  5.5) reads the issue and the facts and says what kind of issue it is —
+  one of a fixed list, which picks the labels — and what is missing; its
+  words name no one, and it never closes, assigns or promises. Without it,
+  the facts alone decide. An issue form asks for the program in such a
+  block, and for the report `lume build` writes when the fault is Lume's.
+- **Fixed:** a help naming an operation that a method is called on left
+  its brackets out: `"-" * (n + 1).max(3)` was told to write
+  `.repeat(n + 1.max(...))`, which means something else; it says
+  `.repeat((n + 1).max(...))` (`examples/errors/repeat_on_operation.lume`).
+  The same for an index, a `?`, a `-` and `not`.
+- **Changed:** text where an `Int` is wanted is told to drop its quotes when
+  it is written in the program, `ns.push("three")`, and to be parsed when it
+  is not, naming what to parse: `line.trim.to_int?`, where it said `x.to_int?`
+  (`examples/errors/text_where_int_wanted.lume`).
+
 ## 1.11.5 — what the program generator found next, and a file named `1st.lume`
 
 Four milestones after 1.11.4 (193–196). The nightly run of

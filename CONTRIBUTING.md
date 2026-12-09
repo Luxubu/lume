@@ -57,6 +57,15 @@ After it is pushed, the tag `vX.Y.Z` on its commit starts
 `.github/workflows/release.yml`, which builds the compilers and publishes
 the release.
 
+**A new issue gets a first look** from `.github/workflows/triage.yml`:
+`tools/lumetriage` tries each ```` ```lume ```` block in it with the newest
+release — each program in a container with no network, on a runner with
+no secrets — and a comment says what came of it, with labels. With the
+repository secret `ANTHROPIC_API_KEY` set, Claude reads the issue and the
+facts, and says what kind of issue it is and what is missing; it never
+closes, assigns or promises. The maintainer reads every issue still.
+`tests/triage.sh` checks the tool without Claude.
+
 Every few milestones a **review round** checks the docs against people who
 have not seen the compiler. Reviewers write programs from `docs/` and
 `examples/` alone, predict every output by hand, and count what they had to

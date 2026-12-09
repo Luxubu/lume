@@ -3,5 +3,5 @@ error: `.contains?` on a `{Int}` takes an `Int`, but this is a `Str`
   |
 5 |   puts s.contains?("a")
   |                    ^
-  help: parse it: `.to_int` gives `Int or Error`, so `x.to_int?` or `x.to_int.or(0)`
+  help: an `Int` is written without quotes, as `3`
 exit: 1
