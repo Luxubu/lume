@@ -37,8 +37,8 @@ vulnerability.
 
 | Release | Fixes |
 |---|---|
-| The newest 1.x line, such as 1.11 | every fix, in its next patch release |
-| The line before it, such as 1.10 | security fixes only, for **3 months** after the newer one is out |
+| The newest 1.x line, such as 1.12 | every fix, in its next patch release |
+| The line before it, such as 1.11 | security fixes only, for **3 months** after the newer one is out |
 | Older | none: move to the newest, which [the promise](docs/stability.md) keeps your programs building on |
 
 A security fix comes as a patch release of each supported line, with the

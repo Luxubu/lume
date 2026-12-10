@@ -1,6 +1,6 @@
 [package]
 name = "lume"
-version = "1.11.5"
+version = "1.12.0"
 edition = "2021"
 # the oldest rustc Lume supports: CI runs the suite on it (docs/install.md)
 rust-version = "1.95"

@@ -1,62 +1,117 @@
 # Changes
 
-## Unreleased
+## 1.12.0 — where a request came from, and a release that checks its promise
 
-Milestone 198: a release checks its promise with a tool, and says how
-vulnerabilities are reported.
+Three milestones after 1.11.5 (198–200). A request a server is given now
+says where it came from, its `peer`: a new field in the `http` package,
+and so a 1.12 rather than a 1.11.6. A release now checks its promise
+with a tool, `tools/release_check.sh`, as this one was checked, and
+`SECURITY.md` says how to report a vulnerability and which releases get
+fixes: with 1.12 out, 1.11 gets security fixes for three months. Each
+new issue gets a first look, its programs tried with the newest release.
+Two of `lume check`'s helps say better what to write. No program that
+built is refused, and each gets the Rust 1.11.5 gave it, to the byte.
 
-- **Added:** `tools/release_check.sh <last tag>` makes the checks a release
-  made by hand. It builds the last release's compiler from its tag, and
+### Install
+
+From the release's page, take the archive for your machine — Linux
+x86-64 with glibc 2.35 or later (Debian 12, Ubuntu 22.04 and newer), macOS
+on Apple silicon or Intel, Windows x86-64 — check it against its
+`.sha256`, and put `lume` on your `PATH`;
+[installing](docs/install.md#a-ready-built-compiler) says how. Or build
+it:
+
+```sh
+git clone https://github.com/Luxubu/lume && cd lume && git checkout v1.12.0
+./install.sh
+lume run examples/fib.lume
+```
+
+Either way it needs a Rust toolchain, rustc 1.95 or newer
+(<https://rustup.rs>), as the compiler hands its output to `rustc`. On
+Windows, run it from Git's bash. Take the packages with `tag = "v1.12.0"`;
+`http`, `json`, `postgres`, `csv`, `crypto` and `log` are at 1.12.0.
+`http` has `Incoming.peer`; the others are unchanged but for their
+version.
+
+### New
+
+- A request a server is given, an `http.Incoming`, has `peer`: the
+  address its connection came from, without its port, `"203.0.113.5"` or
+  `"::1"`, and `""` when it is not known. An IPv4 client of a server
+  listening on `[::]` is told as IPv4. Behind a proxy it is the proxy's;
+  [the reference](docs/reference/http.md#behind-a-proxy) says how to read
+  the client's own from the header the proxy sets, and when to believe
+  it. `verity-lume` wanted it, to limit tries at signing in by where they
+  come from. `corpus/m200/a01_peer`. (Milestone 200.)
+
+### Added
+
+- `tools/release_check.sh <last tag>` makes the checks a release made by
+  hand. It builds the last release's compiler from its tag, and
   `tools/lumesame` runs both over every program in the checkout and in
   each app given with `--app`. A program the last release built must not
-  be refused, and must get the same Rust, to the byte, but for the runtime
-  every program carries; a program whose Rust did not build before may
-  change, as a fix. It then runs each app's own tests with the new
-  compiler on a clean copy of the app's last commit. Run against 1.11.4,
-  it finds what 1.11.5's notes say: of 1,253 programs 1.11.4 accepts, none
-  refused, and the same Rust but `corpus/m196`'s two.
-- **Added:** `SECURITY.md`: how to report a vulnerability privately, what
-  counts as one, how soon it is answered, and which releases get fixes —
-  the newest 1.x line every fix, the one before it security fixes for
-  three months. `docs/stability.md` says the same in short, and
-  `CONTRIBUTING.md` lists a release's steps.
+  be refused, and must get the same Rust, to the byte, but for the
+  runtime every program carries; a program whose Rust did not build
+  before may change, as a fix. It then runs each app's own tests with the
+  new compiler on a clean copy of the app's last commit. (Milestone 198.)
+- `SECURITY.md`: how to report a vulnerability privately, what counts as
+  one, how soon it is answered, and which releases get fixes — the newest
+  1.x line every fix, the one before it security fixes for three months.
+  `docs/stability.md` says the same in short, and `CONTRIBUTING.md` lists
+  a release's steps. (Milestone 198.)
+- `.github/workflows/triage.yml` and `tools/lumetriage`. When an issue is
+  opened, each ```` ```lume ```` block in it is tried with the newest
+  release: does `lume check` accept it, does it build, what does it
+  print. A comment says what came of each, and labels it. It runs a
+  stranger's code, so the job that tries it holds no secret and a token
+  that can only read, and runs each program in a container with no
+  network, for ten seconds; the job that comments never runs it, and
+  reads what was found as data. With the repository secret
+  `ANTHROPIC_API_KEY`, Claude reads the issue and the facts and says what
+  kind of issue it is — one of a fixed list, which picks the labels — and
+  what is missing; its words name no one, and it never closes, assigns or
+  promises. Without it, the facts alone decide. An issue form asks for the
+  program in such a block, and for the report `lume build` writes when the
+  fault is Lume's. (Milestone 199.)
 
-Milestone 199: a first look at each new issue.
+### Changed
 
-- **Added:** `.github/workflows/triage.yml` and `tools/lumetriage`. When an
-  issue is opened, each ```` ```lume ```` block in it is tried with the newest
-  release: does `lume check` accept it, does it build, what does it print.
-  A comment says what came of each, and labels it. It runs a stranger's
-  code, so the job that tries it holds no secret and a token that can only
-  read, and runs each program in a container with no network, for ten
-  seconds; the job that comments never runs it, and reads what was found
-  as data. With the repository secret `ANTHROPIC_API_KEY`, Claude (Opus
-  5.5) reads the issue and the facts and says what kind of issue it is —
-  one of a fixed list, which picks the labels — and what is missing; its
-  words name no one, and it never closes, assigns or promises. Without it,
-  the facts alone decide. An issue form asks for the program in such a
-  block, and for the report `lume build` writes when the fault is Lume's.
-- **Fixed:** a help naming an operation that a method is called on left
-  its brackets out: `"-" * (n + 1).max(3)` was told to write
+- Text where an `Int` is wanted is told to drop its quotes when it is
+  written in the program, `ns.push("three")`, and to be parsed when it is
+  not, naming what to parse: `line.trim.to_int?`, where it said
+  `x.to_int?` (`examples/errors/text_where_int_wanted.lume`). (Milestone
+  199.)
+- A program that builds an `Incoming` itself, as the `http` package's own
+  tests do, gives it a `peer` now. [What is settled](docs/stability.md)
+  lets an `Incoming` gain fields; a server is given its requests by
+  `Server.accept`, and builds none. (Milestone 200.)
+
+### Fixed
+
+- A help naming an operation that a method is called on left its
+  brackets out: `"-" * (n + 1).max(3)` was told to write
   `.repeat(n + 1.max(...))`, which means something else; it says
   `.repeat((n + 1).max(...))` (`examples/errors/repeat_on_operation.lume`).
-  The same for an index, a `?`, a `-` and `not`.
-- **Changed:** text where an `Int` is wanted is told to drop its quotes when
-  it is written in the program, `ns.push("three")`, and to be parsed when it
-  is not, naming what to parse: `line.trim.to_int?`, where it said `x.to_int?`
-  (`examples/errors/text_where_int_wanted.lume`).
+  The same for an index, a `?`, a `-` and `not`. (Milestone 199.)
 
-Milestone 200: where a request came from.
+### How it was checked
 
-- **New:** a request a server is given, an `http.Incoming`, has `peer`:
-  the address its connection came from, without its port, `"203.0.113.5"`
-  or `"::1"`, and `""` when it is not known. An IPv4 client of a server
-  listening on `[::]` is told as IPv4. Behind a proxy it is the proxy's;
-  the reference says how to read the client's own from the header the
-  proxy sets, and when to believe it. verity-lume wanted it, to limit
-  tries at signing in by where they come from. `corpus/m200/a01_peer`.
-  A program that builds an `Incoming` itself, as the http package's own
-  tests do, now gives it a `peer`.
+- **The suite**: `tests/run.sh`, byte for byte, on Linux, macOS and
+  Windows with the newest rustc, and on Linux with rustc 1.95, with
+  PostgreSQL for the `postgres` package's checks.
+- **The promise**: `tools/release_check.sh v1.11.5 --app
+  ../verity-lume:scripts/test.sh`, its first use for a release. Of the
+  1,971 programs among the examples, the corpus, the packages, the
+  benchmarks, the tools and `verity-lume`, 1.11.5 accepts 1,254; this
+  release refuses none of them and accepts none it refused. 929 get the
+  Rust 1.11.5 gave, to the byte. The 325 it counts as "the same Rust but
+  the prelude" are files `lume emit` refuses alone with both compilers,
+  a module's file with no `main`; none has a different runtime.
+- **`verity-lume`**: its own tests, its web app's build, its check and
+  its test of many at once, on a clean copy of its last commit, built
+  with this release; its web app's packages were installed in the copy
+  first, as its CI installs them.
 
 ## 1.11.5 — what the program generator found next, and a file named `1st.lume`
 

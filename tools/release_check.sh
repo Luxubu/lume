@@ -7,7 +7,7 @@
 #
 #   tools/release_check.sh <previous tag> [--app DIR[:COMMAND]]... [-j N]
 #
-#   tools/release_check.sh v1.11.5 --app ../verity-lume:scripts/test.sh
+#   tools/release_check.sh v1.12.0 --app ../verity-lume:scripts/test.sh
 #
 # The old compiler is built from its tag once, and kept in
 # $LUME_RELEASE_CHECK_DIR (a folder under $TMPDIR). The Rust of each program

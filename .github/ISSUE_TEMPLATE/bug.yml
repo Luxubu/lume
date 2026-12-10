@@ -31,4 +31,4 @@ body:
     attributes:
       label: Version
       description: What `lume --version` says.
-      placeholder: lume 1.11.5
+      placeholder: lume 1.12.0
