@@ -14,7 +14,7 @@ Get Lume's source at a release, and install it:
 ```sh
 git clone https://github.com/Luxubu/lume
 cd lume
-git checkout v1.11.5
+git checkout v1.12.0
 ./install.sh
 ```
 
@@ -67,9 +67,9 @@ Each has a `.sha256` beside it. Unpack it, and put `lume` somewhere on your
 `PATH`:
 
 ```sh
-tar -xzf lume-1.11.5-aarch64-apple-darwin.tar.gz
-shasum -a 256 -c lume-1.11.5-aarch64-apple-darwin.tar.gz.sha256
-cp lume-1.11.5-aarch64-apple-darwin/lume ~/.local/bin/
+tar -xzf lume-1.12.0-aarch64-apple-darwin.tar.gz
+shasum -a 256 -c lume-1.12.0-aarch64-apple-darwin.tar.gz.sha256
+cp lume-1.12.0-aarch64-apple-darwin/lume ~/.local/bin/
 ```
 
 On macOS, a file a browser downloaded is held back until you say it may
