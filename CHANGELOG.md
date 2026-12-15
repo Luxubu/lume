@@ -31,6 +31,42 @@ an arm.
   `task_awaited_in_match.lume`; `corpus/m202/a03_matched_by_its_own_name`.
   (In 1.12.0.)
 
+Milestone 203: a name given away in a branch of an `if`, then read by
+another part of its statement.
+
+- **Fixed:** a name given away in a branch of an `if` that is one part of
+  a statement, and read by a part worked out after it:
+  `(if c: t else: "x", t)`. A branch counted the lines after its
+  statement, but not the rest of the statement it is in, so it gave `t`
+  away without a copy, and Lume said the Rust it made did not compile. The
+  same came of a field, `(if c: w.s else: "x", w.s)`, and of a name read
+  by the right side of `==`, `or` or `+`, as in
+  `(if c: xs else: []) + xs`; by a map's later value; by a method's
+  arguments, or its block, after what it is called on; by a call's later
+  arguments, in the order its function takes them; by a string's later
+  part; by the `where` or the body of a `for` after what it walks; and by
+  the body of a `while` after its condition, or by the condition itself
+  the next time round. Each branch copies the name now, as it did when the
+  `if` was worked out on a line before. A block names its own items, as a
+  loop does, wherever it is in the statement:
+  `(if c: [t] else: []).map { |t| t + "!" }` reads its own `t`, and the
+  branch still gives the other away.
+  `corpus/m203/a01_read_by_a_later_part` and `a02_held_or_walked_again`;
+  `a03_read_before_or_its_own` holds statements that built before, with
+  the same Rust. (In 1.12.0.)
+- **Fixed:** a name given away in such a branch while an earlier part of
+  the statement holds it lent, until the whole is worked out: what `==`
+  or `<` compares, `t == (if c: t else: "x")`; every piece text's `+`
+  joins; what a method is called on, `t.starts_with?(if c: t else: "x")`;
+  a list read at a place; a string's earlier parts; an argument a
+  function or a method is lent, `joined(t, if c: t else: "x")`, an
+  interface's default and a method from an `extend` too; and the value a
+  type's own operator is called on, `p + (if c: p else: q)`, or
+  `m > (if c: m else: n)` with the `<` a type writes. rustc said the name
+  was given away while lent; the branch copies it now.
+  `corpus/m203/a02_held_or_walked_again` and
+  `a04_held_by_an_operator_or_interface`. (In 1.12.0.)
+
 ## 1.12.0 — where a request came from, and a release that checks its promise
 
 Three milestones after 1.11.5 (198–200). A request a server is given now
