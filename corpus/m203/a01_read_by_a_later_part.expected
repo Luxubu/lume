@@ -1,0 +1,33 @@
+("a", "a")
+("a", ("a", 1))
+("a", "a")
+true
+true
+aa
+["a", "a"]
+4
+{"a": "a", "b": "a"}
+true
+["aa"]
+aa
+aa
+waa
+aa
+a a
+("x", "a")
+("x", ("a", 1))
+("x", "a")
+false
+false
+xa
+["a"]
+2
+{"a": "x", "b": "a"}
+false
+[]
+xa
+xa
+wxa
+xa
+x a
+exit: 0

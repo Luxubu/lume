@@ -9051,6 +9051,207 @@ impl Gen {
         r
     }
 
+    /// What a statement still works out after `target`, an `if` that is a
+    /// part of it, and the names it holds lent while that `if` runs: `(if
+    /// c: t else: "x", t)` reads `t` after the `if`, and `t == (if c: t
+    /// else: "x")` holds `t` lent while the `if` gives it away. A branch is
+    /// a statement of its own, and counts only itself and the statements
+    /// after the one it is in, so these are counted for it, as a name given
+    /// away outside a branch counts the rest of its statement (milestone
+    /// 203). `None` when the `if` is all the statement works out, or is not
+    /// found in it.
+    fn after_if_in(&mut self, s: &Stmt, target: &Expr) -> Option<Vec<Stmt>> {
+        let mut out = Vec::new();
+        let found = match s {
+            Stmt::Bind { value, .. }
+            | Stmt::Var { value, .. }
+            | Stmt::Destructure { value, .. }
+            | Stmt::Shared { value, .. }
+            | Stmt::OpAssign { value, .. }
+            | Stmt::Yield { value, .. }
+            | Stmt::FieldAssign { value, .. }
+            | Stmt::IndexAssign { value, .. } => self.after_if(value, target, &mut out),
+            Stmt::Expr(x) | Stmt::Assert { cond: x, .. } | Stmt::Return { value: Some(x), .. } => self.after_if(x, target, &mut out),
+            // the body runs after the condition, which is worked out again
+            Stmt::While { cond, body } => {
+                let found = self.after_if(cond, target, &mut out);
+                if found {
+                    out.extend(body.stmts.iter().cloned());
+                    out.push(Stmt::Expr(cond.clone()));
+                }
+                found
+            }
+            // what a loop walks is worked out once, before its `where` and
+            // its body, where the loop's names are its own
+            Stmt::For { vars, mutable, iter, filter, body, line, col } => {
+                let found = self.after_if(iter, target, &mut out);
+                if found {
+                    let nothing = Expr::new(ExprKind::None, *line, *col);
+                    out.push(Stmt::For { vars: vars.clone(), mutable: *mutable, iter: nothing, filter: filter.clone(), body: body.clone(), line: *line, col: *col });
+                }
+                found
+            }
+            Stmt::Return { value: None, .. } | Stmt::Break { .. } | Stmt::Next { .. } => false,
+        };
+        if found && !out.is_empty() {
+            Some(out)
+        } else {
+            None
+        }
+    }
+
+    /// Looks for `target` in `e`, part by part in the order its Rust works
+    /// them out. Once found, adds to `out`, at each level up to `e`, the
+    /// parts worked out after the one holding it, and the names lent by the
+    /// parts before it that stay lent until the whole is worked out: what
+    /// a comparison compares, the pieces text's `+` joins, what a type's own
+    /// operator or a method is called on, a list read at a place, and the
+    /// parts of a string. A part that is worked out before, and holds
+    /// nothing lent, is not counted: `(t.len, if c: t else: "x")` gives `t`
+    /// away as it did.
+    fn after_if(&mut self, e: &Expr, target: &Expr, out: &mut Vec<Stmt>) -> bool {
+        if matches!(e.kind, ExprKind::If { .. }) && e.line == target.line && e.col == target.col {
+            return true;
+        }
+        let positional = |args: &[Arg]| args.iter().all(|a| a.name.is_none());
+        let (parts, lent): (Vec<&Expr>, Vec<bool>) = match &e.kind {
+            ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::SetLit(items) => (items.iter().collect(), vec![false; items.len()]),
+            ExprKind::MapLit(pairs) => (pairs.iter().flat_map(|(k, v)| [k, v]).collect(), vec![false; pairs.len() * 2]),
+            ExprKind::Range { lo, hi, .. } => (vec![&**lo, &**hi], vec![false; 2]),
+            ExprKind::Str(pieces) => {
+                let p: Vec<&Expr> = pieces
+                    .iter()
+                    .filter_map(|p| match p {
+                        StrPiece::Expr(x) => Some(x),
+                        StrPiece::Lit(_) => None,
+                    })
+                    .collect();
+                let n = p.len();
+                (p, vec![true; n])
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                if self.after_if(lhs, target, out) {
+                    parts_after(rhs, out);
+                    return true;
+                }
+                if !self.after_if(rhs, target, out) {
+                    return false;
+                }
+                // held lent while the right is worked out: what a comparison
+                // compares, every piece text's `+` joins into one string,
+                // and the value a type's own operator is called on
+                let lt = self.ty_of(lhs).materialized();
+                let mut lent = Vec::new();
+                if *op == "+" && text_like(&lt) && text_like(&self.ty_of(rhs).materialized()) {
+                    self.text_leaves(lhs, &mut lent);
+                } else if matches!(*op, "==" | "!=" | "<" | "<=" | ">" | ">=") || matches!(&lt, Type::Named(tn) if self.methods_of(tn).map(|m| m.contains_key(*op)).unwrap_or(false)) {
+                    lent.push(&**lhs);
+                }
+                for x in lent {
+                    if matches!(&x.kind, ExprKind::Ident(n) if self.lookup(n).is_some()) {
+                        out.push(Stmt::Expr(x.clone()));
+                    }
+                }
+                return true;
+            }
+            ExprKind::Index { recv, index } => (vec![&**recv, &**index], vec![true, false]),
+            ExprKind::Method { recv, args, .. } => {
+                if self.after_if(recv, target, out) {
+                    for a in args {
+                        parts_after(&a.value, out);
+                    }
+                    return true;
+                }
+                for (i, a) in args.iter().enumerate() {
+                    if self.after_if(&a.value, target, out) {
+                        // arguments named out of order are worked out in the
+                        // order the method takes them, where the call counts them
+                        if positional(args) {
+                            for a in &args[i + 1..] {
+                                parts_after(&a.value, out);
+                            }
+                        }
+                        if matches!(&recv.kind, ExprKind::Ident(n) if self.lookup(n).is_some()) {
+                            out.push(Stmt::Expr((**recv).clone()));
+                        }
+                        return true;
+                    }
+                }
+                return false;
+            }
+            ExprKind::Call { args, .. } => {
+                if !positional(args) {
+                    return args.iter().any(|a| self.after_if(&a.value, target, out));
+                }
+                (args.iter().map(|a| &a.value).collect(), vec![false; args.len()])
+            }
+            ExprKind::Unary { expr: x, .. }
+            | ExprKind::Some(x)
+            | ExprKind::Ok(x)
+            | ExprKind::Try(x)
+            | ExprKind::Unwrap(x)
+            | ExprKind::Puts(x)
+            | ExprKind::Warn(x)
+            | ExprKind::Await(x)
+            | ExprKind::TupleIndex { recv: x, .. } => (vec![&**x], vec![false]),
+            // in what an `if` asks, or what a `match` looks at: the branches
+            // or the arms after it are counted where those are worked out
+            ExprKind::If { branches, .. } => return branches.iter().any(|(c, _)| self.after_if(c, target, out)),
+            ExprKind::Match { scrutinee, .. } => return self.after_if(scrutinee, target, out),
+            _ => return false,
+        };
+        for (i, p) in parts.iter().enumerate() {
+            if self.after_if(p, target, out) {
+                for x in &parts[i + 1..] {
+                    parts_after(x, out);
+                }
+                for (x, l) in parts[..i].iter().zip(&lent) {
+                    if *l && matches!(&x.kind, ExprKind::Ident(n) if self.lookup(n).is_some()) {
+                        out.push(Stmt::Expr((*x).clone()));
+                    }
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The rest of a call while its `i`th argument, one with an `if` in it,
+    /// is worked out: the names the arguments before it lend the function
+    /// for the whole of the call, and the arguments after it, in the order
+    /// the function takes them, which named ones need not be written in.
+    /// `both(t, if c: t else: "x")` must copy `t` in the branch, not give it
+    /// away while the first argument holds it lent (milestone 203).
+    fn call_rest(&self, bound: &[&Expr], i: usize, lends: &dyn Fn(usize) -> bool) -> Vec<Stmt> {
+        if !expr_any(bound[i], &|x| matches!(x.kind, ExprKind::If { .. })) {
+            return Vec::new();
+        }
+        let mut out: Vec<Stmt> = bound[..i]
+            .iter()
+            .enumerate()
+            .filter(|(j, x)| lends(*j) && matches!(&x.kind, ExprKind::Ident(n) if self.lookup(n).is_some()))
+            .map(|(_, x)| Stmt::Expr((*x).clone()))
+            .collect();
+        for x in &bound[i + 1..] {
+            parts_after(x, &mut out);
+        }
+        out
+    }
+
+    /// Works out an argument with `rest`, from `call_rest`, counted as the
+    /// rest of the statement.
+    fn with_call_rest<T>(&mut self, rest: Vec<Stmt>, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if rest.is_empty() {
+            return f(self);
+        }
+        self.arg_rest_levels.push((self.rest_stack.len(), self.stmt_stack.len()));
+        self.rest_stack.push(rest);
+        let r = f(self);
+        self.rest_stack.pop();
+        self.arg_rest_levels.pop();
+        r
+    }
+
     fn note_at(&self, line: usize, col: usize, name: &str, hover: String, def: Option<(String, usize, usize)>) {
         self.note_typed(line, col, name, hover, def, None);
     }
@@ -15382,17 +15583,20 @@ impl Gen {
                     let mut parts = Vec::new();
                     for (i, (a, (pname, t))) in bound.iter().zip(&sig.params).enumerate() {
                         self.once_check(a, t, decl.once_params.get(i).copied().unwrap_or(false))?;
-                        if sig.var_params[i] {
-                            self.check_assign(a, t, &format!("`{}` takes `var {}: {}`", name, pname, type_name(t)))?;
-                            parts.push(self.expr_var_arg(a, pname, name)?);
-                        } else {
-                            if decl.kept_params.get(i).copied().unwrap_or(false) {
-                                parts.push(self.kept_arg(a, t, name)?);
+                        // what the call still works out, or holds lent, after this one
+                        let rest = self.call_rest(&bound, i, &|j| !decl.kept_params.get(j).copied().unwrap_or(false));
+                        let v = self.with_call_rest(rest, |g| {
+                            if sig.var_params[i] {
+                                g.check_assign(a, t, &format!("`{}` takes `var {}: {}`", name, pname, type_name(t)))?;
+                                g.expr_var_arg(a, pname, name)
+                            } else if decl.kept_params.get(i).copied().unwrap_or(false) {
+                                g.kept_arg(a, t, name)
                             } else {
-                                let v = self.expr_arg_named_as(a, t, &decl.params[i].1, name, pname)?;
-                                parts.push(if decl.dyn_blocks { Self::trait_arg(v, t) } else { v });
+                                let v = g.expr_arg_named_as(a, t, &decl.params[i].1, name, pname)?;
+                                Ok(if decl.dyn_blocks { Self::trait_arg(v, t) } else { v })
                             }
-                        }
+                        })?;
+                        parts.push(v);
                     }
                     let callee = if self.paths.contains_key(name) {
                         self.path_of(name)
@@ -15908,17 +16112,20 @@ impl Gen {
                         let callee = format!("{}.{}", tname, name);
                         for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
                             self.once_check(a, t, decl.once_params.get(i).copied().unwrap_or(false))?;
-                            if m.var_params[i] {
-                                self.check_assign(a, t, &format!("`{}` takes `var {}: {}`", callee, pname, type_name(t)))?;
-                                parts.push(self.expr_var_arg(a, pname, name)?);
-                            } else {
-                                if decl.kept_params.get(i).copied().unwrap_or(false) {
-                                    parts.push(self.kept_arg(a, t, &callee)?);
+                            // what the call still works out, or holds lent, after this one
+                            let rest = self.call_rest(&bound, i, &|j| !decl.kept_params.get(j).copied().unwrap_or(false));
+                            let v = self.with_call_rest(rest, |g| {
+                                if m.var_params[i] {
+                                    g.check_assign(a, t, &format!("`{}` takes `var {}: {}`", callee, pname, type_name(t)))?;
+                                    g.expr_var_arg(a, pname, name)
+                                } else if decl.kept_params.get(i).copied().unwrap_or(false) {
+                                    g.kept_arg(a, t, &callee)
                                 } else {
-                                    let v = self.expr_arg_named_as(a, t, &decl.params[i].1, &callee, pname)?;
-                                    parts.push(if through_trait { Self::trait_arg(v, t) } else { v });
+                                    let v = g.expr_arg_named_as(a, t, &decl.params[i].1, &callee, pname)?;
+                                    Ok(if through_trait { Self::trait_arg(v, t) } else { v })
                                 }
-                            }
+                            })?;
+                            parts.push(v);
                         }
                         if m.self_kind == SelfKind::Mutate {
                             self.check_receiver_mutable(recv, name, e.line, e.col)?;
@@ -15933,12 +16140,16 @@ impl Gen {
                         for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
                             self.once_check(a, t, m.once_params.get(i).copied().unwrap_or(false))?;
                             let d = decl.get(i).unwrap_or(t);
-                            if m.kept_params.get(i).copied().unwrap_or(false) {
-                                parts.push(self.kept_arg(a, t, &format!("{}.{}", tname, name))?);
-                                continue;
-                            }
-                            let v = self.expr_arg_named_as(a, t, d, &format!("{}.{}", tname, name), pname)?;
-                            parts.push(Self::trait_arg(v, t));
+                            // what the call still works out, or holds lent, after this one
+                            let rest = self.call_rest(&bound, i, &|j| !m.kept_params.get(j).copied().unwrap_or(false));
+                            let v = self.with_call_rest(rest, |g| {
+                                if m.kept_params.get(i).copied().unwrap_or(false) {
+                                    return g.kept_arg(a, t, &format!("{}.{}", tname, name));
+                                }
+                                let v = g.expr_arg_named_as(a, t, d, &format!("{}.{}", tname, name), pname)?;
+                                Ok(Self::trait_arg(v, t))
+                            })?;
+                            parts.push(v);
                         }
                         return Ok(format!("{}.{}({})", r, rust_name(name), parts.join(", ")));
                     }
@@ -15951,12 +16162,16 @@ impl Gen {
                             let mut parts = Vec::new();
                             for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
                                 self.once_check(a, t, m.once_params.get(i).copied().unwrap_or(false))?;
-                                if m.kept_params.get(i).copied().unwrap_or(false) {
-                                    parts.push(self.kept_arg(a, t, &callee)?);
-                                    continue;
-                                }
-                                let v = self.expr_arg_named_as(a, t, t, &callee, pname)?;
-                                parts.push(Self::trait_arg(v, t));
+                                // what the call still works out, or holds lent, after this one
+                                let rest = self.call_rest(&bound, i, &|j| !m.kept_params.get(j).copied().unwrap_or(false));
+                                let v = self.with_call_rest(rest, |g| {
+                                    if m.kept_params.get(i).copied().unwrap_or(false) {
+                                        return g.kept_arg(a, t, &callee);
+                                    }
+                                    let v = g.expr_arg_named_as(a, t, t, &callee, pname)?;
+                                    Ok(Self::trait_arg(v, t))
+                                })?;
+                                parts.push(v);
                             }
                             return Ok(format!("({}).{}({})", r, rust_name(name), parts.join(", ")));
                         }
@@ -15979,12 +16194,16 @@ impl Gen {
                         for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
                             self.once_check(a, t, m.once_params.get(i).copied().unwrap_or(false))?;
                             let d = decl.get(i).unwrap_or(t);
-                            if m.kept_params.get(i).copied().unwrap_or(false) {
-                                parts.push(self.kept_arg(a, t, &callee)?);
-                                continue;
-                            }
-                            let v = self.expr_arg_named_as(a, t, d, &callee, pname)?;
-                            parts.push(Self::trait_arg(v, t));
+                            // what the call still works out, or holds lent, after this one
+                            let rest = self.call_rest(&bound, i, &|j| !m.kept_params.get(j).copied().unwrap_or(false));
+                            let v = self.with_call_rest(rest, |g| {
+                                if m.kept_params.get(i).copied().unwrap_or(false) {
+                                    return g.kept_arg(a, t, &callee);
+                                }
+                                let v = g.expr_arg_named_as(a, t, d, &callee, pname)?;
+                                Ok(Self::trait_arg(v, t))
+                            })?;
+                            parts.push(v);
                         }
                         return Ok(format!("({}).{}({})", r, rust_name(name), parts.join(", ")));
                     }
@@ -15996,12 +16215,16 @@ impl Gen {
                         for (i, (a, (pname, t))) in bound.iter().zip(&m.params).enumerate() {
                             self.once_check(a, t, m.once_params.get(i).copied().unwrap_or(false))?;
                             let d = decl.get(i).unwrap_or(t);
-                            if m.kept_params.get(i).copied().unwrap_or(false) {
-                                parts.push(self.kept_arg(a, t, &format!("{}.{}", type_name(&rt), name))?);
-                                continue;
-                            }
-                            let v = self.expr_arg_named_as(a, t, d, &format!("{}.{}", type_name(&rt), name), pname)?;
-                            parts.push(Self::trait_arg(v, t));
+                            // what the call still works out, or holds lent, after this one
+                            let rest = self.call_rest(&bound, i, &|j| !m.kept_params.get(j).copied().unwrap_or(false));
+                            let v = self.with_call_rest(rest, |g| {
+                                if m.kept_params.get(i).copied().unwrap_or(false) {
+                                    return g.kept_arg(a, t, &format!("{}.{}", type_name(&rt), name));
+                                }
+                                let v = g.expr_arg_named_as(a, t, d, &format!("{}.{}", type_name(&rt), name), pname)?;
+                                Ok(Self::trait_arg(v, t))
+                            })?;
+                            parts.push(v);
                         }
                         return Ok(format!("({}).{}({})", r, rust_name(name), parts.join(", ")));
                     }
@@ -16207,7 +16430,28 @@ impl Gen {
                 if else_block.is_none() {
                     return Err(LumeError::new(e.line, e.col, "an `if` used as a value needs an `else`").with_help("every branch must produce the value"));
                 }
-                self.if_chain(branches, else_block.as_ref(), true)?
+                // the parts of the statement worked out after the `if`, and
+                // the names its earlier parts hold lent, are read after its
+                // branches give anything away: `(if c: t else: "x", t)` must
+                // copy `t` in the branch, as `x = if c: t else: "x"` does
+                // with `t` read on the next line (milestone 203). Like a
+                // call's arguments still to come, they are the rest of this
+                // statement, not statements after it
+                let after = match self.stmt_stack.last().cloned() {
+                    Some(s) => self.after_if_in(&s, e),
+                    None => None,
+                };
+                match after {
+                    Some(after) => {
+                        self.arg_rest_levels.push((self.rest_stack.len(), self.stmt_stack.len()));
+                        self.rest_stack.push(after);
+                        let r = self.if_chain(branches, else_block.as_ref(), true);
+                        self.rest_stack.pop();
+                        self.arg_rest_levels.pop();
+                        r?
+                    }
+                    None => self.if_chain(branches, else_block.as_ref(), true)?,
+                }
             }
             ExprKind::Match { scrutinee, arms } => self.match_expr(scrutinee, arms, true, e)?,
             ExprKind::Puts(arg) => self.print_call("println", arg)?,
@@ -18383,6 +18627,70 @@ fn pat_has_list(p: &Pattern) -> bool {
         PatKind::Or(alts) => alts.iter().any(pat_has_list),
         _ => false,
     }
+}
+
+/// A part of a statement worked out after a branch, as statements to count
+/// in the rest of it: the part, with each block in it set aside, and each
+/// block as a loop over its own names, since a block names its own items
+/// as a loop does. `(if c: [t] else: []).map { |t| t + "!" }` and `(if c:
+/// t else: "x", ["b"].map { |t| t + "!" })` read only their own `t` after
+/// the branch, which gives the other away as it did (milestone 203).
+fn parts_after(x: &Expr, out: &mut Vec<Stmt>) {
+    let mut blocks = Vec::new();
+    let part = blocks_aside(x, &mut blocks);
+    out.push(Stmt::Expr(part));
+    out.extend(blocks);
+}
+
+/// `e` with each block in it, but those in the branches of an `if` or the
+/// arms of a `match`, made `None`, and added to `out` as a loop over its
+/// own names.
+fn blocks_aside(e: &Expr, out: &mut Vec<Stmt>) -> Expr {
+    fn all(xs: &[Expr], out: &mut Vec<Stmt>) -> Vec<Expr> {
+        xs.iter().map(|x| blocks_aside(x, out)).collect()
+    }
+    fn one(x: &Expr, out: &mut Vec<Stmt>) -> Box<Expr> {
+        Box::new(blocks_aside(x, out))
+    }
+    fn args(xs: &[Arg], out: &mut Vec<Stmt>) -> Vec<Arg> {
+        xs.iter().map(|a| Arg { name: a.name.clone(), value: blocks_aside(&a.value, out) }).collect()
+    }
+    let kind = match &e.kind {
+        ExprKind::Lambda { params, body } => {
+            let nothing = Expr::new(ExprKind::None, e.line, e.col);
+            out.push(Stmt::For { vars: params.clone(), mutable: false, iter: nothing, filter: None, body: body.clone(), line: e.line, col: e.col });
+            ExprKind::None
+        }
+        ExprKind::Str(pieces) => ExprKind::Str(
+            pieces
+                .iter()
+                .map(|p| match p {
+                    StrPiece::Expr(x) => StrPiece::Expr(blocks_aside(x, out)),
+                    StrPiece::Lit(l) => StrPiece::Lit(l.clone()),
+                })
+                .collect(),
+        ),
+        ExprKind::List(xs) => ExprKind::List(all(xs, out)),
+        ExprKind::Tuple(xs) => ExprKind::Tuple(all(xs, out)),
+        ExprKind::SetLit(xs) => ExprKind::SetLit(all(xs, out)),
+        ExprKind::MapLit(pairs) => ExprKind::MapLit(pairs.iter().map(|(k, v)| (blocks_aside(k, out), blocks_aside(v, out))).collect()),
+        ExprKind::Range { lo, hi, inclusive } => ExprKind::Range { lo: one(lo, out), hi: one(hi, out), inclusive: *inclusive },
+        ExprKind::Unary { op, expr } => ExprKind::Unary { op: *op, expr: one(expr, out) },
+        ExprKind::Binary { op, lhs, rhs } => ExprKind::Binary { op: *op, lhs: one(lhs, out), rhs: one(rhs, out) },
+        ExprKind::Call { name, args: a } => ExprKind::Call { name: name.clone(), args: args(a, out) },
+        ExprKind::Method { recv, name, args: a } => ExprKind::Method { recv: one(recv, out), name: name.clone(), args: args(a, out) },
+        ExprKind::TupleIndex { recv, index } => ExprKind::TupleIndex { recv: one(recv, out), index: *index },
+        ExprKind::Index { recv, index } => ExprKind::Index { recv: one(recv, out), index: one(index, out) },
+        ExprKind::Some(x) => ExprKind::Some(one(x, out)),
+        ExprKind::Ok(x) => ExprKind::Ok(one(x, out)),
+        ExprKind::Try(x) => ExprKind::Try(one(x, out)),
+        ExprKind::Unwrap(x) => ExprKind::Unwrap(one(x, out)),
+        ExprKind::Puts(x) => ExprKind::Puts(one(x, out)),
+        ExprKind::Warn(x) => ExprKind::Warn(one(x, out)),
+        ExprKind::Await(x) => ExprKind::Await(one(x, out)),
+        _ => return e.clone(),
+    };
+    Expr::new(kind, e.line, e.col)
 }
 
 /// The arms of a `match` as what runs after what it matches: each arm one

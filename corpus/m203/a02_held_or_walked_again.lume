@@ -1,0 +1,110 @@
+# Milestone 203: a name given away in a branch of an `if`, in a statement
+# that still needs the name while the branch runs. A loop's body runs
+# after what a `for` walks, and after a `while`'s condition, which is
+# worked out again each time round; and some parts of a statement hold a
+# name lent until the whole of it is worked out: what `==` and a text's
+# `+` compare or join, what a method is called on, the parts of a string,
+# a list being read at a place, and what a call lends its function. A
+# branch that gave the name away left the loop, or the lent name, with
+# nothing. Lume 1.12.0 accepted each, and then said the Rust it made did
+# not compile. Each branch now gives a copy.
+
+struct W:
+  s: Str
+
+  def both(a: Str, b: Str) -> Str = s + a + b
+
+def joined(a: Str, b: Str) -> Str = a + b
+
+# what a `for` walks, read by its body, or by its `where`
+def walked(c: Bool) -> Int:
+  xs = [1, 2]
+  var n = 0
+  for x in if c: xs else: [3]:
+    n += x + xs.len
+  n
+
+def filtered(c: Bool) -> Int:
+  xs = [1, 2]
+  var n = 0
+  for x in if c: xs else: [3] where x < xs.len:
+    n += x
+  n
+
+# a `while`'s condition, read by the body, and by itself the next time
+def counted(c: Bool, q: Str) -> Int:
+  t = q.trim
+  var n = 0
+  while (if c: t else: "").len > n:
+    n += t.len
+  n
+
+def steps(c: Bool, q: Str) -> Int:
+  t = q.trim
+  var n = 0
+  while (if c: t else: "").len > n:
+    n += 1
+  n
+
+# held lent by the part before: what is compared, or joined into a text
+def equal(c: Bool, q: Str) -> Bool:
+  t = q.trim
+  t == (if c: t else: "x")
+
+def equal_lists(c: Bool) -> Bool:
+  xs = [1]
+  xs == (if c: xs else: [])
+
+def joined_after(c: Bool, q: Str) -> Str:
+  t = q.trim
+  t + (if c: t else: "x")
+
+def chained(c: Bool, q: Str) -> Str:
+  t = q.trim
+  t + "-" + (if c: t else: "x")
+
+# what a method is called on, and a list read at a place
+def starts(c: Bool, q: Str) -> Bool:
+  t = q.trim
+  t.starts_with?(if c: t else: "x")
+
+def at(c: Bool) -> Int:
+  xs = [1, 2]
+  xs[(if c: xs else: [5]).len - 1].or(0)
+
+# an earlier part of a string
+def shown_after(c: Bool, q: Str) -> Str:
+  t = q.trim
+  "#{t} #{(if c: W(t) else: W("x")).s}"
+
+# what a call lends its function, or a method its own
+def called_after(c: Bool, q: Str) -> Str:
+  t = q.trim
+  joined(t, if c: t else: "x")
+
+# named out of order: the function takes `a`, which lends `t`, first
+def named_first(c: Bool, q: Str) -> Str:
+  t = q.trim
+  joined(b: if c: t else: "x", a: t)
+
+def asked_after(c: Bool, q: Str) -> Str:
+  t = q.trim
+  w = W("w")
+  w.both(t, if c: t else: "x")
+
+def main:
+  for c in [true, false]:
+    puts walked(c)
+    puts filtered(c)
+    puts counted(c, "ab")
+    puts steps(c, "ab")
+    puts equal(c, "a")
+    puts equal_lists(c)
+    puts joined_after(c, "a")
+    puts chained(c, "a")
+    puts starts(c, "ab")
+    puts at(c)
+    puts shown_after(c, "a")
+    puts called_after(c, "a")
+    puts named_first(c, "a")
+    puts asked_after(c, "a")
