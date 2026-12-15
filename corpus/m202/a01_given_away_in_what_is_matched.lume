@@ -1,0 +1,100 @@
+# Milestone 202: a name given away in what a `match` looks at, and read
+# again by an arm. What is matched is worked out before any arm runs, but
+# the arms were not counted as reading what it gave away: the `else` of an
+# `if` there gave its name away without a copy, as a struct made there did,
+# a list sorted there, an optional's `.or` and a field of a struct, and the
+# arm, or the guard, that read it had nothing to read. Lume 1.12.0 accepted
+# each of these and then said the Rust it made did not compile (found while
+# writing verity-lume). Worked out first, `x = if ...`, then `match x`, each
+# built: the `match` came after it, and was counted.
+
+struct Cell:
+  n: Int
+  tag: Str
+
+  def label -> Str = "#{tag}#{n}"
+
+struct Person:
+  name: Str
+  tag: Str
+
+def numbers -> Iterator[Int]:
+  yield 1
+  yield 2
+
+# the `else` gives `t` away, and an arm reads it: the program reported
+def number_or_word(q: Str) -> (Int?, Str?):
+  t = q.trim
+  match (if t.starts_with?("#"): t.slice(1, t.len - 1) else: t).to_int:
+    Ok(n)    -> (Some(n), None)
+    Error(_) -> (None, Some(t.downcase))
+
+# read by a guard
+def long_or_short(q: Str) -> Str:
+  t = q.trim
+  match (if t.empty?: "0" else: t).to_int:
+    Ok(n) if t.len > 1 -> "long #{n}"
+    Ok(n)    -> "short #{n}"
+    Error(_) -> "not a number"
+
+# the `match` a binding's value
+def as_a_value(q: Str) -> Str:
+  t = q.trim
+  r = match (if t.starts_with?("#"): t.slice(1, t.len - 1) else: t).to_int:
+    Ok(n)    -> "n=#{n}"
+    Error(_) -> t.downcase
+  r
+
+# given to a struct made in a branch
+def into_a_struct(c: Bool, q: Str) -> Str:
+  t = q.trim
+  match (if c: Cell(1, t).label else: "x").len:
+    1 -> "short, #{t}"
+    _ -> "long, #{t}"
+
+# a list sorted in a branch, in place when nothing reads it after
+def sorted_in_a_branch(c: Bool) -> Str:
+  xs = ["b", "a"]
+  match (if c: xs.sort else: ["z"]).first:
+    Some(x) -> "#{x} of #{xs.len}"
+    None    -> "none"
+
+# an optional's `.or`, which takes the optional when nothing reads it after
+def or_default(xs: [Str]) -> Str:
+  o = xs.first
+  match o.or("none"):
+    "none" -> "nothing"
+    _      -> o.or("?").upcase
+
+# a field of a struct, given away in a branch
+def a_field(c: Bool) -> Str:
+  p = Person(name: "Ann", tag: "x")
+  match (if c: p.name else: "").len:
+    0 -> "no name, #{p.tag}"
+    _ -> p.name.downcase
+
+# a pattern that names its own `g` reads that one: the generator is used
+# up, as before, and nothing reads it after
+def own_name -> Str:
+  g = numbers()
+  match g.to_list:
+    [g, ..] -> "first #{g}"
+    []      -> "none"
+
+def main:
+  puts number_or_word("#3")
+  puts number_or_word("Ab")
+  puts long_or_short("12")
+  puts long_or_short("7")
+  puts long_or_short("x")
+  puts as_a_value("#4")
+  puts as_a_value("Cd")
+  puts into_a_struct(true, "ab")
+  puts into_a_struct(false, "cd")
+  puts sorted_in_a_branch(true)
+  puts sorted_in_a_branch(false)
+  puts or_default(["ab"])
+  puts or_default([])
+  puts a_field(true)
+  puts a_field(false)
+  puts own_name()

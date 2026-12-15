@@ -1,5 +1,36 @@
 # Changes
 
+## Unreleased
+
+Milestone 202: a name given away in what a `match` looks at, then read by
+an arm.
+
+- **Fixed:** a name given away in what a `match` looks at, and read again
+  by an arm or its guard: `match (if c: s else: t).to_int:`, with an arm
+  that reads `t`. What is matched is worked out before any arm runs, but
+  the arms were not counted as reading what it gave away, so the `else`
+  gave `t` away without a copy, and Lume said the Rust it made did not
+  compile. So did a struct made there from the name, a list sorted there,
+  a field of a struct given away there, and an optional's `.or` as what is
+  matched. Each is copied now, as it was when the `if` was worked out on a
+  line before the `match`. Found while writing `verity-lume`.
+  `corpus/m202/a01_given_away_in_what_is_matched`. (In 1.12.0.)
+- **Fixed:** a field of a struct given away in a branch inside a call, and
+  read again by an argument after it: `Pair(a: if c: p.name else: "none",
+  b: p.name)`. The arguments still to come were counted where the field
+  was written in the statement itself, but not in a branch of an `if` in
+  it. The field is copied now when the rest of the statement reads it, or
+  the struct whole; another field of it is still read after the move.
+  `corpus/m202/a02_field_given_away_in_an_argument`. (In 1.12.0.)
+- **Changed:** a generator used up, or a task awaited, in what a `match`
+  looks at, and read again by an arm, which Lume accepted and rustc then
+  refused: `lume check` now refuses it at the line, as it does one used up
+  on the line before the `match`. A name an arm's pattern makes is the
+  arm's own: a task awaited there with an arm `t -> ...` builds as before.
+  `examples/errors/generator_used_up_in_match.lume` and
+  `task_awaited_in_match.lume`; `corpus/m202/a03_matched_by_its_own_name`.
+  (In 1.12.0.)
+
 ## 1.12.0 — where a request came from, and a release that checks its promise
 
 Three milestones after 1.11.5 (198–200). A request a server is given now

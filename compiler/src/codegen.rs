@@ -1804,9 +1804,13 @@ pub struct Gen {
     /// name: as a type of yours shadows a prelude name in Rust, `Task[..]`
     /// then means yours, not the built-in handle `spawn:` gives.
     own_task: bool,
-    /// Which `rest_stack` levels are a call's arguments still to come, not
-    /// later statements: a field move has already checked those.
-    arg_rest_levels: Vec<usize>,
+    /// Which `rest_stack` levels are the rest of a statement, not later
+    /// statements: a call's arguments still to come, or the arms of a
+    /// `match` while what it matches is worked out. Each with the depth of
+    /// `stmt_stack` when it began: a field move in the statement itself has
+    /// already checked those, and one in a statement inside it, such as a
+    /// branch of an `if`, checks them for itself.
+    arg_rest_levels: Vec<(usize, usize)>,
     /// Rust paths of imported items, keyed by canonical id ("users.model.User").
     paths: HashMap<String, String>,
     /// How this module spells imported items -> canonical id
@@ -9039,7 +9043,7 @@ impl Gen {
     /// `t` into the field rather than move it, because `slug(t)` follows.
     fn arg_with_rest(&mut self, a: &Expr, want: &Type, rest: &[&Expr]) -> Result<String> {
         let later: Vec<Stmt> = rest.iter().map(|x| Stmt::Expr((*x).clone())).collect();
-        self.arg_rest_levels.push(self.rest_stack.len());
+        self.arg_rest_levels.push((self.rest_stack.len(), self.stmt_stack.len()));
         self.rest_stack.push(later);
         let r = self.expr_owned_as(a, want);
         self.rest_stack.pop();
@@ -9612,8 +9616,30 @@ impl Gen {
                 _ => return false,
             }
         }
+        // the rest of a statement this one is inside, such as a branch of an
+        // `if` in what a `match` matches, with the arms still to run, or in
+        // a call's argument, with the arguments after it: this statement
+        // does not hold it, so it was not counted above. It may read another
+        // field, but not this one, nor the struct whole (milestone 202)
+        let depth = self.stmt_stack.len();
+        for (level, began) in &self.arg_rest_levels {
+            if *began >= depth {
+                continue;
+            }
+            let mut outer = Vec::new();
+            for st in &self.rest_stack[*level] {
+                // an arm whose pattern makes its own `v` reads that one
+                if matches!(st, Stmt::For { vars, .. } if vars.contains(v)) {
+                    continue;
+                }
+                field_uses_stmt(st, v, &mut outer);
+            }
+            if outer.iter().any(|u| !matches!(u, Some(n) if n != f && fields.contains(n))) {
+                return false;
+            }
+        }
         // the rest of this statement's arguments were counted above
-        let used_from = |from: usize| self.rest_stack.iter().enumerate().skip(from).any(|(i, rest)| !self.arg_rest_levels.contains(&i) && rest.iter().any(|st| stmt_uses(st, v)));
+        let used_from = |from: usize| self.rest_stack.iter().enumerate().skip(from).any(|(i, rest)| !self.arg_rest_levels.iter().any(|(l, _)| *l == i) && rest.iter().any(|st| stmt_uses(st, v)));
         let later = used_from(0);
         let dying = matches!(&self.dying, Some((d, rest_at, at)) if d == v && self.barriers.len() == *at && !used_from(*rest_at));
         if self.barriers.iter().any(|b| idx < *b) && !dying {
@@ -12197,7 +12223,7 @@ impl Gen {
                     // the first that leaves or gives `n` a new value decides
                     let mut decided = Leaves::No;
                     'levels: for i in levels.rev() {
-                        if self.arg_rest_levels.contains(&i) {
+                        if self.arg_rest_levels.iter().any(|(l, _)| *l == i) {
                             continue;
                         }
                         for st in &self.rest_stack[i] {
@@ -13519,7 +13545,19 @@ impl Gen {
             self.check_branches("match", values)?;
         }
         let uses_list_pat = arms.iter().any(|a| pat_has_list(&a.pat));
-        let s = self.expr_val(scrutinee)?;
+        // the arms run after what is matched is worked out, and read what it
+        // may give away: `match (if c: s else: t).to_int:` with an arm that
+        // reads `t` must copy `t` in the `else`, not move it, as it does when
+        // the `if` is worked out first, `x = if c: s else: t`, and `x` is
+        // matched on the next line (milestone 202). Like a call's arguments
+        // still to come, they are the rest of this statement, not statements
+        // after it
+        self.arg_rest_levels.push((self.rest_stack.len(), self.stmt_stack.len()));
+        self.rest_stack.push(arms_after(arms));
+        let s = self.expr_val(scrutinee);
+        self.rest_stack.pop();
+        self.arg_rest_levels.pop();
+        let s = s?;
         // How the scrutinee is matched: by value for Copy types, otherwise by reference.
         // A function's result is a fresh value nothing else holds: matched
         // by value, what the arms bind is moved out of it, not copied
@@ -18344,6 +18382,41 @@ fn pat_has_list(p: &Pattern) -> bool {
         PatKind::List { .. } => true,
         PatKind::Or(alts) => alts.iter().any(pat_has_list),
         _ => false,
+    }
+}
+
+/// The arms of a `match` as what runs after what it matches: each arm one
+/// statement, its guard and its body. Each is a `for` over nothing whose
+/// names are the ones the arm's pattern makes, since those are the arm's
+/// own, as a loop's are: `t -> ...` reads the `t` it binds, not one from
+/// before. And one statement each, as only one of them runs: a name one
+/// arm gives a new value still has its old one in the others.
+fn arms_after(arms: &[MatchArm]) -> Vec<Stmt> {
+    arms.iter()
+        .map(|a| {
+            let mut vars = Vec::new();
+            pat_names(&a.pat, &mut vars);
+            let mut stmts: Vec<Stmt> = a.guard.iter().map(|g| Stmt::Expr(g.clone())).collect();
+            stmts.extend(a.body.stmts.iter().cloned());
+            let nothing = Expr { kind: ExprKind::None, line: a.line, col: a.col };
+            Stmt::For { vars, mutable: false, iter: nothing, filter: None, body: Block { stmts }, line: a.line, col: a.col }
+        })
+        .collect()
+}
+
+/// The names a pattern binds, at any depth: `n` of `Ok(n)`, `rest` of
+/// `[first, ..rest]`.
+fn pat_names(p: &Pattern, out: &mut Vec<String>) {
+    match &p.kind {
+        PatKind::Bind(n) => out.push(n.clone()),
+        PatKind::Variant { args, .. } | PatKind::Tuple(args) | PatKind::Or(args) => args.iter().for_each(|x| pat_names(x, out)),
+        PatKind::List { items, rest } => {
+            items.iter().for_each(|x| pat_names(x, out));
+            if let Some(Some(r)) = rest {
+                out.push(r.clone());
+            }
+        }
+        PatKind::Wild | PatKind::Int(_) | PatKind::Float(_) | PatKind::Bool(_) | PatKind::Str(_) | PatKind::Range { .. } => {}
     }
 }
 

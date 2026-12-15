@@ -1,0 +1,6 @@
+# A task is the work itself: awaited in what a `match` looks at, it is used up before an arm runs.
+async def main:
+  t = spawn: 21
+  match await t:
+    0 -> puts "nothing"
+    n -> puts "#{n}, and again #{await t}"

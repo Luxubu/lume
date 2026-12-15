@@ -1,0 +1,18 @@
+# Milestone 202: the arms of a `match` count as reading what is matched
+# gives away (`a01_given_away_in_what_is_matched`), but a name an arm's
+# pattern makes is the arm's own: `t -> ...` reads the number the task
+# gave, not the task. A task, which cannot be copied, awaited in what is
+# matched, with such an arm, builds as it did in 1.12.0, and is not taken
+# for a task used again after it was awaited.
+
+async def work(n: Int) -> Int = n * 2
+
+async def main:
+  t = spawn: await work(21)
+  match await t:
+    0 -> puts "zero"
+    t -> puts "got #{t}"
+  u = spawn: await work(0)
+  match await u:
+    0 -> puts "zero"
+    u -> puts "got #{u}"
