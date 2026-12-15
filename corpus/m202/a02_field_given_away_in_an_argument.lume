@@ -1,0 +1,45 @@
+# Milestone 202: a field given away in a branch inside a call, and read
+# again by an argument after it: `Pair(a: if c: p.name else: "none", b:
+# p.name)`. A field of a struct nothing needs afterwards moves out, as
+# Rust's do, one at a time; the arguments still to come were counted where
+# the field was written in the statement itself, but a branch is a
+# statement of its own, which does not hold them, so the branch gave
+# `p.name` away and the argument after it had nothing to read. Lume 1.12.0
+# accepted each of these and then said the Rust it made did not compile. A
+# field read again, or the struct whole, is copied now; another field of
+# it is read after the move, as before.
+
+struct Person:
+  name: Str
+  tag: Str
+
+struct Pair:
+  a: Str
+  b: Str
+
+def shown(p: Person) -> Str = "#{p.name}(#{p.tag})"
+
+def show(x: Pair) -> Str = "#{x.a}/#{x.b}"
+
+# the same field, read by the next argument
+def same_field(c: Bool) -> Str:
+  p = Person(name: "Ann", tag: "x")
+  show(Pair(a: if c: p.name else: "none", b: p.name))
+
+# the struct whole, handed to a function by the next argument
+def whole(c: Bool) -> Str:
+  p = Person(name: "Bo", tag: "y")
+  show(Pair(a: if c: p.name else: "none", b: shown(p)))
+
+# another field: the move out of `p.name` leaves it to be read
+def another_field(c: Bool) -> Str:
+  p = Person(name: "Cy", tag: "z")
+  show(Pair(a: if c: p.name else: "none", b: p.tag))
+
+def main:
+  puts same_field(true)
+  puts same_field(false)
+  puts whole(true)
+  puts whole(false)
+  puts another_field(true)
+  puts another_field(false)

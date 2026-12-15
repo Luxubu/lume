@@ -1,0 +1,11 @@
+# A generator hands out each item once: used up in what a `match` looks at, it is gone by the time an arm runs.
+
+def numbers -> Iterator[Int]:
+  yield 1
+  yield 2
+
+def main:
+  items = numbers()
+  match items.to_list:
+    [first, ..] -> puts "#{first} of #{items.to_list.len}"
+    []          -> puts "none"
