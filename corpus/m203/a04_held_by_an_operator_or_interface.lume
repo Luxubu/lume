@@ -1,0 +1,97 @@
+# Milestone 203: a name given away in a branch of an `if` while a method
+# holds it lent: an operator a type writes for itself, such as `def +` or
+# `def <`, called on the left side, or on the right for the `>` that `<`
+# gives; and a method a type has through an interface, as its default or
+# from an `extend`, lent the argument before. Lume 1.12.0 accepted each,
+# and then said the Rust it made did not compile. Each branch now gives a
+# copy.
+
+struct P:
+  x: Int
+  tag: Str
+
+  def +(o: P) -> P:
+    P(x + o.x, tag + o.tag)
+
+struct M:
+  cents: Int
+  tag: Str
+
+  def <(o: M) -> Bool:
+    cents < o.cents
+
+interface Joins:
+  def sep -> Str
+
+  def join2(a: Str, b: Str) -> Str:
+    a + sep + b
+
+interface Pairs:
+  def pair(a: Str, b: Str) -> Str
+
+interface Wraps:
+  def edge -> Str
+
+  def wrap(a: Str, b: Str) -> Str:
+    edge + a + b + edge
+
+struct K:
+  s: Str
+
+extend K with Joins:
+  def sep -> Str:
+    s
+
+extend K with Pairs:
+  def pair(a: Str, b: Str) -> Str:
+    s + a + b
+
+extend Str with Pairs:
+  def pair(a: Str, b: Str) -> Str:
+    self + a + b
+
+extend Str with Wraps:
+  def edge -> Str:
+    self
+
+# a type's own `+`, called on the left side
+def added(c: Bool, q: Str) -> Str:
+  p = P(1, q.trim)
+  (p + (if c: p else: P(5, "y"))).tag
+
+# `>` from a type's own `<`, called on the right side
+def greater(c: Bool, q: Str) -> Bool:
+  m = M(3, q.trim)
+  m > (if c: m else: M(1, "y"))
+
+def greater_after(c: Bool, q: Str) -> Bool:
+  m = M(3, q.trim)
+  (if c: m else: M(1, "y")) > m
+
+# an interface's default, and methods from an `extend`, on a type of its
+# own and on `Str`
+def joined(c: Bool, q: Str) -> Str:
+  t = q.trim
+  K("-").join2(t, if c: t else: "x")
+
+def paired(c: Bool, q: Str) -> Str:
+  t = q.trim
+  K("k").pair(t, if c: t else: "x")
+
+def glued(c: Bool, q: Str) -> Str:
+  t = q.trim
+  "s".pair(t, if c: t else: "x")
+
+def wrapped(c: Bool, q: Str) -> Str:
+  t = q.trim
+  "|".wrap(t, if c: t else: "x")
+
+def main:
+  for c in [true, false]:
+    puts added(c, "a")
+    puts greater(c, "a")
+    puts greater_after(c, "a")
+    puts joined(c, "a")
+    puts paired(c, "a")
+    puts glued(c, "a")
+    puts wrapped(c, "a")

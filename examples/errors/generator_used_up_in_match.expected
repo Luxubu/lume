@@ -1,0 +1,6 @@
+error: `items` is a generator, and it is used up here, so it cannot be used after
+  --> examples/errors/generator_used_up_in_match.lume:9:9
+  |
+9 |   match items.to_list:
+  |         ^
+  help: a generator hands out each item once: to walk the items twice, keep them with `.to_list` first

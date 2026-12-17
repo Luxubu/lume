@@ -1,0 +1,112 @@
+# Milestone 203: a name given away in a branch of an `if` that is one part
+# of a statement, and read by a part worked out after it. The branch was
+# made with the lines after its statement counted, but not the rest of the
+# statement it is in: `(if c: t else: "x", t)` gave `t` away in the `if`,
+# and the tuple's second item had no `t` to read. So it was with a field,
+# and with a name read by the right side of `==`, `or` and `+`, a map's
+# later values, a method's arguments and its block after what it is called
+# on, a call's later arguments, in the order its function takes them, and
+# a string's later parts. Lume 1.12.0 accepted each, and then said the
+# Rust it made did not compile. Worked out on a line before, `x = if c: t
+# else: "x"`, each built, with a copy, as each does now.
+
+struct W:
+  s: Str
+
+  def has?(x: Str) -> Bool = s == x
+
+  def both(a: Str, b: Str) -> Str = s + a + b
+
+def joined(a: Str, b: Str) -> Str = a + b
+
+# a tuple's item, read by the next one, or by an item of a tuple in it
+def pair(c: Bool, q: Str) -> (Str, Str):
+  t = q.trim
+  (if c: t else: "x", t)
+
+def nested(c: Bool, q: Str) -> (Str, (Str, Int)):
+  t = q.trim
+  (if c: t else: "x", (t, 1))
+
+# a field given away, and read by the next item
+def field(c: Bool, q: Str) -> (Str, Str):
+  w = W(q.trim)
+  (if c: w.s else: "x", w.s)
+
+# the left side of `==`, of `or` and of `+`, read by the right
+def same(c: Bool, q: Str) -> Bool:
+  t = q.trim
+  (if c: t else: "x") == t
+
+def empty_or_long(c: Bool, q: Str) -> Bool:
+  t = q.trim
+  (if c: t else: "x").empty? or t.len > 3
+
+def twice(c: Bool, q: Str) -> Str:
+  t = q.trim
+  (if c: t else: "x") + t
+
+def doubled(c: Bool) -> [Str]:
+  xs = ["a"]
+  (if c: xs else: []) + xs
+
+def lengths(c: Bool) -> Int:
+  xs = [1, 2]
+  (if c: xs else: []).len + xs.len
+
+# a map's value, read by a later one
+def keyed(c: Bool, q: Str) -> {Str: Str}:
+  t = q.trim
+  {"a": if c: t else: "x", "b": t}
+
+# what a method is called on, read by its argument, or by its block
+def holds(c: Bool, q: Str) -> Bool:
+  t = q.trim
+  (if c: W(t) else: W("x")).has?(t)
+
+def suffixed(c: Bool, q: Str) -> [Str]:
+  t = q.trim
+  (if c: [t] else: []).map { |s| s + t }.to_list
+
+# a call's argument, or a method's, read by the next one
+def called(c: Bool, q: Str) -> Str:
+  t = q.trim
+  joined(if c: t else: "x", t)
+
+def piped(c: Bool, q: Str) -> Str:
+  t = q.trim
+  (if c: t else: "x") |> joined(t)
+
+def asked(c: Bool, q: Str) -> Str:
+  t = q.trim
+  w = W("w")
+  w.both(if c: t else: "x", t)
+
+# named out of order: the function takes `a` first, and `b` reads `t`
+def named_later(c: Bool, q: Str) -> Str:
+  t = q.trim
+  joined(b: t, a: if c: t else: "x")
+
+# a part of a string, read by a later part
+def shown(c: Bool, q: Str) -> Str:
+  t = q.trim
+  "#{(if c: W(t) else: W("x")).s} #{t}"
+
+def main:
+  for c in [true, false]:
+    puts pair(c, "a")
+    puts nested(c, "a")
+    puts field(c, "a")
+    puts same(c, "a")
+    puts empty_or_long(c, " ")
+    puts twice(c, "a")
+    puts doubled(c)
+    puts lengths(c)
+    puts keyed(c, "a")
+    puts holds(c, "a")
+    puts suffixed(c, "a")
+    puts called(c, "a")
+    puts piped(c, "a")
+    puts asked(c, "a")
+    puts named_later(c, "a")
+    puts shown(c, "a")

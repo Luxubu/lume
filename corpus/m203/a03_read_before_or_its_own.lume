@@ -1,0 +1,81 @@
+# Milestone 203: a name given away in a branch of an `if`, in statements
+# that built in 1.12.0 and make the same Rust now. The part that reads the
+# name is worked out before the branch and holds nothing lent while it
+# runs, or takes a copy of its own, or reads a name of its own, as a loop
+# or a block does; or the `if` is all the line works out, and a later line
+# reads the name.
+
+struct P:
+  a: Str
+  b: Str
+
+# worked out before the branch, holding nothing lent
+def counted_first(c: Bool, q: Str) -> (Int, Str):
+  t = q.trim
+  (t.len, if c: t else: "x")
+
+def lengths_first(c: Bool, q: Str) -> Int:
+  t = q.trim
+  t.len + (if c: t else: "xy").len
+
+def shown_first(c: Bool, q: Str) -> Str:
+  t = q.trim
+  "#{t.len} #{if c: t else: "x"}"
+
+def upper_first(c: Bool, q: Str) -> Bool:
+  t = q.trim
+  t.upcase == (if c: t else: "x")
+
+# a copy of its own: a tuple's item, a list joined to another, a field
+def copied_first(c: Bool, q: Str) -> (Str, Str):
+  t = q.trim
+  (t, if c: t else: "x")
+
+def lists_first(c: Bool) -> [Int]:
+  xs = [1]
+  xs + (if c: xs else: [])
+
+def made(c: Bool, q: Str) -> P:
+  t = q.trim
+  P(t, if c: t else: "x")
+
+def listed(c: Bool, q: Str) -> [Str]:
+  t = q.trim
+  [if c: t else: "x", t]
+
+# a loop's own name, or a block's, the same as the one given away
+def own_name(c: Bool, q: Str) -> Int:
+  t = q.trim
+  var n = 0
+  for t in if c: [t] else: []:
+    n += t.len
+  n
+
+def own_block_name(c: Bool, q: Str) -> [Str]:
+  t = q.trim
+  (if c: [t] else: []).map { |t| t + "!" }.to_list
+
+def later_block_name(c: Bool, q: Str) -> (Str, [Str]):
+  t = q.trim
+  (if c: t else: "x", ["b"].map { |t| t + "!" }.to_list)
+
+# the `if` all the line works out, and the name read on the next
+def whole(c: Bool, q: Str) -> (Str, Str):
+  t = q.trim
+  x = if c: t else: "x"
+  (x, t)
+
+def main:
+  for c in [true, false]:
+    puts counted_first(c, "a")
+    puts lengths_first(c, "abc")
+    puts shown_first(c, "ab")
+    puts upper_first(c, "A")
+    puts copied_first(c, "a")
+    puts lists_first(c)
+    puts made(c, "a").b
+    puts listed(c, "a")
+    puts own_name(c, "ab")
+    puts own_block_name(c, "a")
+    puts later_block_name(c, "a")
+    puts whole(c, "a")
