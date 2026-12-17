@@ -13549,18 +13549,21 @@ impl Gen {
                 self.no_task_copy(by_ref, &elem, e)?;
                 let owned = if name == "max_by" { self.collect_iter_t(&it, by_ref, &elem) } else { self.owned_iter_t(&it, by_ref, &elem) };
                 let key = key_closure(&f, &self.rt(&elem));
+                // the block is held as `lume_key` while what it walks is
+                // worked out, so a name of the program's own, `key`, read
+                // there is still the program's (milestone 204)
                 match name {
                     // each key is worked out once, as Rust's `sort_by_cached_key`
                     // does, not twice per comparison; the sort stays stable
                     "sort_by" => format!(
-                        "{{ let key = {}; let mut kv: Vec<_> = {}.into_iter().map(|x| (key(&x), x)).collect(); kv.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap()); kv.into_iter().map(|(_, x)| x).collect::<Vec<_>>() }}",
+                        "{{ let lume_key = {}; let mut lume_kv: Vec<_> = {}.into_iter().map(|lume_x| (lume_key(&lume_x), lume_x)).collect(); lume_kv.sort_by(|lume_a, lume_b| lume_a.0.partial_cmp(&lume_b.0).unwrap()); lume_kv.into_iter().map(|(_, lume_x)| lume_x).collect::<Vec<_>>() }}",
                         key, owned
                     ),
-                    "min_by" => format!("{{ let key = {}; {}.into_iter().min_by(|a, b| key(a).partial_cmp(&key(b)).unwrap()) }}", key, owned),
+                    "min_by" => format!("{{ let lume_key = {}; {}.into_iter().min_by(|lume_a, lume_b| lume_key(lume_a).partial_cmp(&lume_key(lume_b)).unwrap()) }}", key, owned),
                     // Rust's `max_by` keeps the *last* of a tie and `min_by`
                     // the first. Lume gives the first for both, as Ruby and
                     // Python do: walking backwards makes Rust's last our first.
-                    _ => format!("{{ let key = {}; {}.into_iter().rev().max_by(|a, b| key(a).partial_cmp(&key(b)).unwrap()) }}", key, owned),
+                    _ => format!("{{ let lume_key = {}; {}.into_iter().rev().max_by(|lume_a, lume_b| lume_key(lume_a).partial_cmp(&lume_key(lume_b)).unwrap()) }}", key, owned),
                 }
             }
             "fold" => {

@@ -67,6 +67,22 @@ another part of its statement.
   `corpus/m203/a02_held_or_walked_again` and
   `a04_held_by_an_operator_or_interface`. (In 1.12.0.)
 
+Milestone 204: a name called `key`, read by what `sort_by`, `min_by` or
+`max_by` walks.
+
+- **Fixed:** a name of the program's own called `key` — a parameter, a
+  variable — read in what `sort_by`, `min_by` or `max_by` is called on:
+  `choices.filter { |c| c.value_key == key }.max_by { |c| c.made_ms }`.
+  The Rust held the block in a name of its own, `key`, before it worked
+  out the list, so the filter read the block, not the program's `key`, and
+  Lume said the Rust it made did not compile. The block is held as
+  `lume_key` now, as the other methods with a block already held theirs.
+  Found while writing `verity-lume`. `corpus/m204/a01_named_key`. (In
+  1.12.0.) The Rust of every program that calls one of the three changes
+  by those names alone: `key`, `kv`, `x`, `a` and `b` there are
+  `lume_key`, `lume_kv`, `lume_x`, `lume_a` and `lume_b`, and nothing else
+  differs.
+
 ## 1.12.0 — where a request came from, and a release that checks its promise
 
 Three milestones after 1.11.5 (198–200). A request a server is given now
