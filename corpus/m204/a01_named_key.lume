@@ -1,0 +1,42 @@
+# Milestone 204: a name of the program's own called `key`, read in what
+# `sort_by`, `min_by` or `max_by` is called on, or in its block. The Rust
+# Lume made for each held the block in a name of its own, `key`, before it
+# worked out what the block walks; so a parameter or a variable called
+# `key` read there was the block, not the program's value, and rustc
+# refused the Rust. Lume 1.12.0 accepted each, and then said the Rust it
+# made did not compile. Found while writing `verity-lume`, in a function
+# that took `key: Str` and kept the latest of the choices made on it.
+
+struct Choice:
+  id: Int
+  value_key: Str
+  made_ms: Int
+
+# a parameter called `key`, read by the filter whose list is sorted
+def latest(choices: [Choice], key: Str) -> Choice? =
+  choices.filter { |c| c.value_key == key }.to_list.max_by { |c| (c.made_ms, c.id) }
+
+def earliest(choices: [Choice], key: Str) -> Choice? =
+  choices.filter { |c| c.value_key == key }.min_by { |c| c.made_ms }
+
+def in_order(choices: [Choice], key: Str) -> [Int] =
+  choices.filter { |c| c.value_key == key }.sort_by { |c| c.made_ms }.map { |c| c.id }.to_list
+
+def main:
+  cs = [Choice(id: 1, value_key: "a", made_ms: 5), Choice(id: 2, value_key: "b", made_ms: 9),
+        Choice(id: 3, value_key: "a", made_ms: 7), Choice(id: 4, value_key: "a", made_ms: 3)]
+  puts(latest(cs, "a").map { |c| c.id })
+  puts(earliest(cs, "a").map { |c| c.id })
+  puts(in_order(cs, "a"))
+  puts(latest(cs, "z").map { |c| c.id })
+
+  # a variable called `key`, read in the block that gives each item's key
+  key = 10
+  puts([3, 12, 8].max_by { |n| (n - key).abs })
+  puts([3, 12, 8].min_by { |n| (n - key).abs })
+  puts([3, 12, 8].sort_by { |n| (n - key).abs })
+
+  # and the other names the Rust used, which were never the program's
+  kv = [2, 1]
+  x = 1
+  puts(kv.sort_by { |n| n * x })
