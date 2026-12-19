@@ -7,11 +7,14 @@
 set -u
 LUME=$1
 D=$(mktemp -d)
+# on Windows, Git's `/tmp/...` is `C:/...` to Lume: name it the way both read
+command -v cygpath >/dev/null && D=$(cygpath -m "$D")
 trap 'rm -rf "$D"' EXIT
 
-# what `lume build` said, without the folder and the time it took
+# what `lume build` said, without the folder, the time it took, and the
+# `.exe` a program it names itself has on Windows
 build() {
-  "$LUME" build "$D/main.lume" "$@" 2>&1 | sed -e "s|$D/||g" -e 's/ in [0-9.]*s.*//' | sed 's/^/  /'
+  "$LUME" build "$D/main.lume" "$@" 2>&1 | sed -e "s|$D/||g" -e 's/ in [0-9.]*s.*//' -e 's/\.exe$//' | sed 's/^/  /'
 }
 prints() {
   [ -x "$D/$1" ] || { echo "  no $1 was made"; exit 1; }
