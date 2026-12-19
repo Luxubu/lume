@@ -1,0 +1,6 @@
+error: `.or` supplies a default for an optional value or a `T or E`, but this is a `()`
+  --> examples/errors/unit_or.lume:6:22
+  |
+6 |   said = greet("ana").or("nobody")
+  |                      ^
+  help: `greet` gives nothing back, so there is nothing here to ask for `or`; for it to give a value, end its body with that value

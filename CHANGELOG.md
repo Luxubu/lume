@@ -104,6 +104,57 @@ Milestone 205: a method asked of a task.
   [the reference](docs/reference/concurrency.md#a-task-has-no-methods).
   (In 1.12.0.)
 
+Milestone 206: four more programs with nothing, or a task, where neither
+goes, and `next_done` on a list that is lent.
+
+- **Fixed:** `next_done` on a `var` parameter of an `async def`, `async def
+  drain(var jobs: [Task[Int]])` with `await jobs.next_done` in it, and on
+  the item of a `for var`. The Rust took a `&mut` of a name that was one
+  already, and Lume said the Rust it made did not compile.
+  `corpus/m206/a01_next_done_lent`. (In 1.12.0.)
+- **Changed:** a method or a field asked of `()`, `f().cancel` where `f`
+  ends in `puts`, or `xs.push(2).len`, which Lume accepted and rustc then
+  refused: `lume check` now refuses it at the line. The help names what
+  gave nothing back, and says what to ask instead: the list itself, for a
+  `push`. `.or`, `.or_error`, `.ok`, `.error` and a block given to a `()`
+  were refused already, and have that help too.
+  `examples/errors/unit_no_method.lume`, `unit_field.lume`,
+  `unit_method_of_change.lume` and `unit_or.lume`. (In 1.12.0.)
+- **Changed:** in a program with a `Task` of its own, what `spawn:` gives
+  is refused wherever it is in any other program: printed or put in a
+  string, compared, kept in a struct, an enum or a map, and, for a list of
+  them, indexed, sorted, joined or copied. Each reached rustc there. The
+  program's own `Task` does all of these as before.
+  `examples/errors/own_task_printed.lume`, `own_tasks_compared.lume`,
+  `own_tasks_in_text.lume` and `own_task_in_generic.lume`. (In 1.12.0.)
+- **Changed:** a task kept in a `shared` or a `shared var` value, and
+  awaited there: `shared t = spawn: 1`, then `await t`, reached rustc. So
+  did `await` on another name for it, `next_done` and a `for` on a
+  `shared` list of tasks, and reading one out of a `shared var`. Each is
+  refused at the line now, and the help says to leave out `shared` and
+  await the task first, or, for a `shared var` list, to take one out with
+  `remove_at(0)` and await that. A `shared` task that is only kept, looked
+  at or given another name builds as before; another name for a `shared`
+  list of tasks is read as the first is now, which changes its Rust and
+  not what it does.
+  `examples/errors/task_shared_await.lume`, `task_shared_other_name.lume`,
+  `task_shared_typed.lume`, `tasks_shared_var_await.lume`,
+  `tasks_shared_var_copied.lume`, `tasks_shared_walked.lume`,
+  `tasks_shared_next_done.lume` and `tasks_shared_next_done_readonly.lume`;
+  [the reference](docs/reference/concurrency.md#await-takes-the-task).
+  (In 1.12.0.)
+- **Changed:** `extend Task[Int] with Stop:`, which reached rustc whether
+  or not its methods were called, is refused at the `extend`, as is one of
+  a list, an optional or a tuple that holds tasks, and a method an `extend
+  [T]` gives, asked of a list of tasks. The message for a task passed
+  where an interface is wanted no longer says to write such an `extend`.
+  The help gives the function to write in its place.
+  `examples/errors/task_extended.lume`, `tasks_extended.lume`,
+  `tasks_generic_extend.lume` and `task_as_interface.lume`. (In 1.12.0.)
+
+`corpus/m206/a02_still_builds` holds programs beside these that built
+before, and do still.
+
 ## 1.12.0 — where a request came from, and a release that checks its promise
 
 Three milestones after 1.11.5 (198–200). A request a server is given now

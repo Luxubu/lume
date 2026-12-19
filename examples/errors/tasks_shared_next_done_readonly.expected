@@ -1,0 +1,6 @@
+error: `next_done` takes a task out of its list, but `jobs` is `shared` and read-only
+  --> examples/errors/tasks_shared_next_done_readonly.lume:4:18
+  |
+4 |   puts await jobs.next_done
+  |                  ^
+  help: leave out `shared`: await the tasks where they were made, `results = await tasks`, and each task that names `results` gets a copy of it

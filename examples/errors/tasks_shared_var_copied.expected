@@ -1,0 +1,6 @@
+error: reading `jobs` copies it out of its lock, and it holds tasks, which cannot be copied
+  --> examples/errors/tasks_shared_var_copied.lume:4:10
+  |
+4 |   mine = jobs
+  |          ^
+  help: take one out, and wait for it after: `t = jobs.remove_at(0)`, then `await t`; or keep the tasks in a plain `var` list, and await them there

@@ -1,0 +1,21 @@
+warning: `queue` is `shared var`: every use of it takes a lock, so tasks change it one at a time
+  --> corpus/m206/a02_still_builds.lume:54:3
+   |
+54 |   shared var queue = [spawn: 6, spawn: 7]
+   |   ^
+  help: fine for a store or a counter; keep the work done while it is locked short
+Task(value: 1)
+true
+true
+task 1
+2 of them
+Board(top: Task(value: 1), rest: [Task(value: 1)], named: {"a": Task(value: 1)})
+2
+[2, 3]
+1
+6
+7
+8
+- said
+()
+exit: 0

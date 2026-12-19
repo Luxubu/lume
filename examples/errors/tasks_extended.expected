@@ -1,0 +1,6 @@
+error: a `[Task[Int]]` cannot be given `Sized`: a value with an interface can be printed and copied, and this one holds tasks, which can be neither
+  --> examples/errors/tasks_extended.lume:5:1
+  |
+5 | extend [Task[Int]] with Sized:
+  | ^
+  help: write a function that takes it, `def size(x: [Task[Int]])`, and call that

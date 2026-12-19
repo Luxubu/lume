@@ -1,0 +1,4 @@
+# `push` changes the list and gives nothing back: ask the list, not the push.
+def main:
+  var xs = [1]
+  puts xs.push(2).len

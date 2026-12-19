@@ -1,0 +1,6 @@
+# A `def` that ends in `puts` gives nothing back, and nothing has no methods.
+def greet(name: Str):
+  puts "hello #{name}"
+
+def main:
+  greet("ana").upcase

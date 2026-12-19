@@ -1,0 +1,6 @@
+error: `()` values have no method `upcase`
+  --> examples/errors/unit_no_method.lume:6:15
+  |
+6 |   greet("ana").upcase
+  |               ^
+  help: `greet` gives nothing back, so there is nothing here to ask for `upcase`; for it to give a value, end its body with that value

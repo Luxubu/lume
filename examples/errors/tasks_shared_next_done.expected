@@ -1,0 +1,6 @@
+error: `next_done` keeps hold of the list while it waits, but `jobs` is `shared var`, and its lock cannot be held through a wait
+  --> examples/errors/tasks_shared_next_done.lume:4:18
+  |
+4 |   puts await jobs.next_done
+  |                  ^
+  help: take one out, and wait for it after: `t = jobs.remove_at(0)`, then `await t`; or keep the tasks in a plain `var` list, and await them there

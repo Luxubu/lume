@@ -1,0 +1,6 @@
+error: a `[Task[Int]]` cannot be printed: it holds tasks, which have nothing to show until they are done
+  --> examples/errors/own_tasks_in_text.lume:8:11
+  |
+8 |   puts "#{jobs}"
+  |           ^
+  help: await the tasks, and print what they give back

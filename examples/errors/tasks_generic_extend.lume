@@ -1,0 +1,12 @@
+# An `extend [T]` is for every list but one that holds tasks.
+interface Sized:
+  def size -> Int
+
+extend [T] with Sized:
+  def size -> Int:
+    self.len
+
+async def main:
+  puts [1, 2].size
+  jobs = [spawn: 1]
+  puts jobs.size

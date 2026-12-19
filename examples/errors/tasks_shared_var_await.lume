@@ -1,0 +1,4 @@
+# A list of tasks behind a lock is awaited one at a time, each taken out first.
+async def main:
+  shared var jobs = [spawn: 1, spawn: 2]
+  puts await jobs

@@ -1,0 +1,11 @@
+# Nor to a list of them: what holds tasks can be printed no more than one can.
+interface Sized:
+  def size -> Int
+
+extend [Task[Int]] with Sized:
+  def size -> Int:
+    self.len
+
+async def main:
+  jobs = [spawn: 1]
+  puts jobs.size

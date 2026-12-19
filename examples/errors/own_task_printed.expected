@@ -1,0 +1,6 @@
+error: a `Task[Int]` cannot be printed: a task has nothing to show until it is done
+  --> examples/errors/own_task_printed.lume:9:8
+  |
+9 |   puts t
+  |        ^
+  help: await it, and print what it gives back: `puts await t`

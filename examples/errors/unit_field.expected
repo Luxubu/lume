@@ -1,0 +1,6 @@
+error: `()` values have no method `name`
+  --> examples/errors/unit_field.lume:7:12
+  |
+7 |   puts said.name
+  |            ^
+  help: `()` is what a call that gives nothing back leaves, as `puts` does: there is nothing in it to ask for `name`

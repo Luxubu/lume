@@ -195,6 +195,22 @@ async def main:
   puts await tasks              #=> ["item 1", "item 2"]
 ```
 
+A function can take the list as a `var` parameter and work through it, and
+the caller's list is what empties:
+
+```lume
+async def drain(var jobs: [Task[Int]]) -> Int:
+  var sum = 0
+  while jobs.any?:
+    sum += (await jobs.next_done).or(0)
+  sum
+
+async def main:
+  var jobs = [spawn: 2, spawn: 4, spawn: 6]
+  puts await drain(jobs)    #=> 12
+  puts jobs.len             #=> 0
+```
+
 With it, a fixed number of tasks can work through a long list, a new one
 starting each time one finishes, so a slow one holds back no other — Rust's
 `buffer_unordered(n)`. As an async generator, the results come out as they
@@ -253,6 +269,23 @@ async def main:
   await Time.sleep(50)
   open = false
   puts await t    #=> true
+```
+
+No interface can give a task one, either: a value with an interface can be
+printed and copied, and a task can be neither. The same goes for whatever
+holds tasks, such as a list of them:
+
+```lume-bad
+interface Stop:
+  def halt -> Int
+
+extend Task[Int] with Stop:
+  def halt -> Int = 1
+
+async def main:
+  puts 1
+#! a `Task[Int]` cannot be given `Stop`
+#! write a function that takes it, `def halt(x: Task[Int])`, and call that
 ```
 
 ## A task that waits without `await`
@@ -477,6 +510,43 @@ def finish(got: Int) -> Int = got + 1
 async def main:
   job = spawn: 20
   puts finish(await job)    #=> 21
+```
+
+**A `shared` task cannot be awaited.** Every task that names a `shared`
+value reaches the same one, so it is not any one's to use up:
+
+```lume-bad
+async def main:
+  shared job = spawn: 20
+  puts await job
+#! `await` takes this task, but `job` is `shared`, so it has to stay where other tasks can reach it
+```
+
+Await it first. What came back is a plain local, which each task that names
+it gets a copy of:
+
+```lume
+async def main:
+  job = spawn: 20
+  got = await job
+  readers = (1..2).map { |i| spawn: got + i }.to_list
+  puts await readers    #=> [21, 22]
+```
+
+A `shared var` list can hold tasks that are handed around, as long as each
+is taken out before it is awaited. `await jobs.next_done` is refused on
+one, as is walking it with `for`: the first would hold
+[the lock](#what-the-lock-covers) through the wait, and the second copies
+the list.
+
+```lume
+async def main:
+  shared var jobs = [spawn: 1, spawn: 2]
+  while jobs.any?:
+    job = jobs.remove_at(0)
+    puts await job
+  #=> 1
+  #=> 2
 ```
 
 ## Where a task can be kept

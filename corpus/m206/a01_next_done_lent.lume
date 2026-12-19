@@ -1,0 +1,77 @@
+# Milestone 206: `next_done` on a list of tasks that is lent to change: a
+# `var` parameter of an `async def`, a function's or a method's, or the item
+# of a `for var`. The Rust Lume made took a `&mut` of the name, which for
+# these is a `&mut` already, and rustc refused it. Lume 1.12.0 accepted
+# each, and then said the Rust it made did not compile. Found while probing
+# milestone 205.
+
+async def nap(id: Int, ms: Int) -> Int:
+  await Time.sleep(ms)
+  id
+
+# taken until none is left: the caller's list is what empties
+async def drain(var jobs: [Task[Int]]) -> Int:
+  var sum = 0
+  while true:
+    match await jobs.next_done:
+      Some(n) -> sum += n
+      None    -> break
+  sum
+
+# lent on from one function to another, and back
+async def one(var jobs: [Task[Int]]) -> Int:
+  (await jobs.next_done).or(0)
+
+async def two(var jobs: [Task[Int]]) -> (Int, Int):
+  first = await one(jobs)
+  (first, await one(jobs))
+
+# a task started for one that finished, in the same list
+async def refill(var jobs: [Task[Int]], var waiting: [Int]) -> [Int]:
+  var done: [Int] = []
+  while jobs.any?:
+    done.push((await jobs.next_done).or(0))
+    if waiting.any?:
+      id = waiting.remove_at(0)
+      jobs.push(spawn: await nap(id, 1))
+  done
+
+# whatever the tasks give
+async def soonest[T](var jobs: [Task[T]]) -> T?:
+  await jobs.next_done
+
+struct Pool:
+  bonus: Int
+
+  async def collect(var jobs: [Task[Int]]) -> Int:
+    var sum = self.bonus
+    while not jobs.empty?:
+      sum += (await jobs.next_done).or(0)
+    sum
+
+async def main:
+  var jobs = [spawn: await nap(2, 1), spawn: await nap(4, 20), spawn: await nap(6, 1)]
+  puts await drain(jobs)
+  puts jobs.len
+
+  var pair = [spawn: await nap(1, 300), spawn: await nap(2, 1), spawn: await nap(3, 600)]
+  puts await two(pair)
+  puts await pair
+
+  var running = [spawn: await nap(1, 1)]
+  var waiting = [2, 3]
+  puts await refill(running, waiting)
+  puts((running.len, waiting.len))
+
+  var words = [spawn: "only"]
+  puts await soonest(words)
+  puts await soonest(words)
+
+  var pooled = [spawn: 10, spawn: 20]
+  puts await Pool(bonus: 5).collect(pooled)
+
+  # each group's list is lent by the loop, and loses the task it gives
+  var groups = [[spawn: 7], [spawn: 8, spawn: 8]]
+  for var g in groups:
+    puts await g.next_done
+  puts groups.map { |g| g.len }.to_list

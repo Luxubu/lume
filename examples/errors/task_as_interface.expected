@@ -1,0 +1,6 @@
+error: `Task[Int]` is used as a `Shape` here, but it has no `area` method
+  --> examples/errors/task_as_interface.lume:10:13
+   |
+10 |   puts show(t)
+   |             ^
+  help: write a function that takes it, `def area(x: Task[Int])`, and call that; or `extend Int with Shape:`, and ask what the task gives back: `(await t).area`

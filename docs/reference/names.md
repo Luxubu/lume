@@ -209,7 +209,8 @@ async def main:
 `spawn:` still works in that file. What it gives back is still a task, but
 there is no longer a name to write its type with. Leave the type out, as
 above, and Lume works it out. `[Task[Int]]` in that file names your `Task`,
-and the error says so.
+and the error says so. Yours can be printed, compared and kept in a struct,
+as any value can; what `spawn:` gives [still cannot](concurrency.md#where-a-task-can-be-kept).
 
 ## What the capital letter means
 

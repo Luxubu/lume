@@ -1,0 +1,12 @@
+# A struct can hold a `Task` of your own, and still not a running one.
+struct Task:
+  name: Str
+
+struct Box[T]:
+  value: T
+
+async def main:
+  mine = Box(value: Task("a"))
+  puts mine.value.name
+  running = Box(value: spawn: 1)
+  puts running.value

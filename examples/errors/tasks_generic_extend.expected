@@ -1,0 +1,6 @@
+error: `[Task[Int]]` values have no method `size`
+  --> examples/errors/tasks_generic_extend.lume:12:12
+   |
+12 |   puts jobs.size
+   |            ^
+  help: `size` is there for `[T]`, but not for one that holds tasks: a value with an interface can be printed and copied, and a task can be neither

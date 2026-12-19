@@ -1,0 +1,7 @@
+# `.or` is for a value that may be absent, and here there is none to miss.
+def greet(name: Str):
+  puts "hello #{name}"
+
+def main:
+  said = greet("ana").or("nobody")
+  puts said

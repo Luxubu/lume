@@ -1,0 +1,9 @@
+# With a `Task` of your own, two of them compare, and two running ones do not.
+struct Task:
+  name: Str
+
+async def main:
+  puts Task("a") == Task("a")
+  a = spawn: 1
+  b = spawn: 1
+  puts a == b

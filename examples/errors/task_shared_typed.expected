@@ -1,0 +1,6 @@
+error: this would take this task out of `t`, but `t` is `shared`, so it has to stay where other tasks can reach it
+  --> examples/errors/task_shared_typed.lume:4:18
+  |
+4 |   u: Task[Int] = t
+  |                  ^
+  help: leave out `shared`: await the task where it was made, `result = await t`, and each task that names `result` gets a copy of it

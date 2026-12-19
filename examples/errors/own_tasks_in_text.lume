@@ -1,0 +1,8 @@
+# A list of running tasks has no text either, in a program with a `Task[T]`.
+struct Task[T]:
+  value: T
+
+async def main:
+  puts "#{[Task(value: 1)]}"
+  jobs = [spawn: 1, spawn: 2]
+  puts "#{jobs}"

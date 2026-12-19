@@ -1,0 +1,9 @@
+# In a program with a `Task` of its own, what `spawn:` gives is a task still:
+# it cannot be printed, and the program's own can.
+struct Task:
+  name: Str
+
+async def main:
+  puts Task("mine")
+  t = spawn: 1
+  puts t

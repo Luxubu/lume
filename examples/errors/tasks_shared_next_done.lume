@@ -1,0 +1,4 @@
+# `next_done` would hold the lock for as long as the slowest task takes.
+async def main:
+  shared var jobs = [spawn: 1, spawn: 2]
+  puts await jobs.next_done

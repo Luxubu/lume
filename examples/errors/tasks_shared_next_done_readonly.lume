@@ -1,0 +1,4 @@
+# `next_done` changes the list, and `shared var` would not help: say neither.
+async def main:
+  shared jobs = [spawn: 1, spawn: 2]
+  puts await jobs.next_done

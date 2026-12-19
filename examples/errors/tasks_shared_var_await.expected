@@ -1,0 +1,6 @@
+error: `await` takes these tasks, but `jobs` is `shared var`, so they have to stay where other tasks can reach them
+  --> examples/errors/tasks_shared_var_await.lume:4:14
+  |
+4 |   puts await jobs
+  |              ^
+  help: take one out, and wait for it after: `t = jobs.remove_at(0)`, then `await t`; or keep the tasks in a plain `var` list, and await them there

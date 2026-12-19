@@ -1,0 +1,6 @@
+error: `await` takes this task, but `u` is `shared`, so it has to stay where other tasks can reach it
+  --> examples/errors/task_shared_other_name.lume:5:14
+  |
+5 |   puts await u
+  |              ^
+  help: leave out `shared`: await the task where it was made, `result = await t`, and each task that names `result` gets a copy of it

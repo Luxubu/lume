@@ -1,0 +1,60 @@
+# Milestone 206: programs beside the ones it refuses, which built in 1.12.0
+# and do still: a `Task` of the program's own, printed, compared, kept in a
+# struct and a map and given an interface, next to tasks that `spawn:`
+# gives; a `shared` task or list of them, looked at, named again and taken
+# out of its lock one at a time; and the text of a `()`.
+
+struct Task[T]:
+  value: T
+
+struct Board:
+  top: Task[Int]
+  rest: [Task[Int]]
+  named: {Str: Task[Int]}
+
+interface Named:
+  def label -> Str
+
+extend Task[Int] with Named:
+  def label -> Str:
+    "task #{self.value}"
+
+extend [T] with Named:
+  def label -> Str:
+    "#{self.len} of them"
+
+def ask(x: Named) -> Str = x.label
+
+def log(line: Str):
+  puts "- #{line}"
+
+async def main:
+  mine = Task(value: 1)
+  puts mine
+  puts mine == Task(value: 1)
+  puts [mine].contains?(mine)
+  puts ask(mine)
+  puts [mine, mine].label
+  puts Board(top: mine, rest: [mine], named: {"a": mine})
+
+  # what `spawn:` gives, beside it
+  jobs = [spawn: 2, spawn: 3]
+  puts jobs.len
+  puts await jobs
+
+  # a `shared` task stays where it is, under any name
+  shared one = spawn: 4
+  other = one
+  _ = other
+  shared kept = [spawn: 5]
+  same = kept
+  puts same.len
+
+  # one behind a lock is taken out, then awaited
+  shared var queue = [spawn: 6, spawn: 7]
+  queue.push(spawn: 8)
+  while queue.any?:
+    next_one = queue.remove_at(0)
+    puts await next_one
+
+  puts log("said").to_s

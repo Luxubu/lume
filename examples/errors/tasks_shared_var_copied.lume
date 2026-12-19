@@ -1,0 +1,5 @@
+# Reading a `shared var` copies what it holds, and tasks cannot be copied.
+async def main:
+  shared var jobs = [spawn: 1, spawn: 2]
+  mine = jobs
+  puts mine.len

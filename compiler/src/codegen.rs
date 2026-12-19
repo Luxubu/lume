@@ -2731,6 +2731,7 @@ impl Gen {
                         _ => match self.conformance(a, &b) {
                             // an `extend` with a bound this type's parts do not meet
                             Conformance::Missing(m) if !m.is_empty() && self.unmet_ext_bound(a, &m[0]).is_some() => e.with_help(self.unmet_ext_bound(a, &m[0]).unwrap()),
+                            Conformance::Missing(m) if !m.is_empty() && self.holds_task(a) => e.with_help(self.no_task_extend(a, &bn, &m[0]).1),
                             Conformance::Missing(m) if !m.is_empty() => e.with_help(format!("`{}` has no `{}` method; add it, or `extend {} with {}:`", type_name(a), m.join("`, `"), type_name(a), bn)),
                             Conformance::Mismatch { method, expected, actual } => e.with_help(format!("its `{}` is `{}`, and `{}` asks for `{}`", method, actual, bn, expected)),
                             _ => e.with_help(format!("give `{}` the methods `{}` asks for", type_name(a), bn)),
@@ -3670,7 +3671,9 @@ impl Gen {
     /// The `extend`s of built-in types that `t` fits, each with what its own
     /// parameters stand for here: `[Int]` fits `extend [T]` with `T = Int`.
     fn builtin_exts(&self, t: &Type) -> Vec<(String, HashMap<String, Type>)> {
-        if matches!(t, Type::Var(_) | Type::Unknown) {
+        // no interface is for a task, nor for what holds one: `extend [T]`
+        // is not for a `[Task[Int]]` (milestone 206)
+        if matches!(t, Type::Var(_) | Type::Unknown) || self.holds_task(t) {
             return Vec::new();
         }
         let mut keys: Vec<&String> = self.ext_targets.keys().filter(|k| k.starts_with("ext:")).collect();
@@ -3714,6 +3717,9 @@ impl Gen {
             let mut sub = HashMap::new();
             if !ext_fits(&self.ext_targets[k], t, &mut sub) {
                 continue;
+            }
+            if self.holds_task(t) {
+                return Some(format!("`{}` is there for `{}`, but not for one that holds tasks: a value with an interface can be printed and copied, and a task can be neither", name, type_name(&self.ext_targets[k])));
             }
             for g in self.ext_generics.get(k).cloned().unwrap_or_default() {
                 if let (Some(b), Some(x)) = (&g.bound, sub.get(&g.name)) {
@@ -3843,6 +3849,13 @@ impl Gen {
         }
         if self.is_interface(&target) {
             return Err(LumeError::new(x.line, x.col, "an interface cannot be extended with another; extend the concrete types"));
+        }
+        // its trait asks for what every value has, and a task has none of
+        // it: this reached rustc, called or not (milestone 206)
+        if self.holds_task(&target) {
+            let method = x.methods.first().map(|m| m.name.clone()).unwrap_or_else(|| "work".into());
+            let (msg, help) = self.no_task_extend(&target, &type_name(&x.iface), &method);
+            return Err(LumeError::new(x.line, x.col, msg).with_help(help));
         }
         self.check_orphan(x, &target, &iface)?;
         // A built-in has no name to register under, so each of its extends
@@ -4244,7 +4257,12 @@ impl Gen {
                         return Err(LumeError::new(line, col, format!("`{}` is used as a `{}` here, but it has no `{}` method", type_name(t), iface, m[0])).with_help(why));
                     }
                 }
-                Err(LumeError::new(line, col, format!("`{}` is used as a `{}` here, but it has no `{}` method", type_name(t), iface, m.join("`, `")))
+                let err = LumeError::new(line, col, format!("`{}` is used as a `{}` here, but it has no `{}` method", type_name(t), iface, m.join("`, `")));
+                // no `extend` can give one to a task
+                if self.holds_task(t) {
+                    return Err(err.with_help(self.no_task_extend(t, iface, m.first().map(|n| n.as_str()).unwrap_or("work")).1));
+                }
+                Err(err
                     .with_help(format!("`{}` needs: {}. Add {} to `{}`, or `extend {} with {}:`", iface, needs.join("; "), if m.len() == 1 { "it" } else { "them" }, type_name(t), type_name(t), iface)))
             }
             Conformance::Mismatch { method, expected, actual } => Err(LumeError::new(
@@ -4949,7 +4967,7 @@ impl Gen {
                     for fld in &s.fields {
                         self.check_type(&Self::as_vars(&fld.ty, &s.generics), fld.line, fld.col)?;
                         Self::no_fn_outside_params(&Self::as_vars(&fld.ty, &s.generics), "a field", fld.line, fld.col)?;
-                        self.no_task_field(&fld.ty, &format!("struct `{}`", s.name), &format!("`{}` is", fld.name), fld.line, fld.col)?;
+                        self.no_task_field(&self.written(&fld.ty), &format!("struct `{}`", s.name), &format!("`{}` is", fld.name), fld.line, fld.col)?;
                     }
                     self.pop_generics(saved);
                     for m in &s.methods {
@@ -4964,7 +4982,7 @@ impl Gen {
                         for fld in &v.fields {
                             self.check_type(&Self::as_vars(&fld.ty, &e.generics), fld.line, fld.col)?;
                             Self::no_fn_outside_params(&Self::as_vars(&fld.ty, &e.generics), "a field", fld.line, fld.col)?;
-                            self.no_task_field(&fld.ty, &format!("enum `{}`", e.name), &format!("`{}`'s `{}` is", v.name, fld.name), fld.line, fld.col)?;
+                            self.no_task_field(&self.written(&fld.ty), &format!("enum `{}`", e.name), &format!("`{}`'s `{}` is", v.name, fld.name), fld.line, fld.col)?;
                         }
                     }
                     self.pop_generics(saved);
@@ -5255,7 +5273,8 @@ impl Gen {
                 for a in args {
                     self.check_type(a, line, col)?;
                 }
-                self.no_task_type_args(&gs, args, &format!("`{}`", n), line, col)?;
+                let meant: Vec<Type> = args.iter().map(|a| self.written(a)).collect();
+                self.no_task_type_args(&gs, &meant, &format!("`{}`", n), line, col)?;
                 self.check_type_args(&gs, args, &format!("`{}`", n), line, col)
             }
             Type::Named(n) if !self.is_type(&self.canon(n)) => {
@@ -5311,7 +5330,7 @@ impl Gen {
                 self.check_type(a, line, col)?;
                 if matches!(t, Type::Map(..)) {
                     self.check_key_type(a, "map", line, col)?;
-                    self.no_task_map_value(b, line, col)?;
+                    self.no_task_map_value(&self.written(b), line, col)?;
                 }
                 self.check_type(b, line, col)
             }
@@ -7049,16 +7068,22 @@ impl Gen {
     /// list, an optional, a tuple, a map, a result or a generic type? A
     /// task is a handle to running work: it cannot be copied, compared or
     /// printed, so whatever holds one cannot be either (milestone 184).
+    /// `t` is the type of a value, or a written one read by `written`.
     fn holds_task(&self, t: &Type) -> bool {
         match t {
-            // with a `Task` of the program's own, `Task[..]` is never written
-            // for the built-in one, and a converted type has `App` instead
-            Type::Task(_) => !self.own_task,
+            Type::Task(_) => true,
             Type::List(i) | Type::Option(i) | Type::Set(i) | Type::Shared(i, _) | Type::Iter(i, _) => self.holds_task(i),
             Type::Map(k, v) | Type::Result(k, v) => self.holds_task(k) || self.holds_task(v),
             Type::Tuple(ts) | Type::App(_, ts) => ts.iter().any(|x| self.holds_task(x)),
             _ => false,
         }
+    }
+
+    /// A type as the program writes it, read as what it means: with a `Task`
+    /// of the program's own, `Task[..]` is that one, never what `spawn:`
+    /// gives.
+    fn written(&self, t: &Type) -> Type {
+        if self.own_task { self.ct(t) } else { t.clone() }
     }
 
     /// A struct's or an enum's field, or what fills a generic type's
@@ -7120,13 +7145,115 @@ impl Gen {
         format!("a task has no methods: {}, and `await tasks.next_done` on a `var` list of them gives whichever finishes first", waits)
     }
 
-    /// `err`, which refuses `.name` on an `rt`, with what to write instead
-    /// when that is a task.
-    fn or_task_help(&self, err: LumeError, rt: &Type, name: &str) -> LumeError {
-        match rt {
-            Type::Task(gives) => err.with_help(self.task_help(gives, name)),
+    /// What to write in place of `recv.name`, where `recv` is a `()`: what
+    /// gave nothing back, and what to ask instead.
+    fn unit_help(&mut self, recv: &Expr, name: &str) -> String {
+        let nothing = |gave: &str| format!("`{}` gives nothing back, so there is nothing here to ask for `{}`", gave, name);
+        match &recv.kind {
+            ExprKind::Call { name: f, .. } if self.fns.get(&self.canon(f)).map(|sg| sg.ret == Type::Unit).unwrap_or(false) => {
+                format!("{}; for it to give a value, end its body with that value", nothing(f))
+            }
+            ExprKind::Method { recv: on, name: m, .. } => {
+                let module = matches!(&on.kind, ExprKind::Ident(a) if self.lookup(a).is_none() && self.module_aliases.contains_key(a));
+                let t = self.ty_of(on).materialized();
+                if module || self.methods_for(&t).map(|ms| ms.contains_key(m)).unwrap_or(false) {
+                    format!("{}; for it to give a value, end its body with that value", nothing(m))
+                } else if builtins_for(&t).contains(&m.as_str()) {
+                    // `xs.push(2).len`
+                    format!("{}; ask `{}` itself, on a line of its own", nothing(m), snippet(on))
+                } else {
+                    nothing(m)
+                }
+            }
+            _ => format!("`()` is what a call that gives nothing back leaves, as `puts` does: there is nothing in it to ask for `{}`", name),
+        }
+    }
+
+    /// `err`, which refuses the method `e` on an `rt`, with what to write
+    /// instead when that is a task, or nothing at all.
+    fn or_own_help(&mut self, err: LumeError, rt: &Type, e: &Expr) -> LumeError {
+        match (&e.kind, rt) {
+            (ExprKind::Method { name, .. }, Type::Task(gives)) => err.with_help(self.task_help(gives, name)),
+            (ExprKind::Method { recv, name, .. }, Type::Unit) => err.with_help(self.unit_help(recv, name)),
             _ => err,
         }
+    }
+
+    /// The `shared` name a task, or something holding tasks, is kept under
+    /// at `e`, and the type it is shared as.
+    fn shared_task(&mut self, e: &Expr) -> Option<(String, Type)> {
+        let (root, inner, changes) = self.shared_root_ex(e)?;
+        if !self.holds_task(&inner) {
+            return None;
+        }
+        Self::root_name(root).map(|n| (n, Type::Shared(Box::new(inner), changes)))
+    }
+
+    /// A task kept in a `shared` value cannot be taken out of it to be
+    /// awaited: awaiting gives it up, and other tasks may name it too. `how`
+    /// is what would take it, and `kept` the `shared` type (milestone 206).
+    fn shared_task_error(&self, name: &str, kept: &Type, how: SharedTake, line: usize, col: usize) -> LumeError {
+        let (inner, changes) = match kept {
+            Type::Shared(i, m) => ((**i).clone(), *m),
+            t => (t.clone(), false),
+        };
+        let one = matches!(inner, Type::Task(_));
+        let kind = if changes { "shared var" } else { "shared" };
+        let stays = format!("`{}` is `{}`, so {} to stay where other tasks can reach {}", name, kind, if one { "it has" } else { "they have" }, if one { "it" } else { "them" });
+        let these = if one { "this task" } else { "these tasks" };
+        let msg = match how {
+            SharedTake::Await => format!("`await` takes {}, but {}", these, stays),
+            SharedTake::Walk => format!("walking these tasks gives them up, as awaiting one does, but {}", stays),
+            SharedTake::NextDone if changes => format!("`next_done` keeps hold of the list while it waits, but `{}` is `shared var`, and its lock cannot be held through a wait", name),
+            SharedTake::NextDone => format!("`next_done` takes a task out of its list, but `{}` is `shared` and read-only", name),
+            SharedTake::Value if changes => format!("reading `{}` copies it out of its lock, and {}", name, if one { "a task cannot be copied" } else { "it holds tasks, which cannot be copied" }),
+            SharedTake::Value => format!("this would take {} out of `{}`, but {}", these, name, stays),
+        };
+        let help = if changes && matches!(&inner, Type::List(i) if matches!(**i, Type::Task(_))) {
+            format!("take one out, and wait for it after: `t = {}.remove_at(0)`, then `await t`; or keep the tasks in a plain `var` list, and await them there", name)
+        } else {
+            let (them, got, kept) = if one { ("the task where it was made", "result", "await t") } else { ("the tasks where they were made", "results", "await tasks") };
+            format!("leave out `shared`: await {}, `{} = {}`, and each task that names `{}` gets a copy of it", them, got, kept, got)
+        };
+        LumeError::new(line, col, msg).with_help(help)
+    }
+
+    /// `u: Task[Int] = t` with `t` a `shared` task: `t` is a handle to it,
+    /// and the task itself stays where it is.
+    fn no_shared_task_taken(&mut self, value: &Expr) -> Result<()> {
+        if matches!(&value.kind, ExprKind::Ident(_)) && matches!(self.ty_of(value), Type::Shared(..)) {
+            if let Some((n, kept)) = self.shared_task(value) {
+                return Err(self.shared_task_error(&n, &kept, SharedTake::Value, value.line, value.col));
+            }
+        }
+        Ok(())
+    }
+
+    /// `u = t` with `t` a `shared` task is another handle to it, so `u` is
+    /// `shared` too: the type a name bound to `value` has, `vt` otherwise.
+    fn handle_type(&mut self, value: &Expr, vt: Type) -> Type {
+        if matches!(&value.kind, ExprKind::Ident(_)) && self.holds_task(&vt) {
+            if let t @ Type::Shared(_, false) = self.ty_of(value) {
+                return t;
+            }
+        }
+        vt
+    }
+
+    /// Why a type holding tasks takes no `extend`, in the words of a
+    /// refusal, and what to write instead: `method` is one it would have had.
+    fn no_task_extend(&self, t: &Type, iface: &str, method: &str) -> (String, String) {
+        let msg = match t {
+            Type::Task(_) => format!("a `{}` cannot be given `{}`: a value with an interface can be printed and copied, and a task can be neither", type_name(t), iface),
+            _ => format!("a `{}` cannot be given `{}`: a value with an interface can be printed and copied, and this one holds tasks, which can be neither", type_name(t), iface),
+        };
+        let mut help = format!("write a function that takes it, `def {}(x: {})`, and call that", method, type_name(t));
+        if let Type::Task(gives) = t {
+            if **gives != Type::Unit {
+                help = format!("{}; or `extend {} with {}:`, and ask what the task gives back: `(await t).{}`", help, type_name(gives), iface, method);
+            }
+        }
+        (msg, help)
     }
 
     /// Tasks walked by reference — from a list still needed after, or one
@@ -10040,6 +10167,7 @@ impl Gen {
                     Self::no_fn_outside_params(&self.ct(t), "a binding", *line, *col)?;
                     let ct = self.ct(t);
                     self.check_assign(value, &ct, &format!("`{}` is declared `{}`", name, type_name(&ct)))?;
+                    self.no_shared_task_taken(value)?;
                 }
                 let inferred = self.ty_of(value).materialized();
                 self.no_future(&inferred, value)?;
@@ -10060,7 +10188,8 @@ impl Gen {
                     return Err(LumeError::new(*line, *col, format!("`{}` is already declared in this block", name))
                         .with_help(format!("to change it, write `{} = ...`", name)));
                 }
-                self.declare(name, true, false, vt.clone(), *line);
+                let kept = self.handle_type(value, vt.clone());
+                self.declare(name, true, false, kept, *line);
                 let ann = if ty.is_some() { format!(": {}", self.rt(&vt)) } else { String::new() };
                 self.line(&format!("let mut {}{} = {};", rust_name(name), ann, v));
                 if is_tail {
@@ -10163,6 +10292,7 @@ impl Gen {
                     let ct = self.ct(t);
                     self.check_type(&ct, *line, *col)?;
                     self.check_assign(value, &ct, &format!("`{}` is declared `{}`", name, type_name(&ct)))?;
+                    self.no_shared_task_taken(value)?;
                 } else if let Some(b) = self.lookup(name).cloned() {
                     if b.mutable && leftmost_ident(value) != Some(name.as_str()) {
                         self.check_assign(value, &b.ty, &format!("`{}` is a `{}`", name, type_name(&b.ty)))?;
@@ -10292,6 +10422,7 @@ impl Gen {
                             if ty.is_some() {
                                 self.note_dynamic(name, &vt, *line, *col);
                             }
+                            let vt = self.handle_type(value, vt);
                             self.declare(name, false, false, vt, *line);
                             self.line(&format!("let {}{} = {};", rust_name(name), ann, v));
                         }
@@ -11070,6 +11201,10 @@ impl Gen {
                             ),
                             _ => (format!("({}).clone().into_iter()", ex), (**elem).clone(), false),
                         }
+                    }
+                    Type::Shared(inner, _) if self.holds_task(inner) => {
+                        let (n, kept) = self.shared_task(iter).unwrap_or_else(|| (snippet(iter), it_ty.clone()));
+                        return Err(self.shared_task_error(&n, &kept, SharedTake::Walk, iter.line, iter.col));
                     }
                     // A `shared var` collection: copy it out under one lock and
                     // walk the copy. Holding the lock for the whole body is how
@@ -12869,10 +13004,7 @@ impl Gen {
                     },
                     // items that arrive later: no chain runs over them yet
                     Type::AsyncGen(_) => err.with_help("it has the chains `map`, `filter`, `reject`, `take_while`, `take`, `skip` and `enumerate`; `first`, `count`, `sum`, `any?`, `all?`, `find`, `each` and `fold`; and, keeping every item first, `join`, `max`, `min`, `max_by`, `min_by`, `sort`, `sort_by`, `last` and `reverse`; for the rest, keep its items with `.to_list`"),
-                    _ => match &e.kind {
-                        ExprKind::Method { name, .. } => self.or_task_help(err, &other, name),
-                        _ => err,
-                    },
+                    _ => self.or_own_help(err, &other, e),
                 })
             }
         }
@@ -14929,6 +15061,10 @@ impl Gen {
                 if let Some(b) = self.lookup(name).cloned() {
                     if let Type::Shared(inner, true) = &b.ty {
                         if !self.want_handle {
+                            // a copy, which a task cannot have
+                            if self.holds_task(inner) {
+                                return Err(self.shared_task_error(name, &b.ty, SharedTake::Value, e.line, e.col));
+                            }
                             // the value inside, copied out under a short lock
                             let g = self.fresh("g");
                             let take = if inner.is_copy() { format!("*{}", g) } else { format!("(*{}).clone()", g) };
@@ -15292,6 +15428,9 @@ impl Gen {
                 let awaits_task = matches!(xt, Type::Task(_))
                     || matches!(&xt, Type::List(i) if matches!(**i, Type::Task(_)));
                 if awaits_task {
+                    if let Some((n, kept)) = self.shared_task(x) {
+                        return Err(self.shared_task_error(&n, &kept, SharedTake::Await, x.line, x.col));
+                    }
                     if let ExprKind::Ident(n) = &x.kind {
                         if self.lookup(n).is_some() && self.used_after(n) {
                             let many = matches!(xt, Type::List(_));
@@ -15758,6 +15897,11 @@ impl Gen {
                 }
                 if let Some(ft_key) = match self.ty_of(recv).materialized() { Type::Named(n) if self.foreign_types.contains_key(&n) => Some(n), _ => None } {
                     return self.foreign_method(recv, &ft_key, name, args, e);
+                }
+                if name == "next_done" && matches!(self.ty_of(recv).materialized(), Type::List(i) if matches!(*i, Type::Task(_))) {
+                    if let Some((n, kept)) = self.shared_task(recv) {
+                        return Err(self.shared_task_error(&n, &kept, SharedTake::NextDone, e.line, e.col));
+                    }
                 }
                 if let Some((root, inner, mutable)) = self.shared_root_ex(recv) {
                     if mutable {
@@ -16374,9 +16518,9 @@ impl Gen {
                         return Err(err.with_help("a list takes values with `.push(x)`"));
                     }
                     // any name at all used to reach rustc, as a method of
-                    // tokio's `JoinHandle` (milestone 205)
-                    if let Type::Task(gives) = &rt {
-                        return Err(err.with_help(self.task_help(gives, name)));
+                    // tokio's `JoinHandle` (milestone 205) or of `()` (206)
+                    if matches!(rt, Type::Task(_) | Type::Unit) {
+                        return Err(self.or_own_help(err, &rt, e));
                     }
                     // an `extend` has it, for items that meet a bound these do not
                     if let Some(why) = self.unmet_ext_bound(&rt, name) {
@@ -16598,9 +16742,7 @@ impl Gen {
     fn method(&mut self, recv: &str, name: &str, args: &[String], rt: &Type, e: &Expr) -> Result<String> {
         // a list of tasks: a method that would copy a task out, compare
         // tasks or print them reached rustc (milestone 184)
-        // (`holds_task` says no of a task itself in a program with a `Task` of
-        // its own, but `rt` is the type of a value here, never the one written)
-        if matches!(name, "to_s" | "to_str") && (matches!(rt, Type::Task(_)) || self.holds_task(rt)) {
+        if matches!(name, "to_s" | "to_str") && self.holds_task(rt) {
             return Err(self.task_list_error(&format!("`.{}`", name), "prints", rt, e));
         }
         if let Type::List(el) = rt {
@@ -16661,6 +16803,10 @@ impl Gen {
             // taken out of the list; the others keep their order
             "next_done" => {
                 need(0)?;
+                // a `var` parameter, or an item of `for var`, is a `&mut` to
+                // the list already: lent on, not lent again
+                let lent = matches!(&e.kind, ExprKind::Method { recv, .. } if matches!(&recv.kind, ExprKind::Ident(n) if self.lookup(n).map(|b| b.mutable && b.borrowed).unwrap_or(false)));
+                let recv = if lent { format!("*{}", recv) } else { recv.to_string() };
                 format!("{{ let lume_ts = &mut {}; std::future::poll_fn(move |lume_cx| {{ if lume_ts.is_empty() {{ return std::task::Poll::Ready(None); }} for lume_i in 0..lume_ts.len() {{ if let std::task::Poll::Ready(lume_r) = std::future::Future::poll(std::pin::Pin::new(&mut lume_ts[lume_i]), lume_cx) {{ lume_ts.remove(lume_i); return std::task::Poll::Ready(Some(lume_r.unwrap_or_else(|e| lume_task_panic(e.into_panic())))); }} }} std::task::Poll::Pending }}) }}", recv)
             }
             "take" | "skip" if matches!(rt, Type::AsyncGen(_)) => { need(1)?; format!("({}).lume_{}({})", recv, name, args[0]) }
@@ -16742,7 +16888,7 @@ impl Gen {
                 need(0)?;
                 if !matches!(rt, Type::Result(..) | Type::Unknown) {
                     let err = LumeError::new(e.line, e.col, format!("`.ok` turns a `T or E` into an optional value, but this is a `{}`", type_name(rt)));
-                    return Err(self.or_task_help(err, rt, name));
+                    return Err(self.or_own_help(err, rt, e));
                 }
                 format!("({}).clone().ok()", recv)
             }
@@ -16877,7 +17023,7 @@ impl Gen {
                 need(1)?;
                 if !matches!(rt, Type::Option(_) | Type::Result(..) | Type::Unknown) {
                     let err = LumeError::new(e.line, e.col, format!("`.or` supplies a default for an optional value or a `T or E`, but this is a `{}`", type_name(rt)));
-                    return Err(self.or_task_help(err, rt, name));
+                    return Err(self.or_own_help(err, rt, e));
                 }
                 if matches!(rt, Type::Option(i) if **i == Type::Char) && self.or_default_is_str {
                     self.or_default_is_str = false;
@@ -16894,7 +17040,7 @@ impl Gen {
                 need(1)?;
                 if !matches!(rt, Type::Option(_) | Type::Unknown) {
                     let err = LumeError::new(e.line, e.col, format!("`.or_error` turns an optional value into a `T or Error`, but this is a `{}`", type_name(rt)));
-                    return Err(self.or_task_help(err, rt, name));
+                    return Err(self.or_own_help(err, rt, e));
                 }
                 // a message that uses `?` is worked out first: inside the
                 // closure, `?` would have nowhere to go
@@ -16908,7 +17054,7 @@ impl Gen {
                 need(0)?;
                 if !matches!(rt, Type::Result(..) | Type::Unknown) {
                     let err = LumeError::new(e.line, e.col, format!("`.error` reads the error of a `T or E`, but this is a `{}`", type_name(rt)));
-                    return Err(self.or_task_help(err, rt, name));
+                    return Err(self.or_own_help(err, rt, e));
                 }
                 format!("({}).clone().err()", recv)
             }
@@ -17216,9 +17362,10 @@ fn builtins_for(recv: &Type) -> Vec<&'static str> {
 fn builtin_applies(recv: &Type, name: &str) -> bool {
     match recv {
         // user types, interfaces and crate types are checked elsewhere
-        Type::Named(_) | Type::Unknown | Type::Shared(..) | Type::Future(_) | Type::Tuple(_) | Type::Unit => true,
-        // a task has none: these are refused in `method`, each in its own words
-        Type::Task(_) => matches!(name, "to_s" | "to_str" | "or" | "or_error" | "ok" | "error"),
+        Type::Named(_) | Type::Unknown | Type::Shared(..) | Type::Future(_) | Type::Tuple(_) => true,
+        // a task has none, and `()` has only its text: the rest of these are
+        // refused in `method`, each in its own words
+        Type::Task(_) | Type::Unit => matches!(name, "to_s" | "to_str" | "or" | "or_error" | "ok" | "error"),
         _ => builtins_for(recv).contains(&name),
     }
 }
@@ -18035,6 +18182,19 @@ pub fn stmt_mentions_pub(s: &Stmt, name: &str) -> bool {
 
 pub fn expr_mentions_pub(e: &Expr, name: &str) -> bool {
     expr_mentions(e, name)
+}
+
+/// What would take a task out of the `shared` value it is kept in.
+#[derive(Clone, Copy, PartialEq)]
+enum SharedTake {
+    /// `await t`, `await ts`
+    Await,
+    /// `for t in ts`
+    Walk,
+    /// `await ts.next_done`
+    NextDone,
+    /// `u: Task[Int] = t`, or any reading of a `shared var`
+    Value,
 }
 
 /// Whether a statement surely leaves the loop it is in: by `break`, or by

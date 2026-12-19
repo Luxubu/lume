@@ -1,0 +1,10 @@
+# A task is no `Shape`, and no `extend` can make it one.
+interface Shape:
+  def area -> Int
+
+def show(s: Shape) -> Str:
+  "area #{s.area}"
+
+async def main:
+  t = spawn: 4
+  puts show(t)

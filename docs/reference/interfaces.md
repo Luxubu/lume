@@ -165,6 +165,9 @@ def main:
 #! `extend Sq with Shape` is missing `sides`
 ```
 
+A task, and anything that holds one, such as a list of tasks, cannot be
+extended: see [concurrency](concurrency.md#a-task-has-no-methods).
+
 ### An extend may replace a default
 
 **Yes.** Overriding a default is the ordinary case, and needs no keyword:

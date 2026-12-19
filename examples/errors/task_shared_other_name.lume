@@ -1,0 +1,5 @@
+# Another name for a `shared` task is another handle to it, no way around it.
+async def main:
+  shared t = spawn: 1
+  u = t
+  puts await u

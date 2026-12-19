@@ -1,0 +1,10 @@
+# No interface can be given to a task, whether or not its method is called.
+interface Stop:
+  def halt -> Int
+
+extend Task[Int] with Stop:
+  def halt -> Int:
+    1
+
+async def main:
+  puts 1

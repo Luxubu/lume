@@ -1,0 +1,6 @@
+error: `()` values have no method `len`
+  --> examples/errors/unit_method_of_change.lume:4:18
+  |
+4 |   puts xs.push(2).len
+  |                  ^
+  help: `push` gives nothing back, so there is nothing here to ask for `len`; ask `xs` itself, on a line of its own

@@ -1,0 +1,5 @@
+# A `for` takes the tasks it walks, and these are `shared`.
+async def main:
+  shared jobs = [spawn: 1, spawn: 2]
+  for job in jobs:
+    puts await job

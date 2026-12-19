@@ -1,0 +1,7 @@
+# A name asked of a local that holds nothing is refused as a call's is.
+def greet(name: Str):
+  puts "hello #{name}"
+
+def main:
+  said = greet("ana")
+  puts said.name

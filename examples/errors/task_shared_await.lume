@@ -1,0 +1,4 @@
+# Awaiting a task gives it up, and a `shared` one is not one task's to give.
+async def main:
+  shared t = spawn: 1
+  puts await t

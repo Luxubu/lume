@@ -1,0 +1,5 @@
+# A type written beside the name does not take the task out either.
+async def main:
+  shared t = spawn: 1
+  u: Task[Int] = t
+  puts await u

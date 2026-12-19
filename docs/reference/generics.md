@@ -425,6 +425,10 @@ def main:
 #! `loud` is there for `[T]` where `T` is `Loud`, and `Int` is not
 ```
 
+Nor are they there on a list of tasks, whatever the bound: a value with an
+interface can be printed and copied, and
+[a task can be neither](concurrency.md#a-task-has-no-methods).
+
 **Where a target has no brackets to write a bound in** — an optional `T?`,
 a tuple `(A, B)` — the bounds come after the interface, with `where`. A
 list's may be written either way:
