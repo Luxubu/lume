@@ -1,0 +1,6 @@
+error: `Task[Str]` values have no method `len`
+  --> examples/errors/task_method_of_result.lume:4:9
+  |
+4 |   puts t.len
+  |         ^
+  help: `len` belongs to the `Str` this task gives: wait for that first, as in `(await t).len`

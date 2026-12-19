@@ -1,0 +1,6 @@
+error: `Task[Int]` values have no method `done?`
+  --> examples/errors/task_unknown_method.lume:7:13
+  |
+7 |     puts job.done?
+  |             ^
+  help: a task has no methods: `await t` waits for it and gives its `Int`, and `await tasks.next_done` on a `var` list of them gives whichever finishes first

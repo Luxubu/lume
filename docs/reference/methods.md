@@ -32,7 +32,7 @@ puts xs.revers
 #! did you mean `reverse`?
 ```
 
-Three types answer differently:
+Four types answer differently:
 
 - A `T?` or a `T or Error`, asked for a method of the value it may hold,
   says to unwrap it first, because it may not hold one; asked for one
@@ -45,6 +45,9 @@ Three types answer differently:
 - A tuple has no methods of its own: ``a tuple has no method `len` ``,
   with its parts `.0`, `.1` and so on offered instead. An `extend` may give
   it some, as [generics](generics.md) shows.
+- A task has no methods either: it says to `await` it, and, asked for a
+  method of what it gives, to wait for that first, `(await t).len`. See
+  [concurrency](concurrency.md#a-task-has-no-methods).
 
 ## `Str`
 

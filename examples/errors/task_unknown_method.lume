@@ -1,0 +1,7 @@
+# No way to ask a task whether it is done: await it, or the first of several.
+def double(n: Int) -> Int = n * 2
+
+async def main:
+  jobs = [spawn: double(1), spawn: double(2)]
+  for job in jobs:
+    puts job.done?

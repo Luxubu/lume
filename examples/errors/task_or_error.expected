@@ -3,3 +3,4 @@ error: `.or_error` turns an optional value into a `T or Error`, but this is a `T
   |
 4 |   puts t.or_error("none")
   |         ^
+  help: a task has no methods: `await t` waits for it and gives its `Int`, and `await tasks.next_done` on a `var` list of them gives whichever finishes first

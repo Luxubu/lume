@@ -1,0 +1,4 @@
+# A task is no list: `each` walks what it gives, once that is awaited.
+async def main:
+  t = spawn: [1, 2]
+  t.each { |x| puts x }

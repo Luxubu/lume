@@ -1,0 +1,4 @@
+# `len` is the `Str`'s, not the task's: `puts((await t).len)`.
+async def main:
+  t = spawn: "abc"
+  puts t.len

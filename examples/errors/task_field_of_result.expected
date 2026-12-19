@@ -1,0 +1,6 @@
+error: `Task[Point]` values have no method `x`
+  --> examples/errors/task_field_of_result.lume:5:42
+  |
+5 | def across(job: Task[Point]) -> Int = job.x
+  |                                          ^
+  help: `x` belongs to the `Point` this task gives: wait for that first, as in `(await t).x`

@@ -83,6 +83,27 @@ Milestone 204: a name called `key`, read by what `sort_by`, `min_by` or
   `lume_key`, `lume_kv`, `lume_x`, `lume_a` and `lume_b`, and nothing else
   differs.
 
+Milestone 205: a method asked of a task.
+
+- **Changed:** any method or field asked of a task, `t.cancel` or
+  `t.no_such_thing`, which Lume accepted and rustc then refused: `lume
+  check` now refuses it at the line, as it does for a value of any other
+  type, wherever the task is: in a local, taken from a list, a tuple or an
+  optional, passed to a function, or given back by one. A task has no
+  methods, and the help says what it has instead: `await`, and
+  `next_done` on a `var` list of tasks, which works as before. Asked for
+  something of what the task gives, as in `t.len`, it says to write
+  `(await t).len`; asked to `cancel`, `abort`, `stop` or `kill`, it says
+  how a task that loops can end itself. `.or`, `.or_error`, `.ok`, `.error`
+  and a block given to a task were refused already, and have that help too.
+  So is `.to_s` on a task in a program with a `Task` of its own, which
+  reached rustc as well. `examples/errors/task_no_method.lume`,
+  `task_unknown_method.lume`, `task_method_of_result.lume`,
+  `task_field_of_result.lume`, `task_next_done.lume`,
+  `task_takes_no_block.lume` and `own_task_to_s.lume`;
+  [the reference](docs/reference/concurrency.md#a-task-has-no-methods).
+  (In 1.12.0.)
+
 ## 1.12.0 — where a request came from, and a release that checks its promise
 
 Three milestones after 1.11.5 (198–200). A request a server is given now

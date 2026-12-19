@@ -1,0 +1,8 @@
+# The task passed to a function has no `x`; the `Point` it gives does.
+struct Point:
+  x: Int
+
+def across(job: Task[Point]) -> Int = job.x
+
+async def main:
+  puts across(spawn: Point(3))

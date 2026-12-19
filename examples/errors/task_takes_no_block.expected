@@ -1,0 +1,6 @@
+error: `Task[[Int]]` values cannot take a block; only lists and ranges can
+  --> examples/errors/task_takes_no_block.lume:4:4
+  |
+4 |   t.each { |x| puts x }
+  |    ^
+  help: `each` belongs to the `[Int]` this task gives: wait for that first, as in `(await t).each`

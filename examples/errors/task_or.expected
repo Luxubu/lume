@@ -3,3 +3,4 @@ error: `.or` supplies a default for an optional value or a `T or E`, but this is
   |
 4 |   puts t.or(0)
   |         ^
+  help: a task has no methods: `await t` waits for it and gives its `Int`, and `await tasks.next_done` on a `var` list of them gives whichever finishes first

@@ -1,0 +1,5 @@
+# A task has no methods, `cancel` among them: nothing stops it from outside.
+async def main:
+  t = spawn:
+    await Time.sleep(1)
+  t.cancel

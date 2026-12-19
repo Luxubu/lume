@@ -1,0 +1,6 @@
+error: `.to_s` prints a `Task[Int]`, and a task has nothing to show until it is done
+  --> examples/errors/own_task_to_s.lume:8:9
+  |
+8 |   puts t.to_s
+  |         ^
+  help: await it, and print what it gives back: `puts await t`

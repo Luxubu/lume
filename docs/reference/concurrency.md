@@ -223,6 +223,38 @@ async def main:
 
 `tools/lumecheck/main.lume` runs the test suite this way.
 
+### A task has no methods
+
+**A single task has nothing to call: `await` is what it is for.** A method
+or a field of what it gives is reached once it is awaited,
+`(await t).len`, and asking the task itself is refused:
+
+```lume-bad
+async def main:
+  t = spawn: "abc"
+  puts t.len
+#! `Task[Str]` values have no method `len`
+#! `len` belongs to the `Str` this task gives: wait for that first, as in `(await t).len`
+```
+
+So there is no `t.done?`, and no `t.cancel`: nothing stops a task from
+outside. One that loops can look at a `shared var` each time round, and end
+itself:
+
+```lume
+async def main:
+  shared var open = true
+  t = spawn:
+    var rounds = 0
+    while open:
+      await Time.sleep(1)
+      rounds += 1
+    rounds > 0
+  await Time.sleep(50)
+  open = false
+  puts await t    #=> true
+```
+
 ## A task that waits without `await`
 
 **A `spawn:` body with no `await` in it runs on a thread pool of its own**,

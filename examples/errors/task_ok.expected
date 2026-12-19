@@ -3,3 +3,4 @@ error: `.ok` turns a `T or E` into an optional value, but this is a `Task[Int]`
   |
 4 |   puts t.ok
   |         ^
+  help: a task has no methods: `await t` waits for it and gives its `Int`, and `await tasks.next_done` on a `var` list of them gives whichever finishes first

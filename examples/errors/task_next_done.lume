@@ -1,0 +1,4 @@
+# `next_done` is a list of tasks' method; one task is awaited by itself.
+async def main:
+  var t = spawn: 1
+  puts await t.next_done

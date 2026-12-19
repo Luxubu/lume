@@ -1,0 +1,6 @@
+error: `Task[Int]` values have no method `next_done`
+  --> examples/errors/task_next_done.lume:4:15
+  |
+4 |   puts await t.next_done
+  |               ^
+  help: `next_done` belongs to a `var` list of tasks, and gives the result of whichever finishes first; `await` this one by itself: `await t`

@@ -1,0 +1,6 @@
+error: `Task[()]` values have no method `cancel`
+  --> examples/errors/task_no_method.lume:5:4
+  |
+5 |   t.cancel
+  |    ^
+  help: a task has no methods: `await t` waits for it to finish. Nothing stops one from outside: one that loops can look at a `shared var` and end itself, and any still running when `main` returns ends with it

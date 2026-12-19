@@ -7093,6 +7093,42 @@ impl Gen {
         LumeError::new(e.line, e.col, msg).with_help(help)
     }
 
+    /// What to write in place of `t.name`, where `t` is a task that gives a
+    /// `gives`: a task has no methods, and `await` is what it is for.
+    fn task_help(&self, gives: &Type, name: &str) -> String {
+        if name == "next_done" {
+            return "`next_done` belongs to a `var` list of tasks, and gives the result of whichever finishes first; `await` this one by itself: `await t`".to_string();
+        }
+        let key = self.type_key(gives);
+        let of_result = match gives {
+            Type::Named(_) | Type::App(..) => {
+                self.methods_of(&key).map(|m| m.contains_key(name)).unwrap_or(false)
+                    || self.structs.get(&key).map(|s| s.fields.iter().any(|(f, _)| f == name)).unwrap_or(false)
+            }
+            other => builtins_for(other).contains(&name) || self.ext_method_here(other, name),
+        };
+        if of_result {
+            return format!("`{}` belongs to the `{}` this task gives: wait for that first, as in `(await t).{}`", name, type_name(gives), name);
+        }
+        let waits = match gives {
+            Type::Unit => "`await t` waits for it to finish".to_string(),
+            _ => format!("`await t` waits for it and gives its `{}`", type_name(gives)),
+        };
+        if matches!(name, "cancel" | "abort" | "stop" | "kill") {
+            return format!("a task has no methods: {}. Nothing stops one from outside: one that loops can look at a `shared var` and end itself, and any still running when `main` returns ends with it", waits);
+        }
+        format!("a task has no methods: {}, and `await tasks.next_done` on a `var` list of them gives whichever finishes first", waits)
+    }
+
+    /// `err`, which refuses `.name` on an `rt`, with what to write instead
+    /// when that is a task.
+    fn or_task_help(&self, err: LumeError, rt: &Type, name: &str) -> LumeError {
+        match rt {
+            Type::Task(gives) => err.with_help(self.task_help(gives, name)),
+            _ => err,
+        }
+    }
+
     /// Tasks walked by reference — from a list still needed after, or one
     /// only lent here — cannot be kept: keeping them would copy them
     /// (milestone 184). `at` is the expression that would keep them.
@@ -12833,7 +12869,10 @@ impl Gen {
                     },
                     // items that arrive later: no chain runs over them yet
                     Type::AsyncGen(_) => err.with_help("it has the chains `map`, `filter`, `reject`, `take_while`, `take`, `skip` and `enumerate`; `first`, `count`, `sum`, `any?`, `all?`, `find`, `each` and `fold`; and, keeping every item first, `join`, `max`, `min`, `max_by`, `min_by`, `sort`, `sort_by`, `last` and `reverse`; for the rest, keep its items with `.to_list`"),
-                    _ => err,
+                    _ => match &e.kind {
+                        ExprKind::Method { name, .. } => self.or_task_help(err, &other, name),
+                        _ => err,
+                    },
                 })
             }
         }
@@ -16334,6 +16373,11 @@ impl Gen {
                     if matches!(rt, Type::List(_) | Type::Iter(..)) && name == "add" {
                         return Err(err.with_help("a list takes values with `.push(x)`"));
                     }
+                    // any name at all used to reach rustc, as a method of
+                    // tokio's `JoinHandle` (milestone 205)
+                    if let Type::Task(gives) = &rt {
+                        return Err(err.with_help(self.task_help(gives, name)));
+                    }
                     // an `extend` has it, for items that meet a bound these do not
                     if let Some(why) = self.unmet_ext_bound(&rt, name) {
                         return Err(err.with_help(why));
@@ -16554,7 +16598,9 @@ impl Gen {
     fn method(&mut self, recv: &str, name: &str, args: &[String], rt: &Type, e: &Expr) -> Result<String> {
         // a list of tasks: a method that would copy a task out, compare
         // tasks or print them reached rustc (milestone 184)
-        if matches!(name, "to_s" | "to_str") && self.holds_task(rt) {
+        // (`holds_task` says no of a task itself in a program with a `Task` of
+        // its own, but `rt` is the type of a value here, never the one written)
+        if matches!(name, "to_s" | "to_str") && (matches!(rt, Type::Task(_)) || self.holds_task(rt)) {
             return Err(self.task_list_error(&format!("`.{}`", name), "prints", rt, e));
         }
         if let Type::List(el) = rt {
@@ -16695,7 +16741,8 @@ impl Gen {
             "ok" => {
                 need(0)?;
                 if !matches!(rt, Type::Result(..) | Type::Unknown) {
-                    return Err(LumeError::new(e.line, e.col, format!("`.ok` turns a `T or E` into an optional value, but this is a `{}`", type_name(rt))));
+                    let err = LumeError::new(e.line, e.col, format!("`.ok` turns a `T or E` into an optional value, but this is a `{}`", type_name(rt)));
+                    return Err(self.or_task_help(err, rt, name));
                 }
                 format!("({}).clone().ok()", recv)
             }
@@ -16829,7 +16876,8 @@ impl Gen {
             "or" => {
                 need(1)?;
                 if !matches!(rt, Type::Option(_) | Type::Result(..) | Type::Unknown) {
-                    return Err(LumeError::new(e.line, e.col, format!("`.or` supplies a default for an optional value or a `T or E`, but this is a `{}`", type_name(rt))));
+                    let err = LumeError::new(e.line, e.col, format!("`.or` supplies a default for an optional value or a `T or E`, but this is a `{}`", type_name(rt)));
+                    return Err(self.or_task_help(err, rt, name));
                 }
                 if matches!(rt, Type::Option(i) if **i == Type::Char) && self.or_default_is_str {
                     self.or_default_is_str = false;
@@ -16845,7 +16893,8 @@ impl Gen {
             "or_error" => {
                 need(1)?;
                 if !matches!(rt, Type::Option(_) | Type::Unknown) {
-                    return Err(LumeError::new(e.line, e.col, format!("`.or_error` turns an optional value into a `T or Error`, but this is a `{}`", type_name(rt))));
+                    let err = LumeError::new(e.line, e.col, format!("`.or_error` turns an optional value into a `T or Error`, but this is a `{}`", type_name(rt)));
+                    return Err(self.or_task_help(err, rt, name));
                 }
                 // a message that uses `?` is worked out first: inside the
                 // closure, `?` would have nowhere to go
@@ -16858,7 +16907,8 @@ impl Gen {
             "error" => {
                 need(0)?;
                 if !matches!(rt, Type::Result(..) | Type::Unknown) {
-                    return Err(LumeError::new(e.line, e.col, format!("`.error` reads the error of a `T or E`, but this is a `{}`", type_name(rt))));
+                    let err = LumeError::new(e.line, e.col, format!("`.error` reads the error of a `T or E`, but this is a `{}`", type_name(rt)));
+                    return Err(self.or_task_help(err, rt, name));
                 }
                 format!("({}).clone().err()", recv)
             }
@@ -17166,7 +17216,9 @@ fn builtins_for(recv: &Type) -> Vec<&'static str> {
 fn builtin_applies(recv: &Type, name: &str) -> bool {
     match recv {
         // user types, interfaces and crate types are checked elsewhere
-        Type::Named(_) | Type::Unknown | Type::Shared(..) | Type::Task(_) | Type::Future(_) | Type::Tuple(_) | Type::Unit => true,
+        Type::Named(_) | Type::Unknown | Type::Shared(..) | Type::Future(_) | Type::Tuple(_) | Type::Unit => true,
+        // a task has none: these are refused in `method`, each in its own words
+        Type::Task(_) => matches!(name, "to_s" | "to_str" | "or" | "or_error" | "ok" | "error"),
         _ => builtins_for(recv).contains(&name),
     }
 }
