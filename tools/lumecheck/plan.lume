@@ -148,6 +148,9 @@ rm -rf "$D" tools/lumegen/.lume"""
   # a map's keys told apart when their hashes are the same (milestone 174)
   all.push(script("a map whose hashes collide", "tests/map_collide.sh \"$LUME\"", "tests/map_collide.expected"))
   all.push(script("lume build -o, a new folder", "D=$(mktemp -d); \"$LUME\" build examples/fib.lume -o \"$D/out/bin/fib\" >/dev/null 2>&1; echo \"exit: $?\"; [ -n \"$(ls \"$D/out/bin\" 2>/dev/null)\" ] && echo \"made in a new folder\"; rm -rf \"$D\"", "tests/build_out.expected"))
+  # and over a program already there: the code as it is now, whatever the
+  # last build made and wherever it put it (milestone 208)
+  all.push(script("lume build -o, over an older program", "tests/rebuild.sh \"$LUME\"", "tests/rebuild.expected"))
 
   # the json and http packages, their tests and programs that use them
   all.push(script("json package tests", "cd packages/json && \"$LUME\" test; echo \"exit: $?\"", "packages/json/test.expected"))

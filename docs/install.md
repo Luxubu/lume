@@ -135,6 +135,11 @@ it, to send to [the issues page](https://github.com/Luxubu/lume/issues).
 `LUME_RUSTC_ERRORS=1` prints rustc's message too. An error inside a `rust:`
 block is Rust written by hand, and is shown as rustc gives it.
 
+**`up to date`** is what `lume build` says when it compiles nothing: the code
+is as the last build found it, and the file you asked for is the one that
+build made. A file that is anything else — an older build, or one stripped
+or signed since — is built again.
+
 **Rebuilding after an edit** takes about 0.75 s for a 9,000-line program and
 1.6 s for 27,000 lines: Lume's own work is a small part of that (0.15 s at
 27,000 lines, which is all `lume check` does), and rustc's incremental cache

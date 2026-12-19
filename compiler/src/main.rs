@@ -957,12 +957,12 @@ enum Mode {
     ShipChecked,
 }
 
-/// A small stable hash of the generated program, to skip compiling when
-/// nothing changed since the binary was made.
-fn fingerprint(text: &str) -> String {
+/// A small stable hash of the generated program, or of the binary made from
+/// it, to skip compiling when nothing changed since the binary was made.
+fn fingerprint(bytes: &[u8]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut h);
+    bytes.hash(&mut h);
     format!("{:016x}", h.finish())
 }
 
@@ -993,10 +993,15 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool, test_mode: bool, mode: 
     // `fib` here, `fib.exe` on Windows, as rustc and cargo name a program
     let bin = out.unwrap_or_else(|| build_dir.join(format!("{}{}", stem, env::consts::EXE_SUFFIX)));
 
-    // Nothing changed since the last build of this program in this mode? Run what we have.
+    // Nothing changed since the last build of this program in this mode, and
+    // the file asked for is the one that build made? Run what we have. The
+    // file is looked at as well as the code: `-o` may name one that an older
+    // build made, with the last one written somewhere else.
     let stamp_path = build_dir.join(format!("{}.stamp", stem));
-    let stamp = format!("{} {} {:?}\n", fingerprint(&rust), fingerprint(&format!("{:?}", compiled.deps)), mode as u8);
-    if bin.exists() && fs::read_to_string(&stamp_path).ok().as_deref() == Some(stamp.as_str()) {
+    let code = format!("{} {} {:?}", fingerprint(rust.as_bytes()), fingerprint(format!("{:?}", compiled.deps).as_bytes()), mode as u8);
+    let stamp = || fs::read(&bin).ok().map(|made| format!("{} {}\n", code, fingerprint(&made)));
+    let last = fs::read_to_string(&stamp_path).ok().filter(|s| s.starts_with(&code));
+    if last.is_some() && last == stamp() {
         drop(show_warnings);
         if !quiet {
             eprintln!("up to date: {}", bin.shown());
@@ -1008,7 +1013,7 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool, test_mode: bool, mode: 
 
     if !compiled.deps.is_empty() {
         build_with_cargo(path, &compiled, &stem, &bin, mode)?;
-        let _ = fs::write(&stamp_path, &stamp);
+        let _ = stamp().map(|s| fs::write(&stamp_path, s));
         if !quiet {
             eprintln!("compiled {} -> {} in {:.2}s (cargo, {} crate{})", path.shown(), bin.shown(), t0.elapsed().as_secs_f64(), compiled.deps.len(), if compiled.deps.len() == 1 { "" } else { "s" });
         }
@@ -1043,7 +1048,7 @@ fn build(path: &Path, out: Option<PathBuf>, quiet: bool, test_mode: bool, mode: 
         let err = String::from_utf8_lossy(&status.stderr);
         return Err(RustcFailure { program: path, generated: &rs_path, rust: &compiled.rust, sources: &compiled.sources, has_rust_blocks: compiled.has_rust_blocks, tool: "rustc", err: &err, stem: &stem }.message());
     }
-    let _ = fs::write(&stamp_path, &stamp);
+    let _ = stamp().map(|s| fs::write(&stamp_path, s));
     if !quiet {
         eprintln!("compiled {} -> {} in {:.2}s", path.shown(), bin.shown(), t0.elapsed().as_secs_f64());
     }

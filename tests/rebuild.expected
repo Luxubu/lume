@@ -1,0 +1,46 @@
+== a program rustc compiles
+first built
+  compiled main.lume -> app
+  app prints: one
+nothing changed
+  up to date: app
+  app prints: one
+changed, and built under another name first
+  compiled main.lume -> other
+  other prints: two
+  compiled main.lume -> app
+  app prints: two
+nothing changed since
+  up to date: app
+  app prints: two
+the old program put back by hand
+  compiled main.lume -> app
+  app prints: two
+with no name given, after a build that had one
+  compiled main.lume -> .lume/main
+  compiled main.lume -> app
+  compiled main.lume -> .lume/main
+  .lume/main prints: three
+== a program cargo compiles, for the crates it needs
+first built
+  compiled main.lume -> app
+  app prints: one
+nothing changed
+  up to date: app
+  app prints: one
+changed, and built under another name first
+  compiled main.lume -> other
+  other prints: two
+  compiled main.lume -> app
+  app prints: two
+nothing changed since
+  up to date: app
+  app prints: two
+the old program put back by hand
+  compiled main.lume -> app
+  app prints: two
+with no name given, after a build that had one
+  compiled main.lume -> .lume/main
+  compiled main.lume -> app
+  compiled main.lume -> .lume/main
+  .lume/main prints: three

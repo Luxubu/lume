@@ -182,6 +182,20 @@ Milestone 207: a program pinned to an older `json` package.
   with an error of its own gives that error now.
   `corpus/m207/b01_enum_unreadable` and `b02_list_unwritable`.
 
+Milestone 208: `lume build -o` over an older program.
+
+- **Fixed:** `lume build -o app` said `up to date: app` and left an older
+  program in `app`, when the code as it is now had last been built under
+  another name: `lume build -o other`, then `lume build -o app`. Lume
+  remembered the code it last compiled, but not which file it made, and
+  took any file of the name asked for to be the one. So did `lume build`
+  with no name after one with a name, for `.lume/main`. A build is `up to
+  date` now only when the file asked for is, to the byte, the one the last
+  build made; an older program put back by hand, or one stripped or signed
+  since, is built again. The first build of each program with this Lume
+  compiles it once more. `tests/rebuild.sh`;
+  [the commands](docs/install.md#the-commands). (In 1.12.0.)
+
 ## 1.12.0 — where a request came from, and a release that checks its promise
 
 Three milestones after 1.11.5 (198–200). A request a server is given now
