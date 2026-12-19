@@ -4,6 +4,7 @@
 # step printed, with the temporary folder written as <tmp>, for
 # tests/run.sh to compare with tests/git_packages.expected.
 LUME="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(cd "$(mktemp -d)" && pwd -P)
 # on Windows, Git's `/tmp/...` is `C:/...` to Lume: name it the way both read
 command -v cygpath >/dev/null && tmp=$(cygpath -m "$tmp")
@@ -130,6 +131,36 @@ mkdir -p "$tmp/usestwins"
 printf '[package]\nname = "usestwins"\nversion = "0.1.0"\n\n[dependencies]\ncsv = { git = "../twins.git", tag = "v1" }\n' > "$tmp/usestwins/lume.toml"
 printf 'import csv\n\ndef main:\n  puts csv.which\n' > "$tmp/usestwins/main.lume"
 run "$tmp/usestwins" run
+
+# `json` from before 1.6.0, as Lume's repository had it, beside a package
+# that uses it by path; and a package elsewhere that takes it by its tag
+step "a json package too old for methods made from fields, by its tag"
+mkdir -p "$tmp/src/lume/packages/web" "$tmp/src/shop" && cd "$tmp/src/lume" || exit 1
+g init -q .
+cp -R "$here/../corpus/m207/json" packages/json
+printf '[package]\nname = "web"\nversion = "1.2.0"\n\n[dependencies]\njson = { path = "../json" }\n' > packages/web/lume.toml
+printf 'import json\n\npub def page(j: json.Json) -> Str = json.show(j)\n' > packages/web/lib.lume
+g add -A && g commit -qm one && g tag v1.2.1 && g clone -q --bare . "$tmp/lume.git"
+cd "$tmp/src/shop" && g init -q .
+printf '[package]\nname = "shop"\nversion = "0.1.0"\n\n[dependencies]\njson = { git = "%s", tag = "v1.2.1" }\n' "$tmp/lume.git" > lume.toml
+printf 'import json\n\npub def open -> json.Json = json.obj([("open", true.to_json)])\n' > lib.lume
+g add -A && g commit -qm one && g clone -q --bare . "$tmp/shop.git"
+old='{ git = "../lume.git", tag = "v1.2.1" }'
+mkdir -p "$tmp/oldjson"
+oldjson() { # oldjson <dependency lines> <imports> <the body of main>
+  printf '[package]\nname = "oldjson"\nversion = "0.1.0"\n\n[dependencies]\n%b\n' "$1" > "$tmp/oldjson/lume.toml"
+  printf '%b\n\nstruct Todo:\n  id: Int\n  title: Str\n\ndef main:\n  %b\n' "$2" "$3" > "$tmp/oldjson/main.lume"
+}
+oldjson "json = $old" "import json" 'puts json.show(Todo(id: 1, title: "milk").to_json)'
+run "$tmp/oldjson" run
+# the tag to move to is the compiler's own release
+newer() { run "$tmp/oldjson" check | sed -E 's/"v[0-9]+\.[0-9]+\.[0-9]+"`$/"v<this release>"`/'; }
+oldjson "json = $old" "import json" 'puts Todo.from_json(json.Json.Null).ok?'
+newer
+oldjson "web = $old\njson = $old" "import web\nimport json" 'puts Todo.from_json(json.obj([])).ok?'
+newer
+oldjson 'shop = { git = "../shop.git" }' "import shop" 'puts Todo.from_json(shop.open).ok?'
+newer
 
 step "a path dependency cannot be updated"
 mkdir -p "$tmp/local"

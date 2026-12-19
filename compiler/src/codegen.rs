@@ -3724,7 +3724,12 @@ impl Gen {
             for g in self.ext_generics.get(k).cloned().unwrap_or_default() {
                 if let (Some(b), Some(x)) = (&g.bound, sub.get(&g.name)) {
                     if self.bound_checkable(x) && self.bound_known(b) && !self.meets_bound(x, b) {
-                        return Some(format!("`{}` is there for `{}` where `{}` is `{}`, and `{}` is not", name, type_name(&self.ext_targets[k]), g.name, type_name(b), type_name(x)));
+                        let not = format!("`{}` is there for `{}` where `{}` is `{}`, and `{}` is not", name, type_name(&self.ext_targets[k]), g.name, type_name(b), type_name(x));
+                        // a type with no `to_json` made from its fields: why
+                        return Some(match crate::derive::why(&type_name(x), name) {
+                            Some(why) => format!("{}. {}", not, why),
+                            None => not,
+                        });
                     }
                 }
             }
@@ -13903,6 +13908,9 @@ impl Gen {
     fn match_expr_inner(&mut self, scrutinee: &Expr, arms: &[MatchArm], want_value: bool, e: &Expr) -> Result<String> {
         let st = self.ty_of(scrutinee).materialized();
         if st == Type::Unknown {
+            // a value with an error of its own has no type: that error is
+            // the one to give, as when it is given a name on a line before
+            self.expr_val(scrutinee)?;
             return Err(LumeError::new(scrutinee.line, scrutinee.col, "cannot tell the type of the value being matched")
                 .with_help("bind it to a name with a known type first"));
         }
@@ -14875,6 +14883,9 @@ impl Gen {
         let (_, fields) = match info.variants.iter().find(|(n, _)| n == vname) {
             Some(v) => v.clone(),
             None => {
+                if let Some(why) = crate::derive::why(en, vname) {
+                    return Err(LumeError::new(e.line, e.col, format!("`{}` has no function `{}`", en, vname)).with_help(why));
+                }
                 let err = LumeError::new(e.line, e.col, format!("`{}` has no variant `{}`", en, vname));
                 let names: Vec<String> = info.variants.iter().map(|(n, _)| n.clone()).collect();
                 return Err(match self.suggest_from(vname, names.iter().cloned()) {

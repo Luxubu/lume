@@ -1,0 +1,9 @@
+# The start of the `json` package of Lume 1.2.1: it has no `json.str_at`
+# and the other readers that a `from_json` made from a type's fields calls.
+
+pub enum Json:
+  Null
+  Str(s: Str)
+  Obj(pairs: [(Str, Json)])
+
+pub def obj(pairs: [(Str, Json)]) -> Json = Obj(pairs)

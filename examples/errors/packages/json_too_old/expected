@@ -1,0 +1,6 @@
+error: `Todo` has no function `from_json`
+  --> examples/errors/packages/json_too_old/app/main.lume:7:13
+  |
+7 |   match Todo.from_json(json.obj([("title", json.Json.Str("buy milk"))])):
+  |             ^
+  help: `Todo` gets no `from_json` from its fields: that takes the `json` package of Lume 1.6.0 or later, and this program has an older one. It is the one at `examples/errors/packages/json_too_old/json`: put a newer one there, or take it from git in `examples/errors/packages/json_too_old/app/lume.toml`

@@ -1,0 +1,13 @@
+# b02 — `to_json` asked of a list whose items have none, as a field of
+# theirs cannot be JSON (a block): the reason is said, as it is when it is
+# asked of one of them.
+# Meant to FAIL.
+
+import json
+
+struct Step:
+  name: Str
+  how: (Int) -> Int
+
+def main:
+  puts json.show([Step(name: "double", how: _ * 2)].to_json)

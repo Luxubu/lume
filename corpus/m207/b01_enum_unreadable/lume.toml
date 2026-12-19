@@ -1,0 +1,6 @@
+[package]
+name = "b01_enum_unreadable"
+version = "0.1.0"
+
+[dependencies]
+json = { path = "../../../packages/json" }

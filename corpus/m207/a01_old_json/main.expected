@@ -1,0 +1,7 @@
+{"id":1,"title":"buy milk","done":false}
+{"name":"home","todos":[{"id":1,"title":"buy milk","done":false}],"doc":[1,2]}
+2: call home
+a todo has an `id`
+tagged urgent
+3 seen
+exit: 0

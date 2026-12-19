@@ -10,13 +10,41 @@
 //! Only what is known to work is written: a field of a type that cannot be
 //! read or written leaves its type without the method, and calling it then
 //! says so as it would for any missing method.
+//!
+//! The package is the program's, not the compiler's: one pinned to a tag from
+//! before milestone 152 has none of the readers these methods call, and its
+//! program, which compiled without them, must go on compiling. A method is
+//! made only when the package in use has what it calls (`package_can`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use crate::ast::{EnumDef, FnDef, Item, Param, SelfKind, StructDef, Type};
 use crate::loader::{Module, Resolved};
-use crate::{lexer, parser};
+use crate::manifest::{Manifest, Source};
+use crate::{lexer, parser, Shown};
+
+/// The package's functions a `from_json_at` may call, all of them in it since
+/// 1.6.0. A type is read only when they are all there. One the package gains
+/// later does not go here, where its absence would take `from_json` from every
+/// type of a program with an older package: ask for it in `package_can`, of
+/// the types that need it.
+const READERS: [&str; 14] = [
+    "at_key",
+    "str_at",
+    "num_at",
+    "int_at",
+    "bool_at",
+    "field_at",
+    "value_at",
+    "field_or_null",
+    "opt_at",
+    "list_at",
+    "map_at",
+    "name_at",
+    "kind_at",
+    "within",
+];
 
 thread_local! {
     /// Why a type got no `to_json` or `from_json`, by its name: for the
@@ -59,6 +87,11 @@ struct TypeInfo {
 
 struct Program {
     json_id: String,
+    /// what the json package in use makes public, by name
+    offered: HashSet<String>,
+    /// the types an `extend` gives a `to_json`, each with its module: the
+    /// package's own, of `Int`, `[T]` and the rest, and the program's
+    extended: Vec<(String, Type)>,
     /// (module id, type name)
     types: HashMap<(String, String), TypeInfo>,
     /// each module's imports, to resolve a name it writes
@@ -151,6 +184,54 @@ impl Program {
 }
 
 impl Program {
+    /// Whether the json package in use has what a type's method, made from
+    /// its fields, calls. Asked of a type whose fields can all go `way`.
+    fn package_can(&self, way: Way, key: &(String, String), visiting: &mut HashSet<(String, String)>) -> bool {
+        let Some(info) = self.types.get(key) else { return false };
+        let has = |name: &str| self.offered.contains(name);
+        match way {
+            // its own `from_json_at` does the reading
+            Way::Read if info.own.from_json_at => has("Json"),
+            Way::Read => has("Json") && READERS.iter().all(|r| has(r)),
+            Way::Write => {
+                let fields: Vec<&Param> = match &info.shape {
+                    Shape::Struct(fs) => fs.iter().collect(),
+                    Shape::Enum(vs) => vs.iter().flat_map(|(_, fs)| fs).collect(),
+                };
+                // an enum whose variants hold nothing is a string
+                has("Json") && (fields.is_empty() || has("obj")) && fields.iter().all(|f| self.package_writes(&key.0, &f.ty, visiting))
+            }
+        }
+    }
+
+    /// Whether a field of type `t`, as `module` writes it, has a `to_json`
+    /// with the package in use: 1.4.0 was the first to give `T?` one, and
+    /// 1.6.0 `{Str: T}`.
+    fn package_writes(&self, module: &str, t: &Type, visiting: &mut HashSet<(String, String)>) -> bool {
+        if let Type::Named(n) = t {
+            let Some(key) = self.resolve(module, n) else { return false };
+            let Some(info) = self.types.get(&key) else { return false };
+            return info.own.to_json || (info.derived && (!visiting.insert(key.clone()) || self.package_can(Way::Write, &key, visiting)));
+        }
+        let inner = match t {
+            Type::List(e) | Type::Option(e) | Type::Map(_, e) => self.package_writes(module, e, visiting),
+            _ => true,
+        };
+        inner && self.extended.iter().any(|(m, target)| self.covers(m, target, module, t))
+    }
+
+    /// Whether `extend target`, in module `m`, is of type `t` as `module`
+    /// writes it. A name in `target` that is no type is a parameter.
+    fn covers(&self, m: &str, target: &Type, module: &str, t: &Type) -> bool {
+        match (target, t) {
+            (Type::Named(a), _) if self.resolve(m, a).is_none() => true,
+            (Type::Named(a), Type::Named(b)) => self.resolve(m, a) == self.resolve(module, b),
+            (Type::List(a), Type::List(b)) | (Type::Option(a), Type::Option(b)) => self.covers(m, a, module, b),
+            (Type::Map(k, a), Type::Map(l, b)) => self.covers(m, k, module, l) && self.covers(m, a, module, b),
+            _ => target == t,
+        }
+    }
+
     /// Why a type cannot have the method, in words: its first field that
     /// cannot go that way.
     fn reason(&self, way: Way, module: &str, info: &TypeInfo, key: &(String, String)) -> String {
@@ -184,6 +265,39 @@ impl Program {
         }
         format!("`{t}` gets no `{method}` from its fields")
     }
+}
+
+/// The repository a package comes from, when it is from git: as its
+/// `lume.toml` names it, or, for one named by a path from beside it
+/// (`http`'s `json = { path = "../json" }`), as its neighbour's does.
+fn repository<'a>(packages: &'a [Manifest], name: &str) -> Option<&'a str> {
+    packages.iter().find_map(|m| {
+        m.deps.iter().find(|d| d.name == name).and_then(|d| match &d.source {
+            Source::Git { url, .. } => Some(url.as_str()),
+            Source::Path(_) => repository(packages, &m.name),
+        })
+    })
+}
+
+/// What to change for the program to have a newer json package: every
+/// dependency that brings the old one, as a program has one copy of it.
+fn how_to_update(packages: &[Manifest]) -> String {
+    fn brings(packages: &[Manifest], name: &str) -> bool {
+        name == "json" || packages.iter().find(|m| m.name == name).is_some_and(|m| m.deps.iter().any(|d| brings(packages, &d.name)))
+    }
+    let named = |names: Vec<&str>| names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(" and ");
+    let root = &packages[0];
+    let file = root.path.shown();
+    let Some(repo) = repository(packages, "json") else {
+        let at = packages.iter().find(|m| m.name == "json").map(|m| m.root.shown().to_string()).unwrap_or_default();
+        return format!("It is the one at `{at}`: put a newer one there, or take it from git in `{file}`");
+    };
+    let bringing = || root.deps.iter().filter(|d| brings(packages, &d.name));
+    let asked: Vec<&str> = bringing().filter(|d| matches!(&d.source, Source::Git { url, .. } if url == repo)).map(|d| d.name.as_str()).collect();
+    if asked.is_empty() {
+        return format!("It comes with {}, in `{file}`: take one that uses a newer `json`", named(bringing().map(|d| d.name.as_str()).collect()));
+    }
+    format!("In `{file}`, take {} with `tag = \"v{}\"`", named(asked), env!("CARGO_PKG_VERSION"))
 }
 
 /// `ReadOnly` -> `read_only`: how a variant is written in JSON.
@@ -369,7 +483,7 @@ fn own_of(methods: &[FnDef]) -> Own {
 }
 
 /// Gives the types of a program that uses `json` their JSON methods.
-pub fn add_json(modules: &mut Vec<Module>) -> Result<(), String> {
+pub fn add_json(modules: &mut Vec<Module>, packages: &[Manifest]) -> Result<(), String> {
     // the json package, as a dependency: its own tests make nothing
     let Some(at) = modules.iter().position(|m| m.from_dependency && m.package.as_deref() == Some("json") && m.id == "json") else {
         return Ok(());
@@ -395,14 +509,29 @@ pub fn add_json(modules: &mut Vec<Module>) -> Result<(), String> {
         return Ok(());
     }
 
+    let offered: HashSet<String> = modules[json_at]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Fn(f) if f.public => Some(f.name.clone()),
+            Item::Struct(s) if s.public => Some(s.name.clone()),
+            Item::Enum(e) if e.public => Some(e.name.clone()),
+            _ => None,
+        })
+        .collect();
+
     let mut types = HashMap::new();
+    let mut extended = Vec::new();
     for m in modules.iter() {
         let mut extends: HashMap<String, Own> = HashMap::new();
         for it in &m.items {
             if let Item::Extend(x) = it {
+                let o = own_of(&x.methods);
+                if o.to_json {
+                    extended.push((m.id.clone(), x.target.clone()));
+                }
                 if let Type::Named(n) = &x.target {
                     let e = extends.entry(n.clone()).or_default();
-                    let o = own_of(&x.methods);
                     e.to_json |= o.to_json;
                     e.from_json |= o.from_json;
                     e.from_json_at |= o.from_json_at;
@@ -446,7 +575,7 @@ pub fn add_json(modules: &mut Vec<Module>) -> Result<(), String> {
             imports.get_mut(&m.id).unwrap().push(Resolved::Module { alias, id: json_id.clone(), line: 0, col: 0 });
         }
     }
-    let program = Program { json_id: json_id.clone(), types, imports };
+    let program = Program { json_id: json_id.clone(), offered, extended, types, imports };
 
     for m in modules.iter_mut() {
         if !derived.contains(&m.id) {
@@ -471,14 +600,23 @@ pub fn add_json(modules: &mut Vec<Module>) -> Result<(), String> {
                 }
                 continue;
             }
-            let write = !info.own.to_json && program.fields_can(Way::Write, &m.id, info, &mut HashSet::from([key.clone()]));
-            let read = !info.own.from_json && program.fields_can(Way::Read, &m.id, info, &mut HashSet::from([key.clone()]));
-            for (way, made, own, method) in [(Way::Write, write, info.own.to_json, "to_json"), (Way::Read, read, info.own.from_json, "from_json")] {
-                if !made && !own {
-                    let r = program.reason(way, &m.id, info, &key);
-                    WHY.with(|w| w.borrow_mut().insert((name.clone(), method), r));
+            let made = |way: Way, own: bool, method: &'static str| {
+                if own {
+                    return false;
                 }
-            }
+                let seen = || HashSet::from([key.clone()]);
+                let why = if !program.fields_can(way, &m.id, info, &mut seen()) {
+                    program.reason(way, &m.id, info, &key)
+                } else if !program.package_can(way, &key, &mut seen()) {
+                    format!("`{name}` gets no `{method}` from its fields: that takes the `json` package of Lume 1.6.0 or later, and this program has an older one. {}", how_to_update(packages))
+                } else {
+                    return true;
+                };
+                WHY.with(|w| w.borrow_mut().insert((name.clone(), method), why));
+                false
+            };
+            let write = made(Way::Write, info.own.to_json, "to_json");
+            let read = made(Way::Read, info.own.from_json, "from_json");
             if !write && !read {
                 continue;
             }
@@ -502,7 +640,25 @@ pub fn add_json(modules: &mut Vec<Module>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::snake;
+    use super::{snake, READERS};
+
+    /// Every function of the package that a method written here calls is
+    /// looked for before it is written: one left out of `READERS` would be
+    /// an error in a program whose package is too old to have it.
+    #[test]
+    fn readers_called_are_looked_for() {
+        let mut called: Vec<&str> = include_str!("derive.rs")
+            .split("{j}.")
+            .skip(1)
+            .map(|s| s.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or(""))
+            .filter(|n| !matches!(*n, "" | "Json" | "obj"))
+            .collect();
+        called.sort();
+        called.dedup();
+        let mut named = READERS.to_vec();
+        named.sort();
+        assert_eq!(called, named);
+    }
 
     #[test]
     fn variant_names() {

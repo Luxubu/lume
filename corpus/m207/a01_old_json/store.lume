@@ -1,0 +1,45 @@
+# The program's types, as one written for Lume 1.2 had them: each writes
+# the JSON it needs by hand, and none asks for one made from its fields.
+
+import json
+import json.Json
+
+pub enum Level:
+  Low
+  High
+
+pub struct Todo:
+  id: Int
+  title: Str
+  done: Bool
+  note: Str?
+  counts: {Str: Int}
+
+  def to_json -> Json = json.obj([("id", id.to_json), ("title", title.to_json), ("done", done.to_json)])
+
+  def self.from_json(j: Json) -> Todo or Error:
+    id = j.get("id").or(Json.Null).int.or_error("a todo has an `id`")?
+    title = j.get("title").or(Json.Null).str.or_error("a todo has a `title`")?
+    Todo(id: id, title: title, done: false, note: None, counts: {})
+
+# JSON of its own for reading where it is, which 1.6.0 gave a meaning
+pub struct Tag:
+  name: Str
+
+  def self.from_json_at(j: Json, at: Str) -> Tag or Error =
+    Ok(Tag(name: j.str.or_error("`#{at}` is not a string")?))
+
+# nothing about JSON here: a map had no `to_json` before 1.6.0
+pub struct Tally:
+  seen: {Str: Int}
+  last: Str?
+  level: Level
+
+  def total -> Int = seen.values.sum
+
+# the `json` of 1.2.1 can write every field of this one, so it has a
+# `to_json` made from them: only what the package lacks is left out
+pub struct Shelf:
+  name: Str
+  todos: [Todo]
+  doc: Json

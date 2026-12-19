@@ -101,6 +101,33 @@ name = "web"
 fetching `csv` from <tmp>/twins.git
 packages/csv
 exit: 0
+--- a json package too old for methods made from fields, by its tag
+fetching `json` from <tmp>/lume.git
+{"id":1,"title":"milk"}
+exit: 0
+error: `Todo` has no function `from_json`
+  --> main.lume:8:12
+  |
+8 |   puts Todo.from_json(json.Json.Null).ok?
+  |            ^
+  help: `Todo` gets no `from_json` from its fields: that takes the `json` package of Lume 1.6.0 or later, and this program has an older one. In `lume.toml`, take `json` with `tag = "v<this release>"`
+exit: 1
+fetching `web` from <tmp>/lume.git
+error: `Todo` has no function `from_json`
+  --> main.lume:9:12
+  |
+9 |   puts Todo.from_json(json.obj([])).ok?
+  |            ^
+  help: `Todo` gets no `from_json` from its fields: that takes the `json` package of Lume 1.6.0 or later, and this program has an older one. In `lume.toml`, take `web` and `json` with `tag = "v<this release>"`
+exit: 1
+fetching `shop` from <tmp>/shop.git
+error: `Todo` has no function `from_json`
+  --> main.lume:8:12
+  |
+8 |   puts Todo.from_json(shop.open).ok?
+  |            ^
+  help: `Todo` gets no `from_json` from its fields: that takes the `json` package of Lume 1.6.0 or later, and this program has an older one. It comes with `shop`, in `lume.toml`: take one that uses a newer `json`
+exit: 1
 --- a path dependency cannot be updated
 error: `colors` comes from a path, so there is nothing to update
   help: `lume update` moves packages that come from git

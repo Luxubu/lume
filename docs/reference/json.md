@@ -126,6 +126,22 @@ error: `Job` has no field or method named `to_json`
 A program's own files get these methods. A package's types are as their
 author wrote them: one meant to be JSON has its own `to_json`.
 
+**The methods are made with the `json` package the program uses**, so they
+take the one of Lume 1.6.0 or later. A program pinned to an older one builds
+as it did when that was new, and its types have no `from_json` but their
+own; nor has a type a `to_json`, where a field of it is of a type the older
+package cannot write, as `T?` before 1.4.0 and `{Str: T}` before 1.6.0.
+Calling one says so, and what to change:
+
+```
+error: `Todo` has no function `from_json`
+  --> main.lume:8:12
+  help: `Todo` gets no `from_json` from its fields: that takes the `json` package of Lume 1.6.0 or later, and this program has an older one. In `lume.toml`, take `json` with `tag = "v1.12.0"`
+```
+
+`http`, `log` and `postgres` bring the `json` of their own release with
+them, and a program has one copy of a package: move them all to one tag.
+
 `T.from_json_at(doc, at)` is the same as `from_json`, reading a value found
 at `at` in a larger document, and the functions it uses are the package's
 own: `json.str_at(v, at)`, `int_at`, `num_at`, `bool_at`, `items_at`,

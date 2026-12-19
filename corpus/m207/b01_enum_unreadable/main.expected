@@ -1,0 +1,7 @@
+error: `Step` has no function `from_json`
+  --> corpus/m207/b01_enum_unreadable/main.lume:12:13
+   |
+12 |   match Step.from_json(json.Json.Null):
+   |             ^
+  help: `Step` gets no `from_json` from its fields: `how` is a `(Int) -> Int`, which has none. Text, numbers, `Bool`, `json.Json`, lists, optional values and `{Str: T}` maps of them, and types with `from_json` have one
+exit: 1

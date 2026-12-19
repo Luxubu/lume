@@ -136,6 +136,12 @@ it, but for the warning releases above and the bugs this page names. New
 parts may come in a 1.x release — as a preview first, if their shape is not
 yet sure — and a settled part may gain methods and fields.
 
+**Its packages need not move with it**: a program whose `lume.toml` takes
+`tag = "v1.2.1"` goes on building with each newer Lume. A part that a newer
+Lume makes over a package may need a newer one, and says so where it is
+used, as JSON [from a type's fields](reference/json.md#a-types-json-from-its-fields)
+does, which takes the `json` of 1.6.0 or later.
+
 ## Which releases get fixes
 
 The newest 1.x gets every fix; the one before it gets security fixes for

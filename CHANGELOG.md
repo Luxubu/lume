@@ -155,6 +155,33 @@ goes, and `next_done` on a list that is lent.
 `corpus/m206/a02_still_builds` holds programs beside these that built
 before, and do still.
 
+Milestone 207: a program pinned to an older `json` package.
+
+- **Fixed:** a program whose `lume.toml` takes the `json` package of a
+  release before 1.6.0 compiles again. Lume 1.6.0 to 1.12.0 made a
+  `from_json` from the fields of each type in it, over readers that package
+  does not have, and refused the program for code nobody wrote: "module
+  `json` has no `int_at`", at a line with nothing of the sort on it. A
+  program that takes only `http` had the same, as `http` brings the `json`
+  of its own release. A method is made now only when the package in use has
+  what it calls, and is still made where it has: a type keeps its `to_json`
+  with the package of 1.2.1, unless a field of it is a `T?`, which 1.4.0
+  was the first to write, or a `{Str: T}`, 1.6.0.
+  `corpus/m207/a01_old_json`.
+- **Changed:** `from_json` or `to_json` called on a type that has none
+  because the program's `json` is too old says that, and what to change in
+  `lume.toml`: the tag to take, and for which packages, as one copy of
+  `json` serves them all; the folder it is in, when it is taken by path; or
+  the package it comes with, when another asks for it.
+  `examples/errors/packages/json_too_old`; `tests/git_packages.sh`.
+- **Changed:** three messages say why a type has no `to_json` or
+  `from_json` where they did not: `from_json` called on an enum, which said
+  the enum has no such variant; `to_json` called on a list or an optional of
+  the type; and a `match` on what `T.from_json` gives, which said only that
+  the type of the value matched could not be told. A `match` on any value
+  with an error of its own gives that error now.
+  `corpus/m207/b01_enum_unreadable` and `b02_list_unwritable`.
+
 ## 1.12.0 — where a request came from, and a release that checks its promise
 
 Three milestones after 1.11.5 (198–200). A request a server is given now

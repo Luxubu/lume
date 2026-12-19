@@ -1,0 +1,35 @@
+# a01 — a program pinned to the `json` package of Lume 1.2.1, kept in
+# `../json`, which has none of the readers (`json.int_at` and the rest)
+# that a `from_json` made from a type's fields calls: they came in 1.6.0.
+# Lume made the methods anyway, for every type, and 1.6.0 to 1.12.0
+# refused this program: "module `json` has no `int_at`", at a blank line.
+# EXPECTED OUTPUT:
+# {"id":1,"title":"buy milk","done":false}
+# {"name":"home","todos":[{"id":1,"title":"buy milk","done":false}],"doc":[1,2]}
+# 2: call home
+# a todo has an `id`
+# tagged urgent
+# 3 seen
+
+import json
+import json.Json
+import store.Level
+import store.Shelf
+import store.Tag
+import store.Tally
+import store.Todo
+
+def main -> () or Error:
+  milk = Todo(id: 1, title: "buy milk", done: false, note: None, counts: {})
+  puts json.show(milk.to_json)
+  puts json.show(Shelf(name: "home", todos: [milk], doc: [1, 2].to_json).to_json)
+  match Todo.from_json(json.parse("{\"id\": 2, \"title\": \"call home\"}")?):
+    Ok(t) -> puts "#{t.id}: #{t.title}"
+    Error(e) -> puts e.message
+  match Todo.from_json(Json.Null):
+    Ok(t) -> puts "#{t.id}: #{t.title}"
+    Error(e) -> puts e.message
+  match Tag.from_json("urgent".to_json):
+    Ok(t) -> puts "tagged #{t.name}"
+    Error(e) -> puts e.message
+  puts "#{Tally(seen: {"a": 1, "b": 2}, last: None, level: Level.Low).total} seen"

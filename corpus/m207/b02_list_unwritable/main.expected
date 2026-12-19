@@ -1,0 +1,7 @@
+error: `[Step]` values have no method `to_json`
+  --> corpus/m207/b02_list_unwritable/main.lume:13:52
+   |
+13 |   puts json.show([Step(name: "double", how: _ * 2)].to_json)
+   |                                                    ^
+  help: `to_json` is there for `[T]` where `T` is `json.ToJson`, and `Step` is not. `Step` gets no `to_json` from its fields: `how` is a `(Int) -> Int`, which has none. Text, numbers, `Bool`, `json.Json`, lists, optional values and `{Str: T}` maps of them, and types with `to_json` have one
+exit: 1

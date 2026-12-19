@@ -1,0 +1,14 @@
+# b01 — `from_json` asked of an enum that has none, as one of its fields
+# cannot be JSON (a block): the reason is said, as it is for a struct.
+# Meant to FAIL.
+
+import json
+
+enum Step:
+  Stop
+  Run(how: (Int) -> Int)
+
+def main:
+  match Step.from_json(json.Json.Null):
+    Ok(_) -> puts "read"
+    Error(e) -> puts e.message

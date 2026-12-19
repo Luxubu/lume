@@ -1,0 +1,9 @@
+import json
+
+struct Todo:
+  title: Str
+
+def main:
+  match Todo.from_json(json.obj([("title", json.Json.Str("buy milk"))])):
+    Ok(t) -> puts t.title
+    Error(e) -> puts e.message
