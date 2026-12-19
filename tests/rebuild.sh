@@ -8,6 +8,9 @@ set -u
 LUME=$1
 D=$(mktemp -d)
 trap 'rm -rf "$D"' EXIT
+if command -v cygpath >/dev/null 2>&1; then
+  D=$(cygpath -m "$D") || exit 1
+fi
 
 # what `lume build` said, without the folder and the time it took
 build() {
